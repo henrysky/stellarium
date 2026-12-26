@@ -18,17 +18,17 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _S3DENUM_HPP_
-#define _S3DENUM_HPP_
+#ifndef S3DENUM_HPP
+#define S3DENUM_HPP
 
 #include <QObject>
 
-//! @file This file contains some enums useful throughout the Scenery3d plugin (settings, etc)
+//! @file
+//! This file contains some enums useful throughout the Scenery3d plugin (settings, etc)
 
 struct S3DEnum
 {
 	Q_GADGET
-	Q_ENUMS(CubemappingMode ShadowFilterQuality)
 
 public:
 	//! Determines the method used for cubemap creation
@@ -41,6 +41,7 @@ public:
 		//! Uses a single GL_TEXTURE_CUBEMAP and a geometry shader to render all 6 sides in one pass.
 		CM_CUBEMAP_GSACCEL
 	};
+	Q_ENUM(CubemappingMode)
 
 	//! Contains different shadow filter settings
 	enum ShadowFilterQuality
@@ -58,6 +59,7 @@ public:
 		//! Uses a 64-tap Poisson disk + hardware filtering
 		SFQ_HIGH_HARDWARE
 	};
+	Q_ENUM(ShadowFilterQuality)
 };
 
 #endif

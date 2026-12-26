@@ -19,6 +19,7 @@
 
 
 #include "MeteorObj.hpp"
+#include "StelApp.hpp"
 
 MeteorObj::MeteorObj(const StelCore* core, int speed, const float& radiantAlpha, const float& radiantDelta,
 		     const float& pidx, QList<Meteor::ColorPair> colors, const StelTextureSP& bolideTexture)
@@ -26,9 +27,7 @@ MeteorObj::MeteorObj(const StelCore* core, int speed, const float& radiantAlpha,
 {
 	// if speed is zero, use a random value
 	if (!speed)
-	{
-		speed = 11 + (double)qrand() / ((double)RAND_MAX + 1) * 61;  // abs range 11-72 km/s
-	}
+		speed = StelApp::getInstance().getRandBounded(11, 73);  // abs range 11-72 km/s
 
 	// building meteor model
 	init(radiantAlpha, radiantDelta, speed, colors);
@@ -42,10 +41,10 @@ MeteorObj::MeteorObj(const StelCore* core, int speed, const float& radiantAlpha,
 	if (pidx > 1.f)
 	{
 		// higher pidx implies a larger fraction of faint meteors than average
-		float prob = (float) qrand() / ((float) RAND_MAX + 1);
+		float prob = StelApp::getInstance().getRandF();
 		if (prob > 1.f / pidx)
 		{
-			// Increase the absolute magnitude ([-3; 4.5]) in 1.5!
+			// Increase the absolute magnitude ([-4.5; 4.5]) in 1.5!
 			// As we are working on a 0-1 scale (where 1 is brighter),
 			// more 1.5 means less 0.2!
 			setAbsMag(absMag() - 0.2f);

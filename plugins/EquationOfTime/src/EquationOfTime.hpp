@@ -17,13 +17,12 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef _EQUATIONOFTIME_HPP_
-#define _EQUATIONOFTIME_HPP_
+#ifndef EQUATIONOFTIME_HPP
+#define EQUATIONOFTIME_HPP
 
 #include "StelGui.hpp"
 #include "StelModule.hpp"
 
-#include <QFont>
 #include <QString>
 
 class QPixmap;
@@ -32,7 +31,7 @@ class EquationOfTimeWindow;
 
 /*! @defgroup equationOfTime Equation of Time plug-in
 @{
-The %Equation of Time plugin shows the solution of the equation of time.
+The %Equation of Time plugin shows the values of the equation of time.
 
 The equation of time describes the discrepancy between two kinds of solar
 time. These are apparent solar time, which directly tracks the motion of
@@ -63,19 +62,22 @@ class EquationOfTime : public StelModule
 		   READ isEnabled
 		   WRITE enableEquationOfTime
 		   NOTIFY equationOfTimeStateChanged)
+	Q_PROPERTY(Vec3f textColor
+		   READ getTextColor
+		   WRITE setTextColor
+		   NOTIFY textColorChanged
+		   )
 
 public:
 	EquationOfTime();
-	virtual ~EquationOfTime();
+	~EquationOfTime() override;
 
-	virtual void init();
-	virtual void deinit();
-	virtual void update(double) {;}
-	virtual void draw(StelCore *core);
-	virtual double getCallOrder(StelModuleActionName actionName) const;
-	virtual bool configureGui(bool show);
+	void init() override;
+	void draw(StelCore *core) override;
+	double getCallOrder(StelModuleActionName actionName) const override;
+	bool configureGui(bool show) override;
 
-	//! Set up the plugin with default values.  This means clearing out the Pulsars section in the
+	//! Set up the plugin with default values.  This means clearing out the EquationOfTime section in the
 	//! main config.ini (if one already exists), and populating it with default values.
 	void restoreDefaults(void);
 
@@ -130,21 +132,29 @@ public slots:
 	//! Display plugin button on toolbar
 	void setFlagShowEOTButton(bool b);
 
+	Vec3f getTextColor() const { return textColor; }
+	void setTextColor(const Vec3f& c) { textColor=c; }
+
 private slots:
 	void updateMessageText();
+	//! Call when button "Save settings" in main GUI are pressed
+	void saveSettings() { saveSettingsToConfig(); }
 
 signals:
 	void equationOfTimeStateChanged(bool b);
+	void textColorChanged(Vec3f);
 
 private:
 	// if existing, delete EquationOfTime section in main config.ini, then create with default values
 	void restoreDefaultConfigIni(void);
 
-	EquationOfTimeWindow* mainWindow;
-	QSettings* conf;
+#ifndef NO_GUI
 	StelGui* gui;
+	EquationOfTimeWindow* mainWindow;
+	StelButton* toolbarButton;
+#endif
+	QSettings* conf;
 
-	QFont font;
 	bool flagShowSolutionEquationOfTime;
 	bool flagUseInvertedValue;
 	bool flagUseMsFormat;
@@ -155,7 +165,6 @@ private:
 	QString messageEquationSeconds;
 	Vec3f textColor;
 	int fontSize;
-	StelButton* toolbarButton;
 };
 
 
@@ -169,9 +178,9 @@ class EquationOfTimeStelPluginInterface : public QObject, public StelPluginInter
 	Q_PLUGIN_METADATA(IID StelPluginInterface_iid)
 	Q_INTERFACES(StelPluginInterface)
 public:
-	virtual StelModule* getStelModule() const;
-	virtual StelPluginInfo getPluginInfo() const;
-	virtual QObjectList getExtensionList() const { return QObjectList(); }
+	StelModule* getStelModule() const override;
+	StelPluginInfo getPluginInfo() const override;
+	//QObjectList getExtensionList() const override { return QObjectList(); }
 };
 
-#endif /* _EQUATIONOFTIME_HPP_ */
+#endif /* EQUATIONOFTIME_HPP */

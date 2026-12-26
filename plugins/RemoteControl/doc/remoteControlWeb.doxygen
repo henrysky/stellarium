@@ -161,7 +161,7 @@ standard Stellarium interface elements. This is supported for:
     The StelProperty to use is identified by the custom attribute \p data-prop.
     Connects to the \c slider widget property \p value.
 
-- \c select elements (also supports the optional \c selectmenu classs)\n
+- \c select elements (also supports the optional \c selectmenu class)\n
     The StelProperty to use is identified by the standard \c select attribute \p name.
     Sets the \c option that has the same \p value as the StelProperty value.
     Useful for single selection out of a list of possibilities.
@@ -242,6 +242,7 @@ An example:
 \warning
 The \c stelssc approach has some disadvantages, so try to use it only when necessary:
 - causes a larger overhead for Stellarium internally than other methods provided by the web interface
+- Stellarium must have been built with ENABLE_SCRIPTING defined (default)
 - the scripts can't be executed if another script is currently running, an error message will be shown in this case
     - this also includes the user clicking too fast on any \c stelssc buttons!
 
@@ -337,10 +338,10 @@ define(["jquery", "api/remotecontrol"], function($,rc) {
     //do something as soon as this module is loaded
     console.log("my awesome module is being loaded!");
 
-    //do something when the DOM is ready (because that is not guaranteed while the module is first bein loaded!)
+    //do something when the DOM is ready (because that isn't guaranteed while the module is first being loaded!)
     $(function(){
         console.log("the document is ready, you can access the elements now!");
-        //access an element and modifiy it
+        //access an element and modify it
         $("#myelement").text("hey, this is awesome");
     });
 
@@ -414,7 +415,7 @@ as its \p value property, in hexadecimal string format (for example `0x0004`)
 
 Module which connects to the LocationService and the LocationSearchService.
 It emits the following events whenever the specified field changed:
-\c planetChanged,\c nameChanged, \c countryChanged, \c altitudeChanged, \c latitudeChanged, \c longitudeChanged, \c positionChanged (emitted when either lat or lon changed)
+\c planetChanged,\c nameChanged, \c regionChanged, \c altitudeChanged, \c latitudeChanged, \c longitudeChanged, \c positionChanged (emitted when either lat or lon changed)
 
 It also has \c set methods for these fields.
 Furthermore, it provides \c performLocationSearch, which searches the predefined locations for a specific search string,
@@ -422,7 +423,7 @@ and \c performNearbySearch, which searches predefined locations near a given lat
 These methods take a callback parameter to notify the caller of the results.
 The \c setLocationById method can then be used to set the location to a result of these 2 methods.
 
-It also provides a \c loadCountryList and a \c loadPlanetList which load the specified lists and return the results with a callback.
+It also provides a \c loadRegionList and a \c loadPlanetList which load the specified lists and return the results with a callback.
 
 \subsubsection rcApiProperties api/properties
 

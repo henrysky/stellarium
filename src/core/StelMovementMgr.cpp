@@ -33,6 +33,9 @@
 #include "StelPainter.hpp"
 #include "StelProjector.hpp"
 #include "LabelMgr.hpp"
+#include "Planet.hpp"
+#include "Orbit.hpp"
+#include "StelActionMgr.hpp"
 
 #include <cmath>
 #include <QString>
@@ -43,12 +46,45 @@
 #include <QFont>
 #include <QFontMetrics>
 
+double Smoother::getValue() const
+{
+	double k = easingCurve.valueForProgress(progress / duration);
+	return start * (1 - k) + aim * k;
+}
+
+void Smoother::setTarget(double start, double aim, double duration)
+{
+	this->start = start;
+	this->aim = aim;
+	if (duration>0.001) // duration cannot be zero!
+		this->duration = duration;
+	else
+		this->duration = 0.001;
+	this->progress = 0.;
+	// Compute best easing curve depending on the speed of animation.
+	if (duration >= 1.0)
+		easingCurve = QEasingCurve(QEasingCurve::InOutQuart);
+	else
+		easingCurve = QEasingCurve(QEasingCurve::OutQuad);
+}
+
+void Smoother::update(double dt)
+{
+	progress = qMin(progress + dt, duration);
+}
+
+bool Smoother::finished() const
+{
+	return progress >= duration;
+}
+
 StelMovementMgr::StelMovementMgr(StelCore* acore)
 	: currentFov(60.)
 	, initFov(60.)
 	, minFov(0.001389)
 	, maxFov(100.)
-	, deltaFov(0.)
+	, userMaxFov(360.)
+	, deltaFov(0.0)
 	, core(acore)
 	, objectMgr(Q_NULLPTR)
 	, flagLockEquPos(false)
@@ -58,25 +94,30 @@ StelMovementMgr::StelMovementMgr(StelCore* acore)
 	, isMouseMovingVert(false)
 	, flagEnableMoveAtScreenEdge(false)
 	, flagEnableMouseNavigation(true)
+	, flagEnableMouseZooming(true)
 	, mouseZoomSpeed(30)
 	, flagEnableZoomKeys(true)
 	, flagEnableMoveKeys(true)
 	, keyMoveSpeed(0.00025)
 	, keyZoomSpeed(0.00025)
 	, flagMoveSlow(false)
+	, flagCustomPan(false)
+	, rateX(0.0)
+	, rateY(0.0)
 	, movementsSpeedFactor(1.0)
 	, move()
 	, flagAutoMove(false)
 	, zoomingMode(ZoomNone)
-	, deltaAlt(0.)
-	, deltaAz(0.)
+	, deltaAlt(0.0)
+	, deltaAz(0.0)
 	, flagManualZoom(false)
 	, autoMoveDuration(1.5)
 	, isDragging(false)
 	, hasDragged(false)
+	, touchMouseClickCancelled(false)
 	, previousX(0)
 	, previousY(0)
-	, beforeTimeDragTimeRate(0.)
+	, beforeTimeDragTimeRate(0.0)
 	, dragTimeMode(false)
 	, zoomMove()
 	, flagAutoZoom(false)
@@ -89,10 +130,10 @@ StelMovementMgr::StelMovementMgr(StelCore* acore)
 	, upVectorMountFrame(0.,0.,1.)
 	, dragTriggerDistance(4.f)
 	, viewportOffsetTimeline(Q_NULLPTR)
-	, oldViewportOffset(0.0f, 0.0f)
-	, targetViewportOffset(0.0f, 0.0f)
+	, oldViewportOffset(0.0, 0.0)
+	, targetViewportOffset(0.0, 0.0)
 	, flagIndicationMountMode(false)
-	, messageTimer(Q_NULLPTR)
+	, lastMessageID(0)
 {
 	setObjectName("StelMovementMgr");
 }
@@ -104,47 +145,42 @@ StelMovementMgr::~StelMovementMgr()
 		delete viewportOffsetTimeline;
 		viewportOffsetTimeline=Q_NULLPTR;
 	}
-	if (messageTimer)
-	{
-		delete messageTimer;
-		messageTimer=Q_NULLPTR;
-	}
-
 }
 
 void StelMovementMgr::init()
 {
-	QSettings* conf = StelApp::getInstance().getSettings();
+	conf = StelApp::getInstance().getSettings();
 	objectMgr = GETSTELMODULE(StelObjectMgr);
 	Q_ASSERT(conf);
 	Q_ASSERT(objectMgr);
-	connect(objectMgr, SIGNAL(selectedObjectChanged(StelModule::StelModuleSelectAction)),
-		this, SLOT(selectedObjectChange(StelModule::StelModuleSelectAction)));
+	connect(objectMgr, &StelObjectMgr::selectedObjectChanged,   this, &StelMovementMgr::selectedObjectChange);
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &StelMovementMgr::bindingFOVActions);
 
 	flagEnableMoveAtScreenEdge = conf->value("navigation/flag_enable_move_at_screen_edge",false).toBool();
 	mouseZoomSpeed = conf->value("navigation/mouse_zoom",30).toInt();
-	flagEnableZoomKeys = conf->value("navigation/flag_enable_zoom_keys").toBool();
-	flagEnableMoveKeys = conf->value("navigation/flag_enable_move_keys").toBool();
-	keyMoveSpeed = conf->value("navigation/move_speed",0.0004f).toFloat();
-	keyZoomSpeed = conf->value("navigation/zoom_speed", 0.0004f).toFloat();
+	flagEnableZoomKeys = conf->value("navigation/flag_enable_zoom_keys", true).toBool();
+	flagEnableMoveKeys = conf->value("navigation/flag_enable_move_keys", true).toBool();
+	keyMoveSpeed = conf->value("navigation/move_speed",0.0004).toDouble();
+	keyZoomSpeed = conf->value("navigation/zoom_speed", 0.0004).toDouble();
 	autoMoveDuration = conf->value ("navigation/auto_move_duration",1.5f).toFloat();
 	flagManualZoom = conf->value("navigation/flag_manual_zoom").toBool();
 	flagAutoZoomOutResetsDirection = conf->value("navigation/auto_zoom_out_resets_direction", true).toBool();
 	flagEnableMouseNavigation = conf->value("navigation/flag_enable_mouse_navigation",true).toBool();
+	flagEnableMouseZooming = conf->value("navigation/flag_enable_mouse_zooming",true).toBool();
 	flagIndicationMountMode = conf->value("gui/flag_indication_mount_mode", false).toBool();
 
 	minFov = conf->value("navigation/min_fov",0.001389).toDouble(); // default: minimal FOV = 5"
-	initFov = conf->value("navigation/init_fov",60.f).toFloat();
+	userMaxFov = conf->value("navigation/max_fov",360.).toDouble(); // default: 360°=no real limit. maxFov then depends on projection only.
+	initFov = conf->value("navigation/init_fov",60.0).toDouble();
 	currentFov = initFov;
-
 
 	// we must set mount mode before potentially loading zenith views etc.
 	QString tmpstr = conf->value("navigation/viewing_mode", "horizon").toString();
-	if (tmpstr=="equator")
+	if (tmpstr.contains("equator", Qt::CaseInsensitive))
 		setMountMode(StelMovementMgr::MountEquinoxEquatorial);
 	else
 	{
-		if (tmpstr=="horizon")
+		if (tmpstr.contains("horizon", Qt::CaseInsensitive))
 			setMountMode(StelMovementMgr::MountAltAzimuthal);
 		else
 		{
@@ -152,50 +188,16 @@ void StelMovementMgr::init()
 			setMountMode(StelMovementMgr::MountEquinoxEquatorial);
 		}
 	}
-
-	// With a special code of init_view_position=x/y/1 (or actually, anything equal or larger to 1) you can set zenith into the center and atan2(x/y) to bottom of screen.
-	// examples:  1/0   ->0     NORTH is bottom
-	//           -1/0   ->180   SOUTH is bottom
-	//            0/-1  -> 90   EAST is bottom
-	//            0/1   ->270   WEST is bottom
-	Vec3f tmp = StelUtils::strToVec3f(conf->value("navigation/init_view_pos", "1,0,0").toString());
-	//qDebug() << "initViewPos" << tmp[0] << "/" << tmp[1] << "/" << tmp[2];
-	if (tmp[2]>=1)
-	{
-		//qDebug() << "Special zenith setup:";
-		setViewDirectionJ2000(mountFrameToJ2000(Vec3d(0., 0., 1.)));
-		initViewPos.set(0., 0., 1.);
-
-		// It is not good to code 0/0/1 as view vector: bottom azimuth is undefined. Use default-south:
-		if ((tmp[0]==0.) && (tmp[1]==0.))
-			tmp[0]=-1.;
-
-		upVectorMountFrame.set(tmp[0], tmp[1], 0.);
-		upVectorMountFrame.normalize();
-		initViewUp=upVectorMountFrame;
-		//qDebug() << "InitViewUp: " << initViewUp;
-	}
-	else
-	{
-		//qDebug() << "simpler view vectors...";
-		//qDebug() << "   initViewPos becomes " << tmp[0] << "/" << tmp[1] << "/" << tmp[2];
-		initViewPos.set(tmp[0], tmp[1], tmp[2]);
-		//qDebug() << "   initViewPos is " << initViewPos[0] << "/" << initViewPos[1] << "/" << initViewPos[2];
-		viewDirectionJ2000 = core->altAzToJ2000(initViewPos, StelCore::RefractionOff);
-		//qDebug() << "viewDirectionJ2000: " << viewDirectionJ2000[0] << "/" << viewDirectionJ2000[1] << "/" << viewDirectionJ2000[2];
-		setViewDirectionJ2000(viewDirectionJ2000);
-		//qDebug() << "   up2000 initViewUp becomes " << initViewUp[0] << "/" << initViewUp[1] << "/" << initViewUp[2];		
-		setViewUpVector(initViewUp);
-
-		//qDebug() << "   upVectorMountFrame becomes " << upVectorMountFrame[0] << "/" << upVectorMountFrame[1] << "/" << upVectorMountFrame[2];
-	}
-
+	resetInitViewPos();
 
 	QString movementGroup = N_("Movement and Selection");
 	addAction("actionSwitch_Equatorial_Mount", N_("Miscellaneous"), N_("Switch between equatorial and azimuthal mount"), "equatorialMount", "Ctrl+M");
-	addAction("actionGoto_Selected_Object", movementGroup, N_("Center on selected object"), "setFlagTracking()", "Space");
+	addAction("actionGoto_Selected_Object", movementGroup, N_("Center on selected object"), "tracking", "Space");
+	addAction("actionGoto_Deselection", movementGroup, N_("Deselect the selected object"), "deselection()", "Ctrl+Space");
+        addAction("actionGoto_ReSelect_Last_Selected_Object", movementGroup, N_("Re-select last selected object"), "reSelectLastObject()", "Shift+Space");
 	addAction("actionZoom_In_Auto", movementGroup, N_("Zoom in on selected object"), "autoZoomIn()", "/");
 	addAction("actionZoom_Out_Auto", movementGroup, N_("Zoom out"), "autoZoomOut()", "\\");
+	// AW: Same behaviour has action "actionGoto_Selected_Object" by the fact (Is it for backward compatibility?)
 	addAction("actionSet_Tracking", movementGroup, N_("Track object"), "tracking", "T");
 	// Implementation of quick turning to different directions (examples: CdC, HNSKY)
 	addAction("actionLook_Towards_East", movementGroup, N_("Look towards East"), "lookEast()", "Shift+E");
@@ -206,33 +208,103 @@ void StelMovementMgr::init()
 	// Additional hooks
 	addAction("actionLook_Towards_NCP", movementGroup, N_("Look towards North Celestial pole"), "lookTowardsNCP()", "Alt+Shift+N");
 	addAction("actionLook_Towards_SCP", movementGroup, N_("Look towards South Celestial pole"), "lookTowardsSCP()", "Alt+Shift+S");
+	// Field of view
+	// The feature was moved from FOV plugin	
+	bindingFOVActions();
 
 	viewportOffsetTimeline=new QTimeLine(1000, this);
 	viewportOffsetTimeline->setFrameRange(0, 100);
-	connect(viewportOffsetTimeline, SIGNAL(valueChanged(qreal)), this, SLOT(handleViewportOffsetMovement(qreal)));
+	connect(viewportOffsetTimeline, &QTimeLine::valueChanged, this, &StelMovementMgr::handleViewportOffsetMovement);
 	targetViewportOffset.set(core->getViewportHorizontalOffset(), core->getViewportVerticalOffset());
+}
 
-	// A timer for hiding alert messages
-	messageTimer = new QTimer(this);
-	messageTimer->setSingleShot(true);   // recurring check for update
-	messageTimer->setInterval(1000);
-	messageTimer->stop();
-	connect(messageTimer, SIGNAL(timeout()), this, SLOT(hideMessages()));
+void StelMovementMgr::resetInitViewPos()
+{
+	// With a special code of init_view_position=x/y/1 (or actually, anything equal or larger to 1) you can set zenith into the center and atan2(x/y) to bottom of screen.
+	// examples:  1/0   ->0     NORTH is bottom
+	//           -1/0   ->180   SOUTH is bottom
+	//            0/-1  -> 90   EAST is bottom
+	//            0/1   ->270   WEST is bottom
+	Vec3f tmp(conf->value("navigation/init_view_pos", "1,0,0").toString());
+	//qDebug() << "initViewPos" << tmp[0] << "/" << tmp[1] << "/" << tmp[2];
+	if (tmp[2]>=1)
+	{
+		//qDebug() << "Special zenith setup:";
+		setViewDirectionJ2000(mountFrameToJ2000(Vec3d(0., 0., 1.)));
+		initViewPos.set(0., 0., 1.);
+
+		// It is not good to code 0/0/1 as view vector: bottom azimuth is undefined. Use default-south:
+		if ((tmp[0]==0.f) && (tmp[1]==0.f))
+			tmp[0]=-1.;
+
+		upVectorMountFrame.set(static_cast<double>(tmp[0]), static_cast<double>(tmp[1]), 0.);
+		upVectorMountFrame.normalize();
+		initViewUp=upVectorMountFrame;
+		//qDebug() << "InitViewUp: " << initViewUp;
+	}
+	else
+	{
+		//qDebug() << "simpler view vectors...";
+		//qDebug() << "   initViewPos becomes " << tmp[0] << "/" << tmp[1] << "/" << tmp[2];
+		initViewPos = tmp.toVec3d();
+		//qDebug() << "   initViewPos is " << initViewPos[0] << "/" << initViewPos[1] << "/" << initViewPos[2];
+		viewDirectionJ2000 = core->altAzToJ2000(initViewPos, StelCore::RefractionOff);
+		//qDebug() << "viewDirectionJ2000: " << viewDirectionJ2000[0] << "/" << viewDirectionJ2000[1] << "/" << viewDirectionJ2000[2];
+		setViewDirectionJ2000(viewDirectionJ2000);
+		//qDebug() << "   up2000 initViewUp becomes " << initViewUp[0] << "/" << initViewUp[1] << "/" << initViewUp[2];
+		setViewUpVector(initViewUp);
+
+		//qDebug() << "   upVectorMountFrame becomes " << upVectorMountFrame[0] << "/" << upVectorMountFrame[1] << "/" << upVectorMountFrame[2];
+	}
+	core->setClearSkyOnce();
+}
+
+void StelMovementMgr::bindingFOVActions()
+{
+	StelActionMgr* actionMgr = StelApp::getInstance().getStelActionManager();
+	QString confval, tfov, fovGroup = N_("Field of View"), fovText = q_("Set predefined FOV");
+	QList<float> defaultFOV = { 0.5f, 180.f, 90.f, 60.f, 45.f, 20.f, 10.f, 5.f, 2.f, 1.f };
+	for (int i = 0; i < defaultFOV.size(); ++i)
+	{
+		confval = QString("fov/quick_fov_%1").arg(i);
+		const double cfov = conf->value(confval, defaultFOV.at(i)).toDouble();
+		tfov = QString::number(cfov, 'f', 2);
+		QString actionName = QString("actionSet_FOV_%1").arg(i);
+		QString actionDescription = QString("%1 #%2 (%3%4)").arg(fovText, QString::number(i), tfov, QChar(0x00B0));
+		StelAction* action = actionMgr->findAction(actionName);
+		if (action!=Q_NULLPTR)
+			actionMgr->findAction(actionName)->setText(actionDescription);
+		else
+			addAction(actionName, fovGroup, actionDescription, this, [=](){setFOVDeg(static_cast<float>(cfov));}, QString("Ctrl+Alt+%1").arg(i));
+	}
 }
 
 void StelMovementMgr::setEquatorialMount(bool b)
 {
-	QString mode = qc_("Equatorial mount", "mount mode");
-	if (!b)
-		mode = qc_("Alt-azimuth mount", "mount mode");
+	const MountMode mm=getMountMode();
+	if ((mm==MountEquinoxEquatorial && b) || (mm==MountAltAzimuthal && !b))
+		return;
 
 	setMountMode(b ? MountEquinoxEquatorial : MountAltAzimuthal);
+	StelApp::immediateSave("navigation/viewing_mode", b ? "equator" : "horizon");
 
 	if (getFlagIndicationMountMode())
 	{
-		hideMessages();
-		displayMessage(mode);
+		QString mode = qc_("Equatorial mount", "mount mode");
+		if (!b)
+			mode = qc_("Alt-azimuth mount", "mount mode");
+
+		if (lastMessageID)
+			GETSTELMODULE(LabelMgr)->deleteLabel(lastMessageID);
+
+		StelProjector::StelProjectorParams projectorParams = StelApp::getInstance().getCore()->getCurrentStelProjectorParams();
+		StelPainter painter(StelApp::getInstance().getCore()->getProjection2d());
+		int yPositionOffset = qRound(projectorParams.viewportXywh[3]*projectorParams.viewportCenterOffset[1]);
+		int xPosition = qRound(projectorParams.viewportCenter[0] - painter.getFontMetrics().boundingRect(mode).width()/2);
+		int yPosition = qRound(projectorParams.viewportCenter[1] - yPositionOffset - painter.getFontMetrics().height()/2);
+		lastMessageID = GETSTELMODULE(LabelMgr)->labelScreen(mode, xPosition, yPosition, true, StelApp::getInstance().getScreenFontSize() + 3, "#99FF99", true, 2000);
 	}
+	core->setClearSkyOnce();
 }
 
 void StelMovementMgr::setMountMode(MountMode m)
@@ -252,7 +324,7 @@ void StelMovementMgr::setFlagLockEquPos(bool b)
 
 void StelMovementMgr::setViewUpVectorJ2000(const Vec3d& up)
 {
-	//qDebug() << "setViewUpvectorJ2000()";
+	//GETSTELMODULE(StelObjectMgr)->setExtraInfoString(StelObject::DebugAid, QString("setViewUpvectorJ2000(): setting upVectorMountFrame to ").append(j2000ToMountFrame(up).toString()));
 	upVectorMountFrame = j2000ToMountFrame(up);
 }
 
@@ -260,7 +332,7 @@ void StelMovementMgr::setViewUpVectorJ2000(const Vec3d& up)
 // We have a problem if alt=+/-90degrees: view and up angles are ill-defined (actually, angle between them=0 and therefore we saw shaky rounding effects), therefore Bug LP:1068529
 void StelMovementMgr::setViewUpVector(const Vec3d& up)
 {
-	//qDebug() << "setViewUpvector()";
+	//qDebug() << "setViewUpvector(): setting upVectorMountFrame to " << up;
 	upVectorMountFrame = up;
 }
 
@@ -310,7 +382,7 @@ bool StelMovementMgr::handleMouseMoves(int x, int y, Qt::MouseButtons)
 
 	if (isDragging && flagEnableMouseNavigation)
 	{
-		if (hasDragged || (std::sqrt((float)((x-previousX)*(x-previousX) +(y-previousY)*(y-previousY)))>dragTriggerDistance))
+		if (hasDragged || (sqrtf(static_cast<float>((x-previousX)*(x-previousX) +(y-previousY)*(y-previousY)))>dragTriggerDistance))
 		{
 			hasDragged = true;
 			setFlagTracking(false);
@@ -320,6 +392,7 @@ bool StelMovementMgr::handleMouseMoves(int x, int y, Qt::MouseButtons)
 			// We can hardly use the mouse exactly enough to go to the zenith/pole. Any mouse motion can safely reset the simplified up vector.
 			//qDebug() << "handleMouseMoves: resetting Up vector.";
 			setViewUpVector(Vec3d(0., 0., 1.));
+			core->setClearSkyOnce();
 			return true;
 		}
 	}
@@ -338,33 +411,82 @@ double StelMovementMgr::getCallOrder(StelModuleActionName actionName) const
 
 void StelMovementMgr::handleKeys(QKeyEvent* event)
 {
+	GimbalOrbit *gimbal=Q_NULLPTR;
+#ifdef USE_GIMBAL_ORBIT
+	StelCore *core=StelApp::getInstance().getCore();
+	Planet* obsPlanet= core->getCurrentPlanet().data();
+	if (obsPlanet->getPlanetType()==Planet::isObserver)
+	{
+		gimbal=static_cast<GimbalOrbit*>(obsPlanet->getOrbit());
+	}
+#endif
         if (event->type() == QEvent::KeyPress)
 	{
+		// qDebug() << "Modifiers:" << event->modifiers();
+		// FIXME: Alt modifier seems problematic. The keys to modify distance in an observer gimbal seem to
+		// collide with operating system hotkeys. Using Alt5/Alt6 is experimental just to have "some" working solution.
 		// Direction and zoom deplacements
 		switch (event->key())
 		{
 			case Qt::Key_Left:
-				turnLeft(true); break;
+				if (gimbal && event->modifiers().testFlag(Qt::AltModifier)){
+					gimbal->addToLongitude(-5.);
+					updateMotion(0.0);
+				} else {
+					turnLeft(true);
+				}
+				break;
 			case Qt::Key_Right:
-				turnRight(true); break;
+				if (gimbal && event->modifiers().testFlag(Qt::AltModifier)){
+					gimbal->addToLongitude(5.);
+					updateMotion(0.0);
+				} else
+				turnRight(true);
+				break;
 			case Qt::Key_Up:
-				if (event->modifiers().testFlag(Qt::ControlModifier)){
+				if (gimbal && event->modifiers().testFlag(Qt::AltModifier)){
+					gimbal->addToLatitude(5.);
+					updateMotion(0.0);
+				}
+				else if (event->modifiers().testFlag(Qt::ControlModifier)){
 					zoomIn(true);
 				} else {
 					turnUp(true);
 				}
 				break;
 			case Qt::Key_Down:
-				if (event->modifiers().testFlag(Qt::ControlModifier)) {
+				if (gimbal && event->modifiers().testFlag(Qt::AltModifier)){
+					gimbal->addToLatitude(-5.);
+					updateMotion(0.0);
+				}
+				else if (event->modifiers().testFlag(Qt::ControlModifier)) {
 					zoomOut(true);
 				} else {
 					turnDown(true);
 				}
 				break;
 			case Qt::Key_PageUp:
-				zoomIn(true); break;
+			case Qt::Key_multiply:
+				zoomIn(true);
+				break;
 			case Qt::Key_PageDown:
-				zoomOut(true); break;
+			case Qt::Key_division:
+				zoomOut(true);
+				break;
+			case Qt::Key_End:
+				if (gimbal && event->modifiers().testFlag(Qt::AltModifier))
+				{
+					gimbal->addToDistance(gimbal->getDistance()*0.05);
+					updateMotion(0.0);
+				}
+				break;
+			case Qt::Key_Home:
+				if (gimbal && event->modifiers().testFlag(Qt::AltModifier))
+				{
+					gimbal->addToDistance(-gimbal->getDistance()*0.05);
+					updateMotion(0.0);
+				}
+				break;
 			case Qt::Key_Shift:
 				moveSlow(true); break;
 			default:
@@ -415,12 +537,12 @@ void StelMovementMgr::handleKeys(QKeyEvent* event)
 //! Handle mouse wheel events.
 void StelMovementMgr::handleMouseWheel(QWheelEvent* event)
 {
-	if (flagEnableMouseNavigation==false)
+	if (flagEnableMouseZooming==false)
 		return;
 
 	// This managed only vertical wheel events.
 	// However, Alt-wheel switches this to horizontal, so allow alt-wheel and handle angles properly!
-	const float numSteps = (event->angleDelta().x() + event->angleDelta().y()) / 120.f;
+	const double numSteps = (event->angleDelta().x() + event->angleDelta().y()) / 120.;
 
 	if (event->modifiers() & Qt::ControlModifier)
 	{
@@ -429,34 +551,35 @@ void StelMovementMgr::handleMouseWheel(QWheelEvent* event)
 			// move time by years
 			double jdNow=core->getJD();
 			int year, month, day, hour, min, sec, millis;
-			StelUtils::getDateFromJulianDay(jdNow, &year, &month, &day);
-			StelUtils::getTimeFromJulianDay(jdNow, &hour, &min, &sec, &millis);
+			StelUtils::getDateTimeFromJulianDay(jdNow, &year, &month, &day, &hour, &min, &sec, &millis);
+			year+=qRound(numSteps);
 			double jdNew;
-			StelUtils::getJDFromDate(&jdNew, year+floor(numSteps), month, day, hour, min, sec);
+			StelUtils::getJDFromDate(&jdNew, year, month, day, hour, min, static_cast<float>(sec));
 			core->setJD(jdNew);
-			emit core->dateChanged();
+			emit core->dateChanged();			
+			emit core->dateChangedByYear(year);
 		}
 		else if (event->modifiers() & Qt::AltModifier)
 		{
 			// move time by days
-			core->setJD(core->getJD()+floor(numSteps));
+			core->setJD(core->getJD()+qRound(numSteps));
 			emit core->dateChanged();
 		}
 		else if (event->modifiers() & Qt::ShiftModifier)
 		{
 			// move time by hours
-			core->setJD(core->getJD()+floor(numSteps)/(24.f));
+			core->setJD(core->getJD()+qRound(numSteps)/(24.));
 		}
 		else
 		{
 			// move time by minutes
-			core->setJD(core->getJD()+floor(numSteps)/(24.f*60.f));
+			core->setJD(core->getJD()+qRound(numSteps)/(24.*60.));
 		}
 	}
 	else
 	{
-		const float zoomFactor = std::exp(-mouseZoomSpeed * numSteps / 60.f);
-		const float zoomDuration = 0.2f * qAbs(numSteps);
+		const double zoomFactor = exp(-mouseZoomSpeed * numSteps / 60.);
+		const float zoomDuration = 0.2f;
 		zoomTo(getAimFov() * zoomFactor, zoomDuration);
 	}
 	event->accept();
@@ -474,12 +597,29 @@ void StelMovementMgr::addTimeDragPoint(int x, int y)
 		timeDragHistory.removeFirst();
 }
 
+void StelMovementMgr::handleMouseReleaseWithoutSelection(QMouseEvent* event)
+{
+	if (event->type()!=QEvent::MouseButtonRelease || event->button()!=Qt::LeftButton)
+		return;
+	if (isDragging && hasDragged)
+	{
+		// End the drag (and time dragging) as usual
+		handleMouseClicks(event);
+		return;
+	}
+	isDragging = false;
+	event->accept();
+}
+
 bool StelMovementMgr::handlePinch(qreal scale, bool started)
 {
-#ifdef Q_OS_WIN
-	if (flagEnableMouseNavigation == false)
+	if (flagEnableMouseNavigation == false || flagEnableMouseZooming==false)
 		return true;
-#endif
+
+	// Cancel mouse navigation synthesized from the first touch,
+	// and prevent its release from being treated as a tap.
+	isDragging = false;
+	touchMouseClickCancelled = true;
 
 	static double previousFov = 0;
 	if (started)
@@ -491,40 +631,65 @@ bool StelMovementMgr::handlePinch(qreal scale, bool started)
 
 void StelMovementMgr::handleMouseClicks(QMouseEvent* event)
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	const auto eventPosX = event->position().x();
+	const auto eventPosY = event->position().y();
+#else
+	const auto eventPosX = event->x();
+	const auto eventPosY = event->y();
+#endif
 	switch (event->button())
 	{
 		case Qt::RightButton:
 		{
 			if (event->type()==QEvent::MouseButtonRelease)
 			{
-				// Deselect the selected object
-				StelApp::getInstance().getStelObjectMgr().unSelect();
-				setFlagLockEquPos(false);
+				// The code for deselect the selected object was moved into separate method.
+				deselection();
 				event->accept();
 				return;
 			}
 			break;
 		}
 		case Qt::LeftButton :
-			if (event->type()==QEvent::MouseButtonPress)
+			if (event->type()==QEvent::MouseButtonDblClick)
 			{
-				if (event->modifiers() & Qt::ControlModifier)
+				touchMouseClickCancelled = false;
+				if (objectMgr->getWasSelected())
+				{
+					moveToObject(objectMgr->getSelectedObject()[0],autoMoveDuration);
+					setFlagTracking(true);
+				}
+				event->accept();
+				return;
+			}
+			else if (event->type()==QEvent::MouseButtonPress)
+			{
+				touchMouseClickCancelled = false;
+				const auto modifiers = event->modifiers() & (Qt::ControlModifier|Qt::ShiftModifier|Qt::AltModifier);
+				if (modifiers == Qt::ControlModifier)
 				{
 					dragTimeMode=true;
 					beforeTimeDragTimeRate=core->getTimeRate();
 					timeDragHistory.clear();
-					addTimeDragPoint(event->x(), event->y());
+					addTimeDragPoint(eventPosX, eventPosY);
 				}
 				isDragging = true;
 				hasDragged = false;
-				previousX = event->x();
-				previousY = event->y();
+				previousX = eventPosX;
+				previousY = eventPosY;
 				event->accept();
 				return;
 			}
 			else if (event->type()==QEvent::MouseButtonRelease)
 			{
 				isDragging = false;
+				if (touchMouseClickCancelled)
+				{
+					touchMouseClickCancelled = false;
+					event->accept();
+					return;
+				}
 				if (hasDragged)
 				{
 					event->accept();
@@ -534,7 +699,7 @@ void StelMovementMgr::handleMouseClicks(QMouseEvent* event)
 						{
 							const double deltaT = timeDragHistory.last().runTime-timeDragHistory.first().runTime;
 							Vec2f d(timeDragHistory.last().x-timeDragHistory.first().x, timeDragHistory.last().y-timeDragHistory.first().y);
-							if (d.length()/deltaT<dragTriggerDistance)
+							if (d.norm()/static_cast<float>(deltaT) < dragTriggerDistance)
 							{
 								core->setTimeRate(StelCore::JD_SECOND);
 							}
@@ -562,26 +727,22 @@ void StelMovementMgr::handleMouseClicks(QMouseEvent* event)
 				{
 					// It's a normal click release
 					// TODO: Leave time dragging in Natural speed or zero speed (config option?) if mouse was resting
-			#ifdef Q_OS_MAC
+			#ifdef Q_OS_MACOS
 					// CTRL + left click = right click for 1 button mouse
 					if (event->modifiers().testFlag(Qt::ControlModifier))
 					{
-						StelApp::getInstance().getStelObjectMgr().unSelect();
+						objectMgr->unSelect();
 						event->accept();
 						return;
 					}
 
 					// Try to select object at that position
-					StelApp::getInstance().getStelObjectMgr().findAndSelect(StelApp::getInstance().getCore(), event->x(), event->y(),
-						event->modifiers().testFlag(Qt::MetaModifier) ? StelModule::AddToSelection : StelModule::ReplaceSelection);
+					objectMgr->findAndSelect(core, eventPosX, eventPosY, event->modifiers().testFlag(Qt::MetaModifier) ? StelModule::AddToSelection : StelModule::ReplaceSelection);
 			#else
-					StelApp::getInstance().getStelObjectMgr().findAndSelect(StelApp::getInstance().getCore(), event->x(), event->y(),
-						event->modifiers().testFlag(Qt::ControlModifier) ? StelModule::AddToSelection : StelModule::ReplaceSelection);
+					objectMgr->findAndSelect(core, eventPosX, eventPosY, event->modifiers().testFlag(Qt::ControlModifier) ? StelModule::AddToSelection : StelModule::ReplaceSelection);
 			#endif
-					if (StelApp::getInstance().getStelObjectMgr().getWasSelected())
-					{
+					if (objectMgr->getWasSelected())
 						setFlagTracking(false);
-					}
 					//GZ: You must comment out this line for testing Landscape transparency debug prints.
 					//event->accept();
 					return;
@@ -592,7 +753,7 @@ void StelMovementMgr::handleMouseClicks(QMouseEvent* event)
 				qDebug() << "StelMovementMgr::handleMouseClicks: unknown mouse event type, skipping: " << event->type();
 			}
 			break;
-		case Qt::MidButton :
+		case Qt::MiddleButton :
 			if (event->type()==QEvent::MouseButtonRelease)
 			{
 				if (objectMgr->getWasSelected())
@@ -605,6 +766,12 @@ void StelMovementMgr::handleMouseClicks(QMouseEvent* event)
 		default: break;
 	}
 	return;
+}
+
+void StelMovementMgr::setInitFov(double fov)
+{
+	initFov=fov;
+	StelApp::getInstance().getSettings()->setValue("navigation/init_fov", fov);
 }
 
 void StelMovementMgr::setInitViewDirectionToCurrent()
@@ -639,6 +806,7 @@ void StelMovementMgr::turnRight(bool s)
 	}
 	else
 		deltaAz = 0;
+	core->setClearSkyOnce();
 }
 
 void StelMovementMgr::turnLeft(bool s)
@@ -651,6 +819,7 @@ void StelMovementMgr::turnLeft(bool s)
 	}
 	else
 		deltaAz = 0;
+	core->setClearSkyOnce();
 }
 
 void StelMovementMgr::turnUp(bool s)
@@ -663,6 +832,7 @@ void StelMovementMgr::turnUp(bool s)
 	}
 	else
 		deltaAlt = 0;
+	core->setClearSkyOnce();
 }
 
 void StelMovementMgr::turnDown(bool s)
@@ -675,19 +845,26 @@ void StelMovementMgr::turnDown(bool s)
 	}
 	else
 		deltaAlt = 0;
+	core->setClearSkyOnce();
 }
 
 
 void StelMovementMgr::zoomIn(bool s)
 {
 	if (flagEnableZoomKeys)
+	{
 		deltaFov = -1*(s!=0);
+		core->setClearSkyOnce();
+	}
 }
 
 void StelMovementMgr::zoomOut(bool s)
 {
 	if (flagEnableZoomKeys)
+	{
 		deltaFov = (s!=0);
+		core->setClearSkyOnce();
+	}
 }
 
 void StelMovementMgr::lookEast(bool zero)
@@ -698,20 +875,20 @@ void StelMovementMgr::lookEast(bool zero)
 	if (zero)
 	{
 		alt = 0.0f;
-		cy = M_PI/2.;
+		cy = M_PI_2f;
 		StelUtils::spheToRect(cy, alt, dir);
 
-		setViewDirectionJ2000(core->altAzToJ2000(Vec3d(dir[0], dir[1], dir[2]), StelCore::RefractionOff));
+		setViewDirectionJ2000(core->altAzToJ2000(dir.toVec3d(), StelCore::RefractionOff));
 		setViewUpVector(Vec3d(0., 0., 1.));
 		return;
 	}
 
 	StelUtils::rectToSphe(&cy,&alt,core->j2000ToAltAz(getViewDirectionJ2000(), StelCore::RefractionOff));
-	cy = M_PI/2.;
+	cy = M_PI_2f;
 	StelUtils::spheToRect(cy, alt, dir);
-	setViewDirectionJ2000(core->altAzToJ2000(Vec3d(dir[0], dir[1], dir[2]), StelCore::RefractionOff));
-	//qDebug() << "Setting East at Alt:" << cx*180./M_PI;
-	if ((mountMode==MountAltAzimuthal) && (fabsf(alt)>M_PI/2-0.0001) && (fabs(upVectorMountFrame[2])<0.001))
+	setViewDirectionJ2000(core->altAzToJ2000(dir.toVec3d(), StelCore::RefractionOff));
+	//qDebug() << "Setting East at Alt:" << alt*M_180_PIf;
+	if ((mountMode==MountAltAzimuthal) && (fabsf(alt)>M_PI_2f-0.0001f) && (fabs(upVectorMountFrame[2])<0.001))
 	{
 		// Special case: we already look into zenith (with rounding tolerance). Bring East to bottom of screen.
 		upVectorMountFrame.set(0., -1.*StelUtils::sign(alt), 0.);
@@ -727,20 +904,20 @@ void StelMovementMgr::lookWest(bool zero)
 	if (zero)
 	{
 		alt = 0.0f;
-		cy = 3.*M_PI/2.;
+		cy = 3.f*M_PI_2f;
 		StelUtils::spheToRect(cy, alt, dir);
 
-		setViewDirectionJ2000(core->altAzToJ2000(Vec3d(dir[0], dir[1], dir[2]), StelCore::RefractionOff));
+		setViewDirectionJ2000(core->altAzToJ2000(dir.toVec3d(), StelCore::RefractionOff));
 		setViewUpVector(Vec3d(0., 0., 1.));
 		return;
 	}
 
 	StelUtils::rectToSphe(&cy,&alt,core->j2000ToAltAz(getViewDirectionJ2000(), StelCore::RefractionOff));
-	cy = 3.*M_PI/2.;
+	cy = 3.f*M_PI_2f;
 	StelUtils::spheToRect(cy, alt, dir);
-	setViewDirectionJ2000(core->altAzToJ2000(Vec3d(dir[0], dir[1], dir[2]), StelCore::RefractionOff));
-	//qDebug() << "Setting West at Alt:" << cx*180./M_PI;
-	if ((mountMode==MountAltAzimuthal) &&  (fabsf(alt)>M_PI/2-0.0001) && (fabs(upVectorMountFrame[2])<0.001))
+	setViewDirectionJ2000(core->altAzToJ2000(dir.toVec3d(), StelCore::RefractionOff));
+	//qDebug() << "Setting West at Alt:" << alt*M_180_PIf;
+	if ((mountMode==MountAltAzimuthal) &&  (fabsf(alt)>M_PI_2f-0.0001f) && (fabs(upVectorMountFrame[2])<0.001))
 	{
 		// Special case: we already look into zenith (with rounding tolerance). Bring West to bottom of screen.
 		upVectorMountFrame.set(0., StelUtils::sign(alt), 0.);
@@ -756,21 +933,21 @@ void StelMovementMgr::lookNorth(bool zero)
 	if (zero)
 	{
 		alt = 0.0f;
-		cy = M_PI;
+		cy = M_PIf;
 		StelUtils::spheToRect(cy, alt, dir);
 
-		setViewDirectionJ2000(core->altAzToJ2000(Vec3d(dir[0], dir[1], dir[2]), StelCore::RefractionOff));
+		setViewDirectionJ2000(core->altAzToJ2000(dir.toVec3d(), StelCore::RefractionOff));
 		setViewUpVector(Vec3d(0., 0., 1.));
 		return;
 	}
 
 	StelUtils::rectToSphe(&cy,&alt,core->j2000ToAltAz(getViewDirectionJ2000(), StelCore::RefractionOff));
-	cy = M_PI;
+	cy = M_PIf;
 	StelUtils::spheToRect(cy, alt, dir);
-	setViewDirectionJ2000(core->altAzToJ2000(Vec3d(dir[0], dir[1], dir[2]), StelCore::RefractionOff));
+	setViewDirectionJ2000(core->altAzToJ2000(dir.toVec3d(), StelCore::RefractionOff));
 
-	//qDebug() << "Setting North at Alt:" << cx*180./M_PI;
-	if ((mountMode==MountAltAzimuthal) &&  (fabsf(alt)>M_PI/2-0.0001) && (fabs(upVectorMountFrame[2])<0.001))
+	//qDebug() << "Setting North at Alt:" << alt*M_180_PIf;
+	if ((mountMode==MountAltAzimuthal) &&  (fabsf(alt)>M_PI_2f-0.0001f) && (fabs(upVectorMountFrame[2])<0.001))
 	{
 		// Special case: we already look into zenith (with rounding tolerance). Bring North to bottom of screen.
 		upVectorMountFrame.set(StelUtils::sign(alt), 0., 0.);
@@ -789,7 +966,7 @@ void StelMovementMgr::lookSouth(bool zero)
 		cy = 0.0f;
 		StelUtils::spheToRect(cy, alt, dir);
 
-		setViewDirectionJ2000(core->altAzToJ2000(Vec3d(dir[0], dir[1], dir[2]), StelCore::RefractionOff));
+		setViewDirectionJ2000(core->altAzToJ2000(dir.toVec3d(), StelCore::RefractionOff));
 		setViewUpVector(Vec3d(0., 0., 1.));
 		return;
 	}
@@ -797,10 +974,10 @@ void StelMovementMgr::lookSouth(bool zero)
 	StelUtils::rectToSphe(&cy,&alt,core->j2000ToAltAz(getViewDirectionJ2000(), StelCore::RefractionOff));
 	cy = 0.f;
 	StelUtils::spheToRect(cy, alt, dir);
-	setViewDirectionJ2000(core->altAzToJ2000(Vec3d(dir[0], dir[1], dir[2]), StelCore::RefractionOff));
+	setViewDirectionJ2000(core->altAzToJ2000(dir.toVec3d(), StelCore::RefractionOff));
 
-	//qDebug() << "Setting South at Alt:" << cx*180./M_PI;
-	if ((mountMode==MountAltAzimuthal) &&  (fabsf(alt)>M_PI/2-0.0001) && (fabs(upVectorMountFrame[2])<0.001))
+	//qDebug() << "Setting South at Alt:" << alt*M_180_PIf;
+	if ((mountMode==MountAltAzimuthal) &&  (fabsf(alt)>M_PI_2f-0.0001f) && (fabs(upVectorMountFrame[2])<0.001))
 	{
 		// Special case: we already look into zenith (with rounding tolerance). Bring South to bottom of screen.
 		upVectorMountFrame.set(-1.*StelUtils::sign(alt), 0., 0.);
@@ -808,53 +985,106 @@ void StelMovementMgr::lookSouth(bool zero)
 	}
 }
 
-void StelMovementMgr::lookZenith(void)
+// Look immediately towards Zenith, turning selected azimuth horizon to screen bottom.
+// @param azi bottom azimuth. (default 180=South, 90=East, etc.)
+void StelMovementMgr::lookZenith(double azi)
 {
-	Vec3f dir;
-	StelUtils::spheToRect(M_PI, M_PI/2., dir);
+	Vec3d dir;
+	StelUtils::spheToRect(-azi*M_PI_180, M_PI_2, dir);
 	//qDebug() << "lookZenith: Up is " << upVectorMountFrame[0] << "/" << upVectorMountFrame[1] << "/" << upVectorMountFrame[2];
-	setViewDirectionJ2000(core->altAzToJ2000(Vec3d(dir[0], dir[1], dir[2]), StelCore::RefractionOff));
+	setViewDirectionJ2000(core->altAzToJ2000(dir, StelCore::RefractionOff));
 	//qDebug() << "lookZenith: View is " << viewDirectionMountFrame[0] << "/" << viewDirectionMountFrame[1] << "/" << viewDirectionMountFrame[2];
 	if (mountMode==MountAltAzimuthal)
 	{	// ensure a stable up vector that makes the bottom of the screen point south.
-		upVectorMountFrame.set(-1., 0., 0.);
+		upVectorMountFrame.set(cos(-azi*M_PI_180), sin(-azi*M_PI_180), 0.);
 		//qDebug() << "lookZenith: better Up is " << upVectorMountFrame[0] << "/" << upVectorMountFrame[1] << "/" << upVectorMountFrame[2];
 	}
+	else
+		if (azi != 180.0)
+			qWarning() << "StelMovementMgr::lookZenith() in Equatorial mount mode cannot set custom azimuth" << azi;
 }
 
-void StelMovementMgr::lookNadir(void)
+// Look immediately towards Nadir, turning selected horizon azimuth to screen top.
+// @param azi top azimuth. (default 180=South, 90=East, etc.)
+void StelMovementMgr::lookNadir(double azi)
 {
-	Vec3f dir;
-	StelUtils::spheToRect(M_PI, -M_PI/2., dir);
+	Vec3d dir;
+	StelUtils::spheToRect(M_PI-azi*M_PI_180, -M_PI_2, dir);
 	//qDebug() << "lookNadir: Up is " << upVectorMountFrame[0] << "/" << upVectorMountFrame[1] << "/" << upVectorMountFrame[2];
-	setViewDirectionJ2000(core->altAzToJ2000(Vec3d(dir[0], dir[1], dir[2]), StelCore::RefractionOff));
+	setViewDirectionJ2000(core->altAzToJ2000(dir, StelCore::RefractionOff));
 	//qDebug() << "lookNadir: View is " << viewDirectionMountFrame[0] << "/" << viewDirectionMountFrame[1] << "/" << viewDirectionMountFrame[2];
 	if (mountMode==MountAltAzimuthal)
 	{	// ensure a stable up vector that makes the top of the screen point south.
-		upVectorMountFrame.set(-1., 0., 0.);
+		upVectorMountFrame.set(cos(M_PI-azi*M_PI_180), sin(M_PI-azi*M_PI_180), 0.);
 		//qDebug() << "lookNadir: better Up is " << upVectorMountFrame[0] << "/" << upVectorMountFrame[1] << "/" << upVectorMountFrame[2];
 	}
+	else
+		if (azi != 180.0)
+			qWarning() << "StelMovementMgr::lookNadir() in Equatorial mount mode cannot set custom azimuth" << azi;
 }
 
 void StelMovementMgr::lookTowardsNCP(void)
 {
+	if (mountMode==StelMovementMgr::MountEquinoxEquatorial)
+	{
+		Vec3d viewVector=core->j2000ToEquinoxEqu(getViewDirectionJ2000(), StelCore::RefractionOff);
+		if (qFuzzyCompare(viewVector[2], 1.)) // Already looking to north pole. Do nothing.
+		{
+			return;
+		}
+		else if (qFuzzyCompare(viewVector[2], -1.)) // Stress test! We are looing to the south pole and just want to flip over.
+		{
+			viewDirectionMountFrame[2]*=-1;
+			upVectorMountFrame *= -1;
+			return;
+		}
+
+		double RA, dec;
+		StelUtils::rectToSphe(&RA, &dec, viewVector);
+		Vec3d safeUp(-viewVector[0], -viewVector[1], 0.);
+		safeUp.normalize();
+		setViewUpVector(safeUp);
+	}
 	setViewDirectionJ2000(core->equinoxEquToJ2000(Vec3d(0,0,1), StelCore::RefractionOff));
 }
 
 void StelMovementMgr::lookTowardsSCP(void)
 {
+	if (mountMode==StelMovementMgr::MountEquinoxEquatorial)
+	{
+		Vec3d viewVector=core->j2000ToEquinoxEqu(getViewDirectionJ2000(), StelCore::RefractionOff);
+		if (qFuzzyCompare(viewVector[2], -1.)) // Already looking to south pole. Do nothing.
+		{
+			return;
+		}
+		else if (qFuzzyCompare(viewVector[2], 1.)) // Stress test! We are looing to the north pole and just want to flip over.
+		{
+			viewDirectionMountFrame[2]*=-1;
+			upVectorMountFrame *= -1;
+			return;
+		}
+
+		double RA, dec;
+		StelUtils::rectToSphe(&RA, &dec, viewVector);
+		Vec3d safeUp(viewVector[0], viewVector[1], 0.);
+		safeUp.normalize();
+		setViewUpVector(safeUp);
+	}
 	setViewDirectionJ2000(core->equinoxEquToJ2000(Vec3d(0,0,-1), StelCore::RefractionOff));
+}
+
+void StelMovementMgr::setFOVDeg(float fov)
+{
+	zoomTo(fov, 1.f);
 }
 
 // Increment/decrement smoothly the vision field and position
 void StelMovementMgr::updateMotion(double deltaTime)
 {
-	updateVisionVector(deltaTime);
-
 	const StelProjectorP proj = core->getProjection(StelCore::FrameJ2000);
 	// the more it is zoomed, the lower the moving speed is (in angle)
 	double depl=keyMoveSpeed*deltaTime*1000*currentFov;
-	double deplzoom=keyZoomSpeed*deltaTime*1000*proj->deltaZoom(currentFov*(M_PI/360.0))*(360.0/M_PI);
+	double deplzoom=keyZoomSpeed*deltaTime*1000*static_cast<double>(proj->deltaZoom(static_cast<float>(currentFov)*(M_PIf/360.0f)))*(360.0/M_PI);
 
 	if (flagMoveSlow)
 	{
@@ -891,21 +1121,27 @@ void StelMovementMgr::updateMotion(double deltaTime)
 	if (deltaFov<0)
 	{
 		deltaFov=qMax(-0.15*currentFov, -deplzoom*5);
+		changeFov(deltaFov);
 	}
 	else if (deltaFov>0)
 	{
 		deltaFov = qMin(20., deplzoom*5.);
-	}
-
-	if (deltaFov != 0 )
-	{
 		changeFov(deltaFov);
 	}
+
+	if (flagCustomPan)
+	{
+		deltaAz  = rateX*M_PI_180*deltaTime;
+		deltaAlt = rateY*M_PI_180*deltaTime;
+	}
+
+	updateVisionVector(deltaTime);
 	panView(deltaAz, deltaAlt);
 	updateAutoZoom(deltaTime);
 }
 
-// called at begin of updateMotion()
+// Called after manual FOV changes so viewport-offset tracking uses the FOV
+// that will be rendered for this frame.
 void StelMovementMgr::updateVisionVector(double deltaTime)
 {
 	// Specialized setups cannot use this functionality!
@@ -943,7 +1179,7 @@ void StelMovementMgr::updateVisionVector(double deltaTime)
 
 			double lat, lon;
 			StelUtils::rectToSphe(&lon, &lat, v);
-			float altOffset=core->getCurrentStelProjectorParams().viewportCenterOffset[1]*currentFov*M_PI/180.0f;
+			double altOffset=core->getCurrentStelProjectorParams().viewportCenterOffset[1]*currentFov*M_PI_180;
 			lat+=altOffset;
 			StelUtils::spheToRect(lon, lat, v);
 			move.aim=mountFrameToJ2000(v);
@@ -952,28 +1188,42 @@ void StelMovementMgr::updateVisionVector(double deltaTime)
 			// For aiming at objects, we can assume simple up vector.
 			move.startUp=getViewUpVectorJ2000();
 			move.aimUp=mountFrameToJ2000(Vec3d(0., 0., 1.));
+			//move.aimUp=Vec3d(0., 0., 1.);
+			move.aimUpCopy=move.aimUp;
 		}
 		else // no targetObject:
 		{
-//			if (move.mountMode == MountAltAzimuthal)
-//			{
-//				move.startUp=Vec3d(0., 0., 1.);
-//				move.aimUp=Vec3d(0., 0., 1.);
-//			}
-//			else
-//			{ // March 2016
-				move.startUp=getViewUpVectorJ2000();
-				move.aimUp=mountFrameToJ2000(Vec3d(0., 0., 1.));
-//			}
+			move.startUp=getViewUpVectorJ2000();
+			move.aimUp=mountFrameToJ2000(Vec3d(0., 0., 1.));
 		}
-		move.coef+=move.speed*deltaTime*1000;
-		//qDebug() << "updateVisionVector: setViewUpvectorJ2000 L813";
+		move.coef+=move.speed*static_cast<float>(deltaTime)*1000;
+		//setViewUpVectorJ2000(mountFrameToJ2000(move.aimUp)); // Is this the little flicker? --> NO This would show tited view.
 		setViewUpVectorJ2000(move.aimUp);
-		if (move.coef>=1.)
+		//qDebug() << "transitional upVectorMountFrame=" << upVectorMountFrame;
+
+		if (move.coef>=1.f)
 		{
 			//qDebug() << "AutoMove finished. Setting Up vector (in mount frame) to " << upVectorMountFrame.v[0] << "/" << upVectorMountFrame.v[1] << "/" << upVectorMountFrame.v[2];
 			flagAutoMove=false;
-			move.coef=1.;
+			move.coef=1.f;
+
+			//qDebug() << "Mount/Pole difference =" << fabs((fabs(viewDirectionMountFrame.v[2]) - 1.));
+			if (fabs((fabs(viewDirectionMountFrame.v[2]) - 1.)) < 0.00001 )
+			{
+				//qDebug() << "ATTENTION: View towards or near the pole of the mount frame. This would cause black screen or orientation jitter.";
+				//qDebug() << "\tviewDirectionMountFrame=" << viewDirectionMountFrame;
+				//qDebug() << "\tviewDirectionJ2000=" << viewDirectionJ2000;
+				//qDebug() << "\tupVectorMountFrame=" << upVectorMountFrame;
+				//qDebug() << "\tmove.aimUpCopy=" << move.aimUpCopy;
+
+				//qDebug() << "Recreating up vector from stored copy." << move.aimUpCopy;
+				setViewUpVector(move.aimUpCopy);
+
+				//qDebug() << "NEW VECTORS";
+				//qDebug() << "\tviewDirectionMountFrame=" << viewDirectionMountFrame;
+				//qDebug() << "\tviewDirectionJ2000=" << viewDirectionJ2000;
+				//qDebug() << "\tupVectorMountFrame=" << upVectorMountFrame;
+			}
 		}
 
 		// Use a smooth function
@@ -981,15 +1231,15 @@ void StelMovementMgr::updateVisionVector(double deltaTime)
 		double c;
 		switch (zoomingMode){
 			case ZoomIn:
-				c=(move.coef>.9 ? 1. : 1. - pow(1.-1.11*move.coef,3.)); break;
+				c=(move.coef>.9f ? 1. : 1. - static_cast<double>(powf(1.f-1.11f*move.coef,3.f))); break;
 			case ZoomOut:
 				// keep in view at first as zoom out
-				c=(move.coef<0.1 ? 0. : pow(1.11*(move.coef-.1),3.)); break;
+				c=(move.coef<0.1f ? 0. : static_cast<double>(powf(1.11f*(move.coef-.1f),3.f))); break;
 			default:
-				c = std::atan(smooth * 2.*move.coef-smooth)/std::atan(smooth)/2+0.5;
+				c = static_cast<double>(std::atan(smooth * 2.f*move.coef-smooth)/std::atan(smooth)/2+0.5f);
 		}
 
-		// 2016-03: In case of azimuthal moves, it is not useful to compute anything from J2000 coordinates.
+		// In case of azimuthal moves, it is not useful to compute anything from J2000 coordinates.
 		// Imagine a slow AltAz move during speedy timelapse: Aim will move!
 		// TODO: all variants...
 		Vec3d tmpStart;
@@ -1009,7 +1259,7 @@ void StelMovementMgr::updateVisionVector(double deltaTime)
 		StelUtils::rectToSphe(&ra_aim, &de_aim, tmpAim);
 
 		// Make sure the position of the object to be aimed at is defined...
-		Q_ASSERT(move.aim[0]==move.aim[0] && move.aim[1]==move.aim[1] && move.aim[2]==move.aim[2]);
+		Q_ASSERT(!qIsNaN(move.aim[0]) && !qIsNaN(move.aim[1]) && !qIsNaN(move.aim[2]));
 		// Trick to choose the good moving direction and never travel on a distance > PI
 		if (ra_aim-ra_start > M_PI)
 		{
@@ -1023,18 +1273,7 @@ void StelMovementMgr::updateVisionVector(double deltaTime)
 		const double ra_now = ra_aim*c + ra_start*(1.-c);
 		Vec3d tmp;
 		StelUtils::spheToRect(ra_now, de_now, tmp);
-		// now tmp is either Mountframe or AltAz interpolated vector.
-//		if (move.mountMode==MountAltAzimuthal)
-//		{ // Actually, Altaz moves work in Altaz coords only. Maybe we are here?
-//		}
-//		else
-			setViewDirectionJ2000(mountFrameToJ2000(tmp));
-//			if (move.mountMode==MountAltAzimuthal)
-//			{
-//				setViewUpVector(Vec3d(0., 0., 1.));
-//				qDebug() << "We do indeed set this";
-//			}
-		// qDebug() << "setting view direction to " << tmp.v[0] << "/" << tmp.v[1] << "/" << tmp.v[2];
+		setViewDirectionJ2000(mountFrameToJ2000(tmp));
 	}
 	else // no autoMove
 	{
@@ -1063,12 +1302,11 @@ void StelMovementMgr::updateVisionVector(double deltaTime)
 
 			double lat, lon; // general: longitudinal, latitudinal
 			StelUtils::rectToSphe(&lon, &lat, v);
-			float latOffset=core->getCurrentStelProjectorParams().viewportCenterOffset[1]*currentFov*M_PI/180.0f;
+			double latOffset=static_cast<double>(core->getCurrentStelProjectorParams().viewportCenterOffset[1]) * currentFov*M_PI_180;
 			lat+=latOffset;
 			StelUtils::spheToRect(lon, lat, v);
 
 			setViewDirectionJ2000(mountFrameToJ2000(v));
-			//qDebug() << "setViewUpVector() L930";
 			setViewUpVectorJ2000(mountFrameToJ2000(Vec3d(0., 0., 1.))); // Does not disturb to reassure this former default.
 		}
 		else // not tracking or no selection
@@ -1085,12 +1323,25 @@ void StelMovementMgr::updateVisionVector(double deltaTime)
 				// After setting time, moveToAltAz broke the up vector without this:
 				// Make sure this does not now break zenith views!
 				// Or make sure to call moveToAltAz twice.
-				//qDebug() << "setUpVectorJ2000 woe L947";
-				//setViewUpVectorJ2000(mountFrameToJ2000(Vec3d(0.,0.,1.)));
-				setViewUpVectorJ2000(mountFrameToJ2000(upVectorMountFrame)); // maybe fixes? / < < < < < < < < < < THIS WAS THE BIG ONE
+				setViewUpVectorJ2000(mountFrameToJ2000(upVectorMountFrame));
 			}
 		}
 	}
+	//GETSTELMODULE(StelObjectMgr)->setExtraInfoString(StelObject::DebugAid, QString("upVectorMountFrame: %1<br/>").arg(upVectorMountFrame.toString()));
+}
+
+void StelMovementMgr::deselection(void)
+{
+	// Deselect the selected object
+	StelApp::getInstance().getStelObjectMgr().unSelect();
+	setFlagLockEquPos(false);
+}
+
+void StelMovementMgr::reSelectLastObject(void)
+{
+	StelObjectP lastSelectedObject = objectMgr->getLastSelectedObject();
+	if (!lastSelectedObject.isNull())
+		objectMgr->setSelectedObject(lastSelectedObject);
 }
 
 // Go and zoom to the selected object. (Action linked to key, default "/")
@@ -1117,18 +1368,18 @@ void StelMovementMgr::autoZoomIn(float moveDuration, bool allowManualZoom)
 	if( allowManualZoom && flagManualZoom )
 	{
 		// if manual zoom mode, user can zoom in incrementally
-		float newfov = currentFov*0.5f;
+		double newfov = currentFov*0.5;
 		zoomTo(newfov, manualMoveDuration);
 	}
 	else
 	{
-		float satfov = objectMgr->getSelectedObject()[0]->getSatellitesFov(core);
+		double satfov = objectMgr->getSelectedObject()[0]->getSatellitesFov(core);
 
 		if (satfov>0.0 && currentFov*0.9>satfov)
 			zoomTo(satfov, moveDuration);
 		else
 		{
-			float closefov = objectMgr->getSelectedObject()[0]->getCloseViewFov(core);
+			double closefov = objectMgr->getSelectedObject()[0]->getCloseViewFov(core);
 			if (currentFov>closefov)
 				zoomTo(closefov, moveDuration);
 		}
@@ -1145,7 +1396,7 @@ void StelMovementMgr::autoZoomOut(float moveDuration, bool full)
 	{
 		// If the selected object has satellites, unzoom to satellites view
 		// unless specified otherwise
-		float satfov = objectMgr->getSelectedObject()[0]->getSatellitesFov(core);
+		double satfov = objectMgr->getSelectedObject()[0]->getSatellitesFov(core);
 
 		if (satfov>0.0 && currentFov<=satfov*0.9)
 		{
@@ -1207,8 +1458,9 @@ void StelMovementMgr::moveToJ2000(const Vec3d& aim, const Vec3d& aimUp, float mo
 	move.aim=aim;
 	move.aim.normalize();
 	move.aim*=2.;
-	move.aimUp=aimUp; // the new up vector. We cannot simply keep vertical axis, there may be the intention to look into the zenith or so.
+	move.aimUp=aimUp; // the new up vector. We cannot simply keep vertical axis, there may be the intention to look into the pole or so.
 	move.aimUp.normalize();
+	move.aimUpCopy=move.aimUp;
 	move.start=viewDirectionJ2000;	
 	move.start.normalize();
 	move.startUp=getViewUpVectorJ2000();
@@ -1229,6 +1481,7 @@ void StelMovementMgr::moveToObject(const StelObjectP& target, float moveDuration
 	move.aim=Vec3d(0.);
 	move.aimUp=mountFrameToJ2000(Vec3d(0., 0., 1.)); // the new up vector. We try simply vertical axis here. (Should be same as pre-0.15)
 	move.aimUp.normalize();
+	move.aimUpCopy=move.aimUp;
 	move.start=viewDirectionJ2000;
 	move.start.normalize();
 	move.startUp=getViewUpVectorJ2000();
@@ -1241,7 +1494,7 @@ void StelMovementMgr::moveToObject(const StelObjectP& target, float moveDuration
 	flagAutoMove = true;
 }
 
-// March 2016: This call does nothing when mount frame is not AltAzi! (TODO later: rethink&fix.)
+// This call does nothing when mount frame is not AltAzi! (TODO later: rethink&fix.)
 void StelMovementMgr::moveToAltAzi(const Vec3d& aim, const Vec3d &aimUp, float moveDuration, ZoomingMode zooming)
 {
 	if (mountMode!=StelMovementMgr::MountAltAzimuthal)
@@ -1259,21 +1512,51 @@ void StelMovementMgr::moveToAltAzi(const Vec3d& aim, const Vec3d &aimUp, float m
 	move.aim*=2.;
 	move.aimUp=aimUp; // the new up vector. We cannot simply keep vertical axis, there may be the intention to look into the zenith or so.
 	move.aimUp.normalize();
+	move.aimUpCopy=move.aimUp;
 	move.start=core->j2000ToAltAz(viewDirectionJ2000, StelCore::RefractionOff);
 	move.start.normalize();
-	move.startUp.set(0., 0., 1.);
+	//qDebug() << "move.start=" << move.start;
+
+	// In the rare case that we currently sit in the zenith, the current up vector cannot be 0/0/1.
+	// The only way to come here would have been a previously programmed moveToAltAzi(zenith), and optional move around zenith/nadir by left/right keys.
+	// We decode view azimuth from the current up vector and set our move.start direction to the same azimuth, just off the zenith/nadir.
+	Vec3d currentUp=upVectorMountFrame; // j2000ToMountFrame(getViewUpVectorJ2000());
+	if (fabs(currentUp[2]) < 1.e-12)
+	{
+		//qDebug() << "Start a programmed move out of the zenith! Decode azimuth from the up vector." << currentUp;
+		// CurrentUp reported as -1/0/0 when looking towards zenith/south
+		double az=StelUtils::fmodpos(-atan2(currentUp[1], currentUp[0]), 2.*M_PI); // or some permutation! 0/1 seems wrong.
+		double alt=acos(qBound(-1.,currentUp[2],1.)); // Ambiguous - One of the poles! We still need info from the view vector.
+		Vec3d currentAim=core->j2000ToAltAz(viewDirectionJ2000, StelCore::RefractionOff);
+		//qDebug() << "current pre-move view vector is" << currentAim;
+		if (currentAim[2]<0)
+		{
+			alt*=-1;
+			az+=M_PI;
+		}
+		//qDebug() << "current pre-move view decoded as az=" << az*M_180_PI << " alt=" << alt*M_180_PI;
+		// Compare with current view direction. Take this (presumably looking into 0/0/1 or 0/0/-1), reduce by 1e-4 degrees
+		// reduce altitude, build new view vector, set move.start.
+		Vec3d safeAltAz;
+		alt-=1e-4*M_PI_180*StelUtils::sign(alt);
+		StelUtils::spheToRect(M_PI-az, alt, safeAltAz);
+		//qDebug() << "pre-move view vector reduced to az=" << az*M_180_PI << "alt=" << alt*M_180_PI << "-->" << safeAltAz;
+		move.start=safeAltAz; //core->altAzToJ2000(safeAltAz, StelCore::RefractionOff);
+		viewDirectionJ2000=core->altAzToJ2000(move.start, StelCore::RefractionOff);
+		upVectorMountFrame.set(0,0,1);
+	}
+	move.startUp=aimUp; // we must put this to the target up vector immediately.
 	move.speed=1.f/(moveDuration*1000);
 	move.coef=0.;
 	move.targetObject.clear();
 	move.mountMode=MountAltAzimuthal; // This signals: start and aim are given in AltAz coordinates.
 	flagAutoMove = true;
-	//	// debug output if required
-	//	double currAlt, currAzi, newAlt, newAzi;
-	//	StelUtils::rectToSphe(&currAzi, &currAlt, move.start);
-	//	StelUtils::rectToSphe(&newAzi, &newAlt, move.aim);
-	//	qDebug() << "StelMovementMgr::moveToAltAzi() from alt:" << currAlt*(180./M_PI) << "/azi" << currAzi*(180./M_PI)  << "to alt:" << newAlt*(180./M_PI)  << "azi" << newAzi*(180./M_PI) ;
+	// debug output if required
+	//double currAlt, currAzi, newAlt, newAzi;
+	//StelUtils::rectToSphe(&currAzi, &currAlt, move.start);
+	//StelUtils::rectToSphe(&newAzi, &newAlt, move.aim);
+	//qDebug() << "StelMovementMgr::moveToAltAzi() from alt:" << currAlt*(180./M_PI) << "/azi" << currAzi*(180./M_PI)  << "to alt:" << newAlt*(180./M_PI)  << "azi" << newAzi*(180./M_PI) ;
 }
-
 
 Vec3d StelMovementMgr::j2000ToMountFrame(const Vec3d& v) const
 {
@@ -1318,6 +1601,24 @@ void StelMovementMgr::setViewDirectionJ2000(const Vec3d& v)
 
 void StelMovementMgr::panView(const double deltaAz, const double deltaAlt)
 {
+	if (core->getCurrentProjectionType()==StelCore::ProjectionCylinderFill) // Inhibit any motion in this projection!
+	{
+		Vec3d tmp;
+		switch (mountMode){
+			case MountEquinoxEquatorial:
+				StelUtils::spheToRect(M_PI, 0., tmp);
+				break;
+			default:
+				StelUtils::spheToRect(0., 0., tmp);
+				break;
+		}
+
+		setViewDirectionJ2000(mountFrameToJ2000(tmp));
+		setViewUpVector(Vec3d(0., 0., 1.));
+
+		return;
+	}
+
 	// DONE 2016-12 FIX UP VECTOR PROBLEM
 	// The function is called in update loops, so make a quick check for exit.
 	if ((deltaAz==0.) && (deltaAlt==0.))
@@ -1331,7 +1632,7 @@ void StelMovementMgr::panView(const double deltaAz, const double deltaAlt)
 
 	// if we are just looking into the pole, azimuth can hopefully be recovered from the customized up vector!
 	// When programmatically centering on a pole, we should have set a better up vector for |alt|>0.9*M_PI/2.
-	if (fabs(altVision)> 0.95* M_PI/2.)
+	if (fabs(altVision)> 0.95* M_PI_2)
 	{
 		if (upVectorMountFrame.v[2] < 0.9)
 		{
@@ -1341,16 +1642,16 @@ void StelMovementMgr::panView(const double deltaAz, const double deltaAlt)
 				azVision+=M_PI;
 		}
 		// Remove these lines if all is OK.
-		else
-		{
-			 //qDebug() << "panView: UpVector:" << upVectorMountFrame.v[0] << "/" << upVectorMountFrame.v[1] << "/" << upVectorMountFrame.v[2] << "Cannot recover azimuth. Hope it's OK";
-		}
+//		else
+//		{
+//			 qDebug() << "panView: UpVector:" << upVectorMountFrame.v[0] << "/" << upVectorMountFrame.v[1] << "/" << upVectorMountFrame.v[2] << "Cannot recover azimuth. Hope it's OK";
+//		}
 	}
 
 	// if we are moving in the Azimuthal angle (left/right)
-	if (deltaAz)
+	if (fabs(deltaAz)>1e-10)
 		azVision-=deltaAz;
-	if (deltaAlt)
+	if (fabs(deltaAlt)>1e-10)
 	{
 		//if (altVision+deltaAlt <= M_PI_2 && altVision+deltaAlt >= -M_PI_2)
 			altVision+=deltaAlt;
@@ -1361,20 +1662,21 @@ void StelMovementMgr::panView(const double deltaAz, const double deltaAlt)
 	}
 
 	// recalc all the position variables
-	if (deltaAz || deltaAlt)
+	if ((fabs(deltaAz)>1e-10) || (fabs(deltaAlt)>1e-10))
 	{
 		setFlagTracking(false);
 		Vec3d tmp;
 		StelUtils::spheToRect(azVision, altVision, tmp);
 		setViewDirectionJ2000(mountFrameToJ2000(tmp));
-		if (fabs(altVision)>0.95*M_PI/2.)
+		if (fabs(altVision)>0.95*M_PI_2)
 		{ // do something about zenith
-			setViewUpVector(Vec3d(-cos(azVision), -sin(azVision), 0.) * (altVision>0. ? 1. : -1. )); // 2016-12-14: WORKS AGAIN!
+			setViewUpVector(Vec3d(-cos(azVision), -sin(azVision), 0.) * (altVision>0. ? 1. : -1. ));
 		}
 		else
 		{
 			setViewUpVector(Vec3d(0., 0., 1.));
 		}
+		emit currentDirectionChanged();
 	}
 }
 
@@ -1417,29 +1719,10 @@ void StelMovementMgr::updateAutoZoom(double deltaTime)
 {
 	if (flagAutoZoom)
 	{
-		// Use a smooth function
-		double c;
-
-		if( zoomMove.startFov > zoomMove.aimFov )
-		{
-			// slow down as we approach final view
-			c = 1 - (1-zoomMove.coef)*(1-zoomMove.coef)*(1-zoomMove.coef);
-		}
-		else
-		{
-			// speed up as we leave zoom target
-			c = (zoomMove.coef)*(zoomMove.coef)*(zoomMove.coef);
-		}
-
-		double newFov=zoomMove.startFov + (zoomMove.aimFov - zoomMove.startFov) * c;
-
-		zoomMove.coef+=zoomMove.speed*deltaTime*1000;
-		if (zoomMove.coef>=1.)
-		{
+		zoomMove.update(deltaTime);
+		double newFov = zoomMove.getValue();
+		if (zoomMove.finished())
 			flagAutoZoom = 0;
-			newFov=zoomMove.aimFov;
-		}
-
 		setFov(newFov); // updates currentFov->don't use newFov later!
 
 		// In case we have offset center, we want object still visible in center.
@@ -1468,13 +1751,13 @@ void StelMovementMgr::updateAutoZoom(double deltaTime)
 			double lat, lon; // general: longitudinal, latitudinal
 			StelUtils::rectToSphe(&lon, &lat, v); // guaranteed to be normalized.
 			// vUp could usually be (0/0/1) in most cases, unless |lat|==pi/2. We MUST build an adequate Up vector!
-			if (fabs(lat)>0.9*M_PI/2.0)
+			if (fabs(lat)>0.9*M_PI_2)
 			{
 				vUp = Vec3d(-cos(lon), -sin(lon), 0.) * (lat>0. ? 1. : -1. );
 			}
 			else
 				vUp.set(0.,0.,1.);
-			float latOffset=core->getCurrentStelProjectorParams().viewportCenterOffset[1]*currentFov*M_PI/180.0f;
+			double latOffset=static_cast<double>(core->getCurrentStelProjectorParams().viewportCenterOffset[1])*currentFov*M_PI_180;
 			lat+=latOffset;
 			StelUtils::spheToRect(lon, lat, v);
 
@@ -1489,7 +1772,6 @@ void StelMovementMgr::updateAutoZoom(double deltaTime)
 			else
 			{
 				setViewDirectionJ2000(mountFrameToJ2000(v));
-				//qDebug() << "setViewUpVector L1340";
 				setViewUpVectorJ2000(mountFrameToJ2000(vUp));
 			}
 		}
@@ -1497,52 +1779,69 @@ void StelMovementMgr::updateAutoZoom(double deltaTime)
 }
 
 // Zoom to the given field of view
-void StelMovementMgr::zoomTo(double aim_fov, float moveDuration)
+void StelMovementMgr::zoomTo(double aim_fov, float zoomDuration)
 {
-	moveDuration /= movementsSpeedFactor;
-
-	zoomMove.aimFov=aim_fov;
-	zoomMove.startFov=currentFov;
-	zoomMove.speed=1.f/(moveDuration*1000);
-	zoomMove.coef=0.;
+	zoomDuration /= movementsSpeedFactor;
+	zoomMove.setTarget(currentFov, aim_fov, zoomDuration);
 	flagAutoZoom = true;
 }
 
 void StelMovementMgr::changeFov(double deltaFov)
 {
 	// if we are zooming in or out
-	if (deltaFov)
+	if (fabs(deltaFov)>0)
 		setFov(currentFov + deltaFov);
 }
 
 double StelMovementMgr::getAimFov(void) const
 {
-	return (flagAutoZoom ? zoomMove.aimFov : currentFov);
+	return (flagAutoZoom ? zoomMove.getAim() : currentFov);
 }
 
+// This is called e.g. when projection changes.
+// We clamp this to the user-set user_maxFov (e.g. for planetarium: 180°; GH #1836)
 void StelMovementMgr::setMaxFov(double max)
 {
-	maxFov = max;
-	if (currentFov > max)
+	maxFov = qMin(max, userMaxFov);
+	if (currentFov > maxFov)
 	{
-		setFov(max);
+		setFov(maxFov);
 	}
 }
 
+void StelMovementMgr::setUserMaxFov(double max)
+{
+	userMaxFov = qMin(360., max);
+	if (maxFov>userMaxFov)
+		setMaxFov(userMaxFov);
+	else
+	{
+		const float prjMaxFov = StelApp::getInstance().getCore()->getProjection(StelProjector::ModelViewTranformP(new StelProjector::Mat4dTransform(Mat4d::identity(),Mat4d::identity())))->getMaxFov();
+		setMaxFov(qMin(userMaxFov, static_cast<double>(prjMaxFov)));
+	}
+	StelApp::immediateSave("navigation/max_fov", userMaxFov);
+	emit userMaxFovChanged(userMaxFov);
+}
 
-void StelMovementMgr::moveViewport(float offsetX, float offsetY, const float duration)
+void StelMovementMgr::moveViewport(double offsetX, double offsetY, const float duration)
 {
 	//clamp to valid range
-	offsetX = qBound(-50.f, offsetX, 50.f);
-	offsetY = qBound(-50.f, offsetY, 50.f);
+	offsetX = qBound(-50., offsetX, 50.);
+	offsetY = qBound(-50., offsetY, 50.);
 
-	Vec2f oldTargetViewportOffset = targetViewportOffset;
+	Vec2d oldTargetViewportOffset = targetViewportOffset;
 	targetViewportOffset.set(offsetX, offsetY);
 
-	if(offsetX != oldTargetViewportOffset[0])
+	if(fabs(offsetX - oldTargetViewportOffset[0]) > 1e-10)
+	{
+		StelApp::immediateSave("projection/viewport_center_offset_x", offsetX);
 		emit viewportHorizontalOffsetTargetChanged(offsetX);
-	if(offsetY != oldTargetViewportOffset[1])
+	}
+	if(fabs(offsetY - oldTargetViewportOffset[1]) > 1e-10)
+	{
+		StelApp::immediateSave("projection/viewport_center_offset_y", offsetY);
 		emit viewportVerticalOffsetTargetChanged(offsetY);
+	}
 
 	if (duration<=0.0f)
 	{
@@ -1555,9 +1854,8 @@ void StelMovementMgr::moveViewport(float offsetX, float offsetY, const float dur
 	oldViewportOffset.set(core->getViewportHorizontalOffset(), core->getViewportVerticalOffset());
 
 	viewportOffsetTimeline->stop();
-	viewportOffsetTimeline->setDuration(1000.*duration);
+	viewportOffsetTimeline->setDuration(static_cast<int>(1000.f*duration));
 
-	//qDebug() << "moveViewport() started, from " << oldViewportOffset.v[0] << "/" << oldViewportOffset.v[1] << " towards " << offsetX << "/" << offsetY;
 	viewportOffsetTimeline->start();
 }
 
@@ -1565,32 +1863,21 @@ void StelMovementMgr::moveViewport(float offsetX, float offsetY, const float dur
 void StelMovementMgr::handleViewportOffsetMovement(qreal value)
 {
 	// value is always 0...1
-	float offsetX=oldViewportOffset.v[0] + (targetViewportOffset.v[0]-oldViewportOffset.v[0])*value;
-	float offsetY=oldViewportOffset.v[1] + (targetViewportOffset.v[1]-oldViewportOffset.v[1])*value;
-	//qDebug() << "handleViewportOffsetMovement(" << value << "): Setting viewport offset to " << offsetX << "/" << offsetY;
+	double offsetX=oldViewportOffset.v[0] + (targetViewportOffset.v[0]-oldViewportOffset.v[0])*value;
+	double offsetY=oldViewportOffset.v[1] + (targetViewportOffset.v[1]-oldViewportOffset.v[1])*value;
 	core->setViewportOffset(offsetX, offsetY);
 }
 
-void StelMovementMgr::displayMessage(const QString& message, const QString hexColor)
+void StelMovementMgr::smoothPan(double deltaX, double deltaY, double ptime, bool s)
 {
-	StelCore* core = StelApp::getInstance().getCore();
-	QFont font;
-
-	const StelProjectorP prj = core->getProjection(StelCore::FrameAltAz);
-	StelPainter painter(prj);
-	painter.setFont(font);
-
-	StelProjector::StelProjectorParams projectorParams = core->getCurrentStelProjectorParams();
-	int xPosition = projectorParams.viewportCenter[0] + projectorParams.viewportCenterOffset[0] - 0.5 * (painter.getFontMetrics().width(message));
-	int yPosition = projectorParams.viewportCenter[1] + projectorParams.viewportCenterOffset[1] - 0.5 * (painter.getFontMetrics().height());
-	messageIDs << GETSTELMODULE(LabelMgr)->labelScreen(message, xPosition, yPosition, true, StelApp::getInstance().getBaseFontSize() + 3, hexColor);
-	messageTimer->start();
-}
-
-void StelMovementMgr::hideMessages()
-{
-	foreach(const int& id, messageIDs)
+	flagCustomPan = s;
+	if (s)
 	{
-		GETSTELMODULE(LabelMgr)->deleteLabel(id);
+		rateX = deltaX/ptime; // degrees per second
+		rateY = deltaY/ptime; // degrees per second
+		setFlagTracking(false);
+		setFlagLockEquPos(false);
 	}
+	else
+		deltaAz = deltaAlt = 0.0;
 }

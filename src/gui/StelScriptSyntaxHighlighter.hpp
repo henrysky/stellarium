@@ -2,8 +2,6 @@
  * Stellarium
  * Copyright (C) 2009 Matthew Gates
  *
- * Derived from the QT syntax highlighter example under the GNU GPL.
- *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
  * as published by the Free Software Foundation; either version 2
@@ -19,15 +17,22 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELSCRIPTSYNTAXHIGHLIGHTER_HPP_
-#define _STELSCRIPTSYNTAXHIGHLIGHTER_HPP_
+#ifndef STELSCRIPTSYNTAXHIGHLIGHTER_HPP
+#define STELSCRIPTSYNTAXHIGHLIGHTER_HPP
 
 #include <QSyntaxHighlighter>
 #include <QHash>
+#include <QSet>
+#include <QString>
 #include <QTextCharFormat>
+#include <QRegularExpression>
 
 class QTextDocument;
 
+//! This class is used to colorize the ECMAScript syntax elements in the Scripting Console.
+//! It marks keywords, function names, literals, etc.
+//! All StelModules and public slots from StelModules are colorized.
+//! Single non-module objects registered with the StelScriprMgr are not highlighted, but their methods are.
 class StelScriptSyntaxHighlighter : public QSyntaxHighlighter
 {
 	Q_OBJECT
@@ -37,22 +42,32 @@ public:
 	void setFormats(void);
 
 protected:
-	void highlightBlock(const QString &text);
+	void highlightBlock(const QString &text) override;
 
 private:
+	void locateFunctions( const QMetaObject* metaObject, QString scriptName );
 	struct HighlightingRule
 	{
-		QRegExp pattern;
+		QRegularExpression pattern;
 		QTextCharFormat* format;
 	};
 	QVector<HighlightingRule> highlightingRules;
+	
+	QHash<QString,QSet<QString>> mod2funcs;
+	QString lastModule;
 
 	QTextCharFormat keywordFormat;
+	QTextCharFormat literalFormat;
+	QTextCharFormat predefFormat;
 	QTextCharFormat moduleFormat;
+	QTextCharFormat methodFormat;
 	QTextCharFormat commentFormat;
-	QTextCharFormat constantFormat;
 	QTextCharFormat functionFormat;
+	QTextCharFormat noMethFormat;
+
+	static const QStringList keywords;
+	static const QStringList predefineds;
 };
 
-#endif // _STELSCRIPTSYNTAXHIGHLIGHTER_HPP_
+#endif // STELSCRIPTSYNTAXHIGHLIGHTER_HPP
 

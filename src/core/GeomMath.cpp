@@ -23,13 +23,11 @@
 
 AABBox::AABBox()
 {
-	*this = AABBox(std::numeric_limits<float>::infinity(),-std::numeric_limits<float>::infinity());
+	*this = AABBox(Vec3f(std::numeric_limits<float>::infinity()),Vec3f(-std::numeric_limits<float>::infinity()));
 }
 
-AABBox::AABBox(const Vec3f& min, const Vec3f& max)
+AABBox::AABBox(const Vec3f& min, const Vec3f& max): min(min), max(max)
 {
-	this->min = min;
-	this->max = max;
 }
 
 void AABBox::expand(const Vec3f &vec)
@@ -56,7 +54,7 @@ void AABBox::reset()
 
 bool AABBox::isValid() const
 {
-	return (	min[0] < max[0]	&&
+	return (	min[0] < max[0] &&
 			min[1] < max[1] &&
 			min[2] < max[2]);
 }
@@ -145,14 +143,12 @@ Vec3f AABBox::negativeVertex(Vec3f& normal) const
 	return out;
 }
 
-Line::Line(const Vec3f &p, const Vec3f &dir)
+Line::Line(const Vec3f &p, const Vec3f &dir): startPoint(p), direction(dir)
 {
-	startPoint = p;
-	direction = dir;
 	endPoint = startPoint + direction;
 }
 
-Vec3f Line::getPoint(float val)
+Vec3f Line::getPoint(float val) const
 {
 	return startPoint + (val*direction);
 }

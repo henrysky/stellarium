@@ -14,15 +14,21 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
 #include "StelApp.hpp"
 #include "StelCore.hpp"
 #include "StelPainter.hpp"
+#include "StelSkyDrawer.hpp"
+#include "StelModuleMgr.hpp"
+#include "RefractionExtinction.hpp"
 #include "StelTexture.hpp"
 #include "StelTextureMgr.hpp"
 #include "StelToast.hpp"
+#include "StelToneReproducer.hpp"
+#include "LandscapeMgr.hpp"
+#include "Planet.hpp"
 
 #include <QTimeLine>
 
@@ -54,7 +60,7 @@ ToastTile::ToastTile(ToastSurvey* survey, int level, int x, int y)
 ToastTile::~ToastTile()
 {
 	//delete all currently owned tiles
-	foreach(ToastTile* child, subTiles)
+	for (auto* child : std::as_const(subTiles))
 	{
 		delete child;
 	}
@@ -89,7 +95,7 @@ bool ToastTile::isCovered(const SphericalCap& viewportShape) const
 {
 	// The tile is covered if we have at least one visible child and all the visible children are all ready to be drawn.
 	int nbVisibleChildren = 0;
-	foreach (const ToastTile* child, subTiles)
+	for (const auto* child : subTiles)
 	{
 		if (!viewportShape.intersects(child->boundingCap))
 			continue;
@@ -101,15 +107,19 @@ bool ToastTile::isCovered(const SphericalCap& viewportShape) const
 }
 
 
-void ToastTile::prepareDraw()
+void ToastTile::prepareDraw(Vec3f color)
 {
 	Q_ASSERT(!empty);
+
+	StelCore *core=StelApp::getInstance().getCore();
+	StelSkyDrawer *drawer=StelApp::getInstance().getCore()->getSkyDrawer();
+	const bool withExtinction=(drawer->getFlagHasAtmosphere() && drawer->getExtinction().getExtinctionCoefficient()>=0.01f);
 
 	if (texture.isNull())
 	{
 		//qDebug() << "load texture" << imagePath;
 		StelTextureMgr& texMgr=StelApp::getInstance().getTextureManager();
-		texture = texMgr.createTextureThread(imagePath, StelTexture::StelTextureParams(true));
+		texture = texMgr.createTextureThread(imagePath, StelTexture::Params().enableMipmapGen());
 	}
 	if (texture.isNull() || (!texture->isLoading() && !texture->canBind() && !texture->getErrorMessage().isEmpty()))
 	{
@@ -121,12 +131,60 @@ void ToastTile::prepareDraw()
 	if (!texture->canBind())
 		return;
 	// Get the opengl arrays
-	if (vertexArray.empty())
+	if (originalVertexArray.empty())
 	{
 		int ml = qMin(qMax(3, level+1), getGrid()->getMaxLevel());
-		vertexArray = getGrid()->getVertexArray(level, x, y, ml);
+		originalVertexArray = getGrid()->getVertexArray(level, x, y, ml);
 		textureArray = getGrid()->getTextureArray(level, x, y, ml);
 		indexArray = getGrid()->getTrianglesIndex(level, x, y, ml);
+		colorArray.clear();
+		for (int i=0; i<originalVertexArray.size(); ++i)
+			colorArray.append(color);
+	}
+
+	if (core->getUseAberration())
+	{
+		const Vec3d vel = core->getAberrationVec(core->getJDE());
+		vertexArray=QVector<Vec3d>(originalVertexArray);
+		for (int i=0; i<originalVertexArray.size(); i++)
+		{
+			Vec3d vert=originalVertexArray.at(i);
+			Q_ASSERT_X(fabs(vert.normSquared()-1.0)<0.0001, "StelToast aberration", "vertex length not unity");
+			vert+=vel;
+			vert.normalize();
+
+			vertexArray[i]=vert;
+		}
+	}
+	else
+	{
+		vertexArray=originalVertexArray;
+	}
+
+	// Recreate the color array in any case. Assume we must compute extinction on every frame.
+	if (withExtinction)
+	{
+		// We must process the vertices to find geometric altitudes in order to compute vertex colors.
+		const Extinction& extinction=drawer->getExtinction();
+		colorArray.clear();
+
+		for (int i=0; i<vertexArray.size(); ++i)
+		{
+			Vec3d vertAltAz=core->j2000ToAltAz(vertexArray.at(i), StelCore::RefractionOn);
+			Q_ASSERT(fabs(vertAltAz.normSquared()-1.0) < 0.001);
+
+			float oneMag=0.0f;
+			extinction.forward(vertAltAz, &oneMag);
+			// drop of one magnitude: should be factor 2.5 or 40%. We take 70% to keep it more visible.
+			// Also, for Toast, we do not observe Bortle as for the default MilkyWay.
+			float extinctionFactor=std::pow(0.7f , oneMag);
+			Vec3f thisColor=Vec3f(color[0]*extinctionFactor, color[1]*extinctionFactor, color[2]*extinctionFactor);
+			colorArray.append(thisColor);
+		}
+	}
+	else
+	{
+		colorArray.fill(Vec3f(1.0f));
 	}
 
 	if (subTiles.isEmpty() && level < getSurvey()->getMaxLevel())
@@ -151,10 +209,9 @@ void ToastTile::prepareDraw()
 }
 
 
-void ToastTile::drawTile(StelPainter* sPainter)
+void ToastTile::drawTile(StelPainter* sPainter, Vec3f color)
 {
-	if (!prepared)
-		prepareDraw();
+	prepareDraw(color);
 
 	// Still not ready
 	if (texture.isNull() || !texture->bind())
@@ -170,19 +227,16 @@ void ToastTile::drawTile(StelPainter* sPainter)
 	if (texFader.state()==QTimeLine::Running)
 	{
 		sPainter->setBlending(true);
-		sPainter->setColor(1,1,1, texFader.currentValue());
 	}
 	else
 	{
 		sPainter->setBlending(false);
-		sPainter->setColor(1, 1, 1, 1);
 	}
 
 	Q_ASSERT(vertexArray.size() == textureArray.size());
 
 	sPainter->setCullFace(true);
-	// sPainter.drawArrays(GL_TRIANGLES, vertexArray.size(), vertexArray.data(), textureArray.data(), Q_NULLPTR, Q_NULLPTR, indexArray.size(), indexArray.constData());
-	sPainter->setArrays(vertexArray.constData(), textureArray.constData());
+	sPainter->setArrays(vertexArray.constData(), textureArray.constData(), colorArray.constData());
 	sPainter->drawFromArray(StelPainter::Triangles, indexArray.size(), 0, true, indexArray.constData());
 
 //	SphericalConvexPolygon poly(getGrid()->getPolygon(level, x, y));
@@ -191,12 +245,12 @@ void ToastTile::drawTile(StelPainter* sPainter)
 }
 
 
-void ToastTile::draw(StelPainter* sPainter, const SphericalCap& viewportShape, int maxVisibleLevel)
+void ToastTile::draw(StelPainter* sPainter, const SphericalCap& viewportShape, int maxVisibleLevel, Vec3f color)
 {
 	if (!isVisible(viewportShape, maxVisibleLevel))
 	{
 		// Clean up to save memory.
-		foreach (ToastTile* child, subTiles)
+		for (auto* child : std::as_const(subTiles))
 		{
 			//put into cache instead of delete
 			//the subtiles of the child remain owned by it
@@ -209,26 +263,27 @@ void ToastTile::draw(StelPainter* sPainter, const SphericalCap& viewportShape, i
 		return;
 	}
 	if (level==maxVisibleLevel || !isCovered(viewportShape))
-		drawTile(sPainter);
+		drawTile(sPainter, color);
 
 	// Draw all the children
-	foreach (ToastTile* child, subTiles)
+	for (auto* child : std::as_const(subTiles))
 	{
-		child->draw(sPainter, viewportShape, maxVisibleLevel);
+		child->draw(sPainter, viewportShape, maxVisibleLevel, color);
 	}
 }
 
 /////// ToastSurvey methods ////////////
 ToastSurvey::ToastSurvey(const QString& path, int amaxLevel)
-	: grid(amaxLevel), path(path), maxLevel(amaxLevel), toastCache(200)
+	: grid(Q_NULLPTR), path(path), rootTile(Q_NULLPTR), maxLevel(amaxLevel), toastCache(200)
 {
-	rootTile = new ToastTile(this, 0, 0, 0);
 }
 
 ToastSurvey::~ToastSurvey()
 {
 	delete rootTile;
 	rootTile = Q_NULLPTR;
+	delete grid;
+	grid = Q_NULLPTR;
 }
 
 
@@ -247,13 +302,51 @@ void ToastSurvey::draw(StelPainter* sPainter)
 	// Compute the maximum visible level for the tiles according to the view resolution.
 	// We know that each tile at level L represents an angle of 360 / 2**L
 	// The maximum angle we want to see is the size of a tile in pixels time the angle for one visible pixel.
-	const double anglePerPixel = 1./sPainter->getProjector()->getPixelPerRadAtCenter()*180./M_PI;
+	const double anglePerPixel = 1./static_cast<double>(sPainter->getProjector()->getPixelPerRadAtCenter())*M_180_PI;
 	const double maxAngle = anglePerPixel * getTilesSize();
-	int maxVisibleLevel = (int)(log2(360. / maxAngle));
+	int maxVisibleLevel = static_cast<int>(log2(360. / maxAngle));
 
-	// We also get the viewport shape to discard invisibly tiles.
+	// Lazily creation of the grid and root tile.
+	if (!grid) grid = new ToastGrid(maxLevel);
+	if (!rootTile) rootTile = new ToastTile(this, 0, 0, 0);
+
+	// Compute global brightness depending on sky/atmosphere. (taken from MilkyWay, but without extra Bortle stuff)
+	StelCore *core=StelApp::getInstance().getCore();
+	StelSkyDrawer *drawer=core->getSkyDrawer();
+	const bool withExtinction=(drawer->getFlagHasAtmosphere() && drawer->getExtinction().getExtinctionCoefficient()>=0.01f);
+	Vec3f color(1.0f);
+
+	if (withExtinction)
+	{
+		const float lum = drawer->surfaceBrightnessToLuminance(12.f); // How to calibrate the DSS texture?
+
+		// Get the luminance scaled between 0 and 1
+		StelToneReproducer* eye = core->getToneReproducer();
+		float aLum =eye->adaptLuminanceScaled(lum);
+		Q_ASSERT(aLum>0.f);
+
+		// Bound a maximum luminance. GZ: Is there any reference/reason, or just trial and error?
+		aLum = qMin(1.0f, aLum*2.f); // Was 0.38 for MilkyWay. TOAST is allowed to look a bit artificial though...
+		color.set(aLum, aLum, aLum);
+
+		// adapt brightness by atmospheric brightness. This block developed for ZodiacalLight, hopefully similarly applicable...
+		const float atmLum = GETSTELMODULE(LandscapeMgr)->getAtmosphereAverageLuminance();
+		// 10cd/m^2 at sunset, 3.3 at civil twilight (sun at -6deg). 0.0145 sun at -12, 0.0004 sun at -18,  0.01 at Full Moon!?
+		//qDebug() << "AtmLum: " << atmLum;
+		float atmFactor=qMax(0.35f, 50.0f*(0.02f-atmLum)); // keep visible in twilight, but this is enough for some effect with the moon.
+		color*=atmFactor*atmFactor;
+
+		Q_ASSERT_X(color[0]>=0.f, "StelToast::draw()", "color R has unexpected value");
+		Q_ASSERT_X(color[1]>=0.f, "StelToast::draw()", "color G has unexpected value");
+		Q_ASSERT_X(color[2]>=0.f, "StelToast::draw()", "color B has unexpected value");
+		//if (color[0]<0) color[0]=0;
+		//if (color[1]<0) color[1]=0;
+		//if (color[2]<0) color[2]=0;
+	}
+
+	// We also get the viewport shape to discard invisible tiles.
 	const SphericalCap& viewportRegion = sPainter->getProjector()->getBoundingCap();
-	rootTile->draw(sPainter, viewportRegion, maxVisibleLevel);
+	rootTile->draw(sPainter, viewportRegion, maxVisibleLevel, color);
 }
 
 

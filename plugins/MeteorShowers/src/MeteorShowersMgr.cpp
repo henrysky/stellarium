@@ -17,14 +17,19 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
+#include <stdexcept>
 #include <QDir>
 #include <QJsonDocument>
 #include <QSettings>
 #include <QTimer>
 
 #include "LabelMgr.hpp"
+#include "StelObjectMgr.hpp"
+#ifndef NO_GUI
 #include "MSConfigDialog.hpp"
 #include "MSSearchDialog.hpp"
+#endif
+#include "MeteorShowers.hpp"
 #include "MeteorShowersMgr.hpp"
 #include "Planet.hpp"
 #include "StelActionMgr.hpp"
@@ -33,13 +38,17 @@
 #include "StelGui.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelProgressController.hpp"
+#include "StelTextureMgr.hpp"
 #include "StelUtils.hpp"
+#include "StelVersion.hpp"
 #include "SporadicMeteorMgr.hpp"
 
 MeteorShowersMgr::MeteorShowersMgr()
 	: m_meteorShowers(Q_NULLPTR)
+	#ifndef NO_GUI
 	, m_configDialog(Q_NULLPTR)
 	, m_searchDialog(Q_NULLPTR)
+	#endif
 	, m_conf(StelApp::getInstance().getSettings())
 	, m_onEarth(false)
 	, m_enablePlugin(false)
@@ -49,22 +58,24 @@ MeteorShowersMgr::MeteorShowersMgr()
 	, m_enableMarker(true)
 	, m_showEnableButton(true)
 	, m_showSearchButton(true)
-	, m_messageTimer(Q_NULLPTR)
-	, m_isUpdating(false)
+	//, m_isUpdating(false)
 	, m_enableAutoUpdates(true)
 	, m_updateFrequencyHours(0)
-	, m_statusOfLastUpdate(OUTDATED)
-	, m_downloadMgr(Q_NULLPTR)
+	, m_updateState(CompleteNoUpdates)
+	, m_networkManager(Q_NULLPTR)
+	, m_downloadReply(Q_NULLPTR)
 	, m_progressBar(Q_NULLPTR)
+	, m_updateTimer(Q_NULLPTR)
 {
 	setObjectName("MeteorShowers");
 }
 
 MeteorShowersMgr::~MeteorShowersMgr()
 {
+#ifndef NO_GUI
 	delete m_configDialog;
 	delete m_searchDialog;
-	delete m_downloadMgr;
+#endif
 }
 
 void MeteorShowersMgr::init()
@@ -72,47 +83,40 @@ void MeteorShowersMgr::init()
 	loadTextures();
 
 	m_meteorShowers = new MeteorShowers(this);
+#ifndef NO_GUI
 	m_configDialog = new MSConfigDialog(this);
 	m_searchDialog = new MSSearchDialog(this);
-
+#endif
 	createActions();
 	loadConfig();
-
-	// timer to hide the alert messages
-	m_messageTimer = new QTimer(this);
-	m_messageTimer->setSingleShot(true);
-	m_messageTimer->setInterval(9000);
-	m_messageTimer->stop();
-	connect(m_messageTimer, SIGNAL(timeout()), this, SLOT(messageTimeout()));
 
 	// MeteorShowers directory
 	QString userDir = StelFileMgr::getUserDir() + "/modules/MeteorShowers";
 	StelFileMgr::makeSureDirExistsAndIsWritable(userDir);
 
 	// Loads the JSON catalog
-	m_catalogPath = userDir + "/showers.json";
+	m_catalogPath = userDir + "/MeteorShowers.json";
 	if (!loadCatalog(m_catalogPath))
 	{
 		displayMessage(q_("The current catalog of Meteor Showers is invalid!"), "#bb0000");
 		restoreDefaultCatalog(m_catalogPath);
 	}
 
-	// Sets up the download manager
-	m_downloadMgr = new QNetworkAccessManager(this);
-	connect(m_downloadMgr, SIGNAL(finished(QNetworkReply*)), this, SLOT(updateFinished(QNetworkReply*)));
-
-	// every 5 min, check if it's time to update
-	QTimer* updateTimer = new QTimer(this);
-	updateTimer->setInterval(300000);
-	connect(updateTimer, SIGNAL(timeout()), this, SLOT(checkForUpdates()));
-	updateTimer->start();
-	checkForUpdates();
+	// Set up download manager and the update schedule
+	//m_networkManager = StelApp::getInstance().getNetworkAccessManager();
+	m_networkManager = new QNetworkAccessManager(this);
+	m_updateState = CompleteNoUpdates;
+	m_updateTimer = new QTimer(this);
+	m_updateTimer->setSingleShot(false);   // recurring check for update
+	m_updateTimer->setInterval(300000);    // every 5 min, check if it's time to update
+	connect(m_updateTimer, &QTimer::timeout, this, &MeteorShowersMgr::checkForUpdates);
+	m_updateTimer->start();
 
 	// always check if we are on Earth
 	StelCore* core = StelApp::getInstance().getCore();
-	m_onEarth = core->getCurrentPlanet().data()->getEnglishName() == "Earth";
-	connect(core, SIGNAL(locationChanged(StelLocation)),
-		this, SLOT(locationChanged(StelLocation)));
+	m_onEarth = core->getCurrentPlanet()->getEnglishName() == "Earth";
+	connect(core, &StelCore::locationChanged, this, &MeteorShowersMgr::locationChanged);
+	connect(core, &StelCore::configurationDataSaved, this, &MeteorShowersMgr::saveSettings);
 
 	// enable at startup?
 	setEnablePlugin(getEnableAtStartup());
@@ -125,10 +129,12 @@ void MeteorShowersMgr::deinit()
 	m_pointerTexture.clear();
 	delete m_meteorShowers;
 	m_meteorShowers = Q_NULLPTR;
+#ifndef NO_GUI
 	delete m_configDialog;
 	m_configDialog = Q_NULLPTR;
 	delete m_searchDialog;
 	m_searchDialog = Q_NULLPTR;
+#endif
 }
 
 double MeteorShowersMgr::getCallOrder(StelModuleActionName actionName) const
@@ -142,11 +148,15 @@ double MeteorShowersMgr::getCallOrder(StelModuleActionName actionName) const
 
 bool MeteorShowersMgr::configureGui(bool show)
 {
+#ifdef NO_GUI
+	return false;
+#else
 	if (show)
 	{
 		m_configDialog->setVisible(show);
 	}
 	return true;
+#endif
 }
 
 void MeteorShowersMgr::createActions()
@@ -154,8 +164,10 @@ void MeteorShowersMgr::createActions()
 	QString msGroup = N_("Meteor Showers");
 	addAction("actionShow_MeteorShowers",               msGroup, N_("Toggle meteor showers"), this,           "enablePlugin", "Ctrl+Shift+M");
 	addAction("actionShow_MeteorShowers_labels",        msGroup, N_("Toggle radiant labels"), this,           "enableLabels", "Shift+M");
+#ifndef NO_GUI
 	addAction("actionShow_MeteorShowers_config_dialog", msGroup, N_("Show settings dialog"),  m_configDialog, "visible",      "Ctrl+Alt+Shift+M");
-	addAction("actionShow_MeteorShowers_search_dialog", msGroup, N_("Show search dialog"),    m_searchDialog, "visible",      "Ctrl+Alt+M");
+	addAction("actionShow_MeteorShowers_search_dialog", msGroup, N_("Show meteor showers search dialog"),    m_searchDialog, "visible",      "Ctrl+Alt+M");
+#endif
 }
 
 void MeteorShowersMgr::loadConfig()
@@ -163,25 +175,40 @@ void MeteorShowersMgr::loadConfig()
 	setActiveRadiantOnly(m_conf->value(MS_CONFIG_PREFIX + "/flag_active_radiant_only", true).toBool());
 	setShowEnableButton(m_conf->value(MS_CONFIG_PREFIX + "/show_enable_button", true).toBool());
 	setShowSearchButton(m_conf->value(MS_CONFIG_PREFIX + "/show_search_button", true).toBool());
-	setColorARG(StelUtils::strToVec3f(m_conf->value(MS_CONFIG_PREFIX + "/colorARG", "0,255,240").toString()));
-	setColorARC(StelUtils::strToVec3f(m_conf->value(MS_CONFIG_PREFIX + "/colorARC", "255,240,0").toString()));
-	setColorIR(StelUtils::strToVec3f(m_conf->value(MS_CONFIG_PREFIX + "/colorIR", "255,255,255").toString()));
-	setEnableAtStartup(m_conf->value(MS_CONFIG_PREFIX + "/enable_at_startup", true).toBool());
+	Vec3f color = Vec3f(m_conf->value(MS_CONFIG_PREFIX + "/colorARG", "0.0,1.0,0.94").toString());
+	if (color[0]>1.f || color[1]>1.f || color[2]>1.f) { color /= 255.f; }
+	setColorARG(color);
+	color = Vec3f(m_conf->value(MS_CONFIG_PREFIX + "/colorARC", "1.0,0.94,0.0").toString());
+	if (color[0]>1.f || color[1]>1.f || color[2]>1.f) { color /= 255.f; }
+	setColorARC(color);
+	color = Vec3f(m_conf->value(MS_CONFIG_PREFIX + "/colorIR", "1.0,1.0,1.0").toString());
+	if (color[0]>1.f || color[1]>1.f || color[2]>1.f) { color /= 255.f; }
+	setColorIR(color);
+	setEnableAtStartup(m_conf->value(MS_CONFIG_PREFIX + "/enable_at_startup", true).toBool());	
 	setFontSize(m_conf->value(MS_CONFIG_PREFIX + "/font_size", 13).toInt());
 	setEnableLabels(m_conf->value(MS_CONFIG_PREFIX + "/flag_radiant_labels", true).toBool());
 	setEnableMarker(m_conf->value(MS_CONFIG_PREFIX + "/flag_radiant_marker", true).toBool());
 	setUpdateFrequencyHours(m_conf->value(MS_CONFIG_PREFIX + "/update_frequency_hours", 720).toInt());
 	setEnableAutoUpdates(m_conf->value(MS_CONFIG_PREFIX + "/automatic_updates_enabled", true).toBool());
-	setUrl(m_conf->value(MS_CONFIG_PREFIX + "/url", "http://stellarium.org/json/showers.json").toString());
-	setLastUpdate(m_conf->value(MS_CONFIG_PREFIX + "/last_update", "2015-07-01T00:00:00").toDateTime());
-	setStatusOfLastUpdate(m_conf->value(MS_CONFIG_PREFIX + "/last_update_status", 0).toInt());
+	if (m_conf->contains(MS_CONFIG_PREFIX + "/url"))
+	{
+		m_conf->remove(MS_CONFIG_PREFIX + "/url");
+	}
+	setUrl(m_conf->value(MS_CONFIG_PREFIX + "/url", "https://stellarium.org/json/MeteorShowers.json").toString());
+	setLastUpdate(m_conf->value(MS_CONFIG_PREFIX + "/last_update", "2022-04-27T00:00:00").toDateTime());
+}
+
+void MeteorShowersMgr::saveSettings()
+{
+	// Let's interpret hidden radiants as "disabled at startup" when main settings are saving
+	m_conf->setValue(MS_CONFIG_PREFIX + "/enable_at_startup", getEnablePlugin());
 }
 
 void MeteorShowersMgr::loadTextures()
 {
 	m_bolideTexture = StelApp::getInstance().getTextureManager().createTextureThread(
 				StelFileMgr::getInstallationDir() + "/textures/cometComa.png",
-				StelTexture::StelTextureParams(true, GL_LINEAR, GL_CLAMP_TO_EDGE));
+				StelTexture::Params().enableMipmapGen());
 
 	m_pointerTexture = StelApp::getInstance().getTextureManager().createTexture(
 				StelFileMgr::getInstallationDir() + "/textures/pointeur5.png");
@@ -192,7 +219,7 @@ void MeteorShowersMgr::loadTextures()
 
 bool MeteorShowersMgr::loadCatalog(const QString& jsonPath)
 {
-	qDebug() << "MeteorShowersMgr: Loading catalog file:"
+	qInfo().noquote() << "[MeteorShowersMgr] Loading catalog file:"
 		 << QDir::toNativeSeparators(jsonPath);
 
 	QFile jsonFile(jsonPath);
@@ -203,7 +230,7 @@ bool MeteorShowersMgr::loadCatalog(const QString& jsonPath)
 
 	if (!jsonFile.open(QIODevice::ReadOnly))
 	{
-		qWarning() << "MeteorShowersMgr: Cannot to open the catalog file!";
+		qWarning() << "[MeteorShowersMgr] Cannot to open the catalog file!";
 		return false;
 	}
 
@@ -213,43 +240,46 @@ bool MeteorShowersMgr::loadCatalog(const QString& jsonPath)
 	if (json["shortName"].toString() != "meteor showers data"
 		|| json["version"].toInt() != MS_CATALOG_VERSION)
 	{
-		qWarning()  << "MeteorShowersMgr: The current catalog is not compatible!";
+		qWarning()  << "[MeteorShowersMgr] The current catalog is not compatible!";
 		return false;
 	}
 
 	QVariantMap map = json["showers"].toObject().toVariantMap();
 	m_meteorShowers->loadMeteorShowers(map);
+	qInfo().noquote() << "[MeteorShowersMgr] Version of the format of the catalog:" << json["version"].toInt();
 
 	return true;
 }
 
 void MeteorShowersMgr::restoreDefaultSettings()
 {
-	qDebug() << "MeteorShowersMgr: Restoring default settings";
+	qInfo() << "[MeteorShowersMgr] Restoring default settings";
 	m_conf->beginGroup(MS_CONFIG_PREFIX);
 	m_conf->remove("");
 	m_conf->endGroup();
 	loadConfig();
 	restoreDefaultCatalog(m_catalogPath);
+#ifndef NO_GUI
 	m_configDialog->init();
+#endif
 }
 
 bool MeteorShowersMgr::restoreDefaultCatalog(const QString& destination)
 {
-	qDebug() << "MeteorShowersMgr: Trying to restore the default catalog to"
+	qInfo() << "[MeteorShowersMgr] Trying to restore the default catalog to"
 		 << QDir::toNativeSeparators(destination);
 
 	QFile d(destination);
 	if (d.exists() && !d.remove())
 	{
-		qWarning() << "MeteorShowersMgr: Cannot remove the current catalog file!";
+		qWarning() << "[MeteorShowersMgr] Cannot remove the current catalog file!";
 		return false;
 	}
 
-	QFile defaultJson(":/MeteorShowers/showers.json");
+	QFile defaultJson(":/MeteorShowers/MeteorShowers.json");
 	if (!defaultJson.copy(destination))
 	{
-		qWarning() << "MeteorShowersMgr: Cannot copy the default catalog!";
+		qWarning() << "[MeteorShowersMgr] Cannot copy the default catalog!";
 		return false;
 	}
 
@@ -260,7 +290,7 @@ bool MeteorShowersMgr::restoreDefaultCatalog(const QString& destination)
 
 	setLastUpdate(QDateTime::fromString("2015-07-01T00:00:00"));
 
-	qDebug() << "MeteorShowersMgr: The default catalog was copied!";
+	qInfo() << "[MeteorShowersMgr] The default catalog was copied!";
 	displayMessage(q_("Using the default Meteor Showers catalog."), "#bb0000");
 
 	return true;
@@ -268,12 +298,10 @@ bool MeteorShowersMgr::restoreDefaultCatalog(const QString& destination)
 
 void MeteorShowersMgr::update(double deltaTime)
 {
-	if (!m_enablePlugin || !m_onEarth)
+	if (m_enablePlugin && m_onEarth)
 	{
-		return;
+		m_meteorShowers->update(deltaTime);
 	}
-
-	m_meteorShowers->update(deltaTime);
 }
 
 void MeteorShowersMgr::draw(StelCore* core)
@@ -281,88 +309,175 @@ void MeteorShowersMgr::draw(StelCore* core)
 	if (m_enablePlugin && m_onEarth)
 	{
 		m_meteorShowers->draw(core);
-	}
-}
 
-void MeteorShowersMgr::repaint()
-{
-	update(1.0);
-	draw(StelApp::getInstance().getCore());
+		// Meteor observers need solar longitude (J2000). We can add it to the InfoString for any object. (#5078)
+		static StelApp& stelApp = StelApp::getInstance();
+		static StelObjectMgr* omgr=GETSTELMODULE(StelObjectMgr);
+		static const double eclJ2000=GETSTELMODULE(SolarSystem)->getEarth()->getRotObliquity(2451545.0);
+		static PlanetP sun = GETSTELMODULE(SolarSystem)->getSun();
+		const bool withTables = stelApp.getFlagUseFormattingOutput();
+		const bool withDesignations = stelApp.getFlagUseCCSDesignation();
+
+		double ra_equ, dec_equ, lambda, beta;
+		StelUtils::rectToSphe(&ra_equ,&dec_equ,sun->getJ2000EquatorialPos(core));
+		StelUtils::equToEcl(ra_equ, dec_equ, eclJ2000, &lambda, &beta);
+		if (lambda<0) lambda+=2.0*M_PI;
+
+		// Feed this info via ObjectMgr.
+		if (withTables)
+			omgr->addToExtraInfoString(StelObject::SolarLunarPosition,
+						   "<tr><td>" + (withDesignations ? " &lambda;<sub>&#x2609;, J2000</sub>" : qc_("Solar Lng.", "ecliptical longitude") )  + ":</td><td>" +
+						   StelUtils::radToDecDegStr(lambda, 2) + "</td></tr>");
+		else
+			omgr->addToExtraInfoString(StelObject::SolarLunarPosition,
+						   (withDesignations ? " &lambda;<sub>&#x2609;, J2000</sub>" : qc_("Solar Lng.", "ecliptical longitude") ) + ": " +
+						   StelUtils::radToDecDegStr(lambda, 2) + "<br/>");
+	}
 }
 
 void MeteorShowersMgr::checkForUpdates()
 {
-	if (m_enableAutoUpdates && m_lastUpdate.addSecs(m_updateFrequencyHours * 3600.) <= QDateTime::currentDateTime() && m_downloadMgr->networkAccessible()==QNetworkAccessManager::Accessible)
+#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0))
+	if (m_enableAutoUpdates && m_lastUpdate.addSecs(static_cast<qint64>(m_updateFrequencyHours) * 3600) <= QDateTime::currentDateTime())
+#else
+	if (m_enableAutoUpdates && m_lastUpdate.addSecs(static_cast<qint64>(m_updateFrequencyHours) * 3600) <= QDateTime::currentDateTime() && m_networkManager->networkAccessible()==QNetworkAccessManager::Accessible)
+#endif
 	{
 		updateCatalog();
 	}
 }
 
-void MeteorShowersMgr::updateCatalog()
+void MeteorShowersMgr::actionEnablePlugin(const bool &b)
 {
-	if (m_statusOfLastUpdate == UPDATING)
+	if (m_enablePlugin != b)
 	{
-		qWarning() << "MeteorShowersMgr: The catalog is being updated already!";
-		return;
+		m_enablePlugin = b;
+		emit enablePluginChanged(b);
+		emit StelApp::getInstance().getCore()->updateSearchLists();
 	}
-
-	qDebug() << "MeteorShowersMgr: Starting to update the catalog...";
-	setStatusOfLastUpdate(UPDATING);
-
-	setLastUpdate(QDateTime::currentDateTime());
-
-	m_progressBar = StelApp::getInstance().addProgressBar();
-	m_progressBar->setValue(0);
-	m_progressBar->setRange(0, 100);
-	m_progressBar->setFormat("Meteor Showers Catalog");
-
-	QNetworkRequest request;
-	request.setUrl(QUrl(m_url));
-	request.setRawHeader("User-Agent", QString("Mozilla/5.0 (Stellarium Meteor Showers Plugin %1; http://stellarium.org/)").arg(METEORSHOWERS_PLUGIN_VERSION).toUtf8());
-	m_downloadMgr->get(request);
 }
 
-void MeteorShowersMgr::updateFinished(QNetworkReply* reply)
+void MeteorShowersMgr::deleteDownloadProgressBar()
 {
 	if (m_progressBar)
 	{
-		m_progressBar->setValue(100);
 		StelApp::getInstance().removeProgressBar(m_progressBar);
 		m_progressBar = Q_NULLPTR;
 	}
+}
 
-	if (reply->error() != QNetworkReply::NoError)
+void MeteorShowersMgr::startDownload(const QString &urlString)
+{
+	QUrl url(urlString);
+	if (!url.isValid() || url.isRelative() || !url.scheme().startsWith("http", Qt::CaseInsensitive))
 	{
-		qWarning() << "MeteorShowersMgr: Failed to download!" << reply->url();
-		qWarning() << "MeteorShowersMgr: Error " << reply->errorString();
-		setStatusOfLastUpdate(FAILED);
+		qWarning() << "[MeteorShowersMgr] Invalid URL:" << urlString;
 		return;
 	}
 
-	QString tempPath(m_catalogPath + "_new.json");
-	QFile newCatalog(tempPath);
-	newCatalog.remove(); // always overwrites
-	if (!newCatalog.open(QIODevice::ReadWrite | QIODevice::Text))
+	if (m_progressBar == Q_NULLPTR)
+		m_progressBar = StelApp::getInstance().addProgressBar();
+	m_progressBar->setValue(0);
+	m_progressBar->setRange(0, 0);
+
+	connect(m_networkManager, &QNetworkAccessManager::finished, this, &MeteorShowersMgr::downloadComplete);
+	QNetworkRequest request;
+	request.setUrl(QUrl(m_url));
+	request.setRawHeader("User-Agent", StelUtils::getUserAgentString().toUtf8());
+#if (QT_VERSION<QT_VERSION_CHECK(6,0,0))
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, true);
+#endif
+	m_downloadReply = m_networkManager->get(request);
+	connect(m_downloadReply, &QNetworkReply::downloadProgress, this, &MeteorShowersMgr::updateDownloadProgress);
+	m_updateState = MeteorShowersMgr::Updating;
+	emit updateStateChanged(m_updateState);
+}
+
+void MeteorShowersMgr::updateDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
+{
+	if (m_progressBar == Q_NULLPTR)
+		return;
+
+	int currentValue = 0;
+	int endValue = 0;
+
+	if (bytesTotal > -1 && bytesReceived <= bytesTotal)
 	{
-		qWarning() << "MeteorShowersMgr: Cannot write the downloaded catalog!";
-		setStatusOfLastUpdate(FAILED);
+		//Round to the greatest possible derived unit
+		while (bytesTotal > 1024)
+		{
+			bytesReceived = static_cast<qint64>(std::floor(static_cast<double>(bytesReceived) / 1024.));
+			bytesTotal    = static_cast<qint64>(std::floor(static_cast<double>(bytesTotal)    / 1024.));
+		}
+		currentValue = static_cast<int>(bytesReceived);
+		endValue = static_cast<int>(bytesTotal);
+	}
+
+	m_progressBar->setValue(currentValue);
+	m_progressBar->setRange(0, endValue);
+}
+
+void MeteorShowersMgr::downloadComplete(QNetworkReply *reply)
+{
+	if (reply == Q_NULLPTR)
+		return;
+
+	disconnect(m_networkManager, &QNetworkAccessManager::finished, this, &MeteorShowersMgr::downloadComplete);
+	deleteDownloadProgressBar();
+
+	if (reply->error() || reply->bytesAvailable()==0)
+	{
+		qWarning() << "[MeteorShowersMgr] Download error: While trying to access"
+			   << reply->url().toString()
+			   << "the following error occurred:"
+			   << reply->errorString();
+
+		reply->deleteLater();
+		m_downloadReply = Q_NULLPTR;
 		return;
 	}
 
-	newCatalog.write(reply->readAll());
-	newCatalog.close();
-
-	if (!loadCatalog(tempPath))
+	// download completed successfully.
+	try
 	{
-		setStatusOfLastUpdate(FAILED);
+		QString jsonFilePath = StelFileMgr::findFile("modules/MeteorShowers", StelFileMgr::Flags(StelFileMgr::Writable|StelFileMgr::Directory)) + "/MeteorShowers.json";
+		QFile jsonFile(jsonFilePath);
+		if (jsonFile.exists())
+			jsonFile.remove();
+
+		if (jsonFile.open(QIODevice::WriteOnly | QIODevice::Text))
+		{
+			jsonFile.write(reply->readAll());
+			jsonFile.close();
+		}
+
+		m_updateState = MeteorShowersMgr::CompleteUpdates;
+		qDebug() << "[MeteorShowersMgr] Updating Meteor Showers catalog is complete...";
+		m_lastUpdate = QDateTime::currentDateTime();
+		m_conf->setValue("MeteorShowers/last_update", m_lastUpdate.toString(Qt::ISODate));
+	}
+	catch (std::runtime_error &e)
+	{
+		qWarning() << "[MeteorShowersMgr] Cannot write JSON data to file:" << e.what();
+		m_updateState = MeteorShowersMgr::DownloadError;
+	}
+
+	emit updateStateChanged(m_updateState);
+	emit jsonUpdateComplete();
+	reply->deleteLater();
+	m_downloadReply = Q_NULLPTR;
+}
+
+void MeteorShowersMgr::updateCatalog()
+{
+	if (m_updateState==MeteorShowersMgr::Updating)
+	{
+		qWarning() << "[MeteorShowersMgr] already updating...  will not start again current update is complete.";
 		return;
 	}
 
-	QFile(m_catalogPath).remove();
-	newCatalog.rename(tempPath.remove("_new.json"));
-
-	qDebug() << "MeteorShowersMgr: The catalog was updated!";
-	setStatusOfLastUpdate(UPDATED);
+	qDebug() << "[MeteorShowersMgr] Updating meteor showers catalog...";
+	startDownload(m_url);
 }
 
 void MeteorShowersMgr::setEnablePlugin(const bool& b)
@@ -382,6 +497,7 @@ void MeteorShowersMgr::setActiveRadiantOnly(const bool& b)
 
 void MeteorShowersMgr::setShowEnableButton(const bool& show)
 {
+#ifndef NO_GUI
 	try
 	{
 		StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
@@ -395,8 +511,10 @@ void MeteorShowersMgr::setShowEnableButton(const bool& show)
 			StelButton* enablePlugin = new StelButton(Q_NULLPTR,
 								  QPixmap(":/MeteorShowers/btMS-on.png"),
 								  QPixmap(":/MeteorShowers/btMS-off.png"),
-								  QPixmap(":/graphicGui/glow32x32.png"),
-								  "actionShow_MeteorShowers");
+								  QPixmap(":/graphicGui/miscGlow32x32.png"),
+								  "actionShow_MeteorShowers",
+								  false,
+								  "actionShow_MeteorShowers_config_dialog");
 			gui->getButtonBar()->addButton(enablePlugin, "065-pluginsGroup");
 		}
 		else
@@ -409,12 +527,14 @@ void MeteorShowersMgr::setShowEnableButton(const bool& show)
 		qWarning() << "MeteorShowersMgr : unable to create toolbar buttons for MeteorShowers plugin!"
 			   << e.what();
 	}
+#endif
 	m_showEnableButton = show;
 	m_conf->setValue(MS_CONFIG_PREFIX + "/show_enable_button", show);
 }
 
 void MeteorShowersMgr::setShowSearchButton(const bool& show)
 {
+#ifndef NO_GUI
 	try
 	{
 		StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
@@ -428,7 +548,7 @@ void MeteorShowersMgr::setShowSearchButton(const bool& show)
 			StelButton* searchMS = new StelButton(Q_NULLPTR,
 							      QPixmap(":/MeteorShowers/btMS-search-on.png"),
 							      QPixmap(":/MeteorShowers/btMS-search-off.png"),
-							      QPixmap(":/graphicGui/glow32x32.png"),
+							      QPixmap(":/graphicGui/miscGlow32x32.png"),
 							      "actionShow_MeteorShowers_search_dialog");
 			gui->getButtonBar()->addButton(searchMS, "065-pluginsGroup");
 		}
@@ -442,6 +562,7 @@ void MeteorShowersMgr::setShowSearchButton(const bool& show)
 		qWarning() << "MeteorShowersMgr : unable to create toolbar buttons for MeteorShowers plugin!"
 			   << e.what();
 	}
+#endif
 	m_showSearchButton = show;
 	m_conf->setValue(MS_CONFIG_PREFIX + "/show_search_button", show);
 }
@@ -449,19 +570,22 @@ void MeteorShowersMgr::setShowSearchButton(const bool& show)
 void MeteorShowersMgr::setColorARG(const Vec3f& rgb)
 {
 	m_colorARG = rgb;	
-	m_conf->setValue(MS_CONFIG_PREFIX + "/colorARG", StelUtils::vec3fToStr(rgb));
+	m_conf->setValue(MS_CONFIG_PREFIX + "/colorARG", rgb.toStr());
+	emit colorARGChanged(rgb);
 }
 
 void MeteorShowersMgr::setColorARC(const Vec3f& rgb)
 {
 	m_colorARC = rgb;	
-	m_conf->setValue(MS_CONFIG_PREFIX + "/colorARC", StelUtils::vec3fToStr(rgb));
+	m_conf->setValue(MS_CONFIG_PREFIX + "/colorARC", rgb.toStr());
+	emit colorARCChanged(rgb);
 }
 
 void MeteorShowersMgr::setColorIR(const Vec3f& rgb)
 {
 	m_colorIR = rgb;	
-	m_conf->setValue(MS_CONFIG_PREFIX + "/colorIR", StelUtils::vec3fToStr(rgb));
+	m_conf->setValue(MS_CONFIG_PREFIX + "/colorIR", rgb.toStr());
+	emit colorIRChanged(rgb);
 }
 
 void MeteorShowersMgr::setEnableAtStartup(const bool& b)
@@ -473,7 +597,7 @@ void MeteorShowersMgr::setEnableAtStartup(const bool& b)
 void MeteorShowersMgr::setFontSize(int pixelSize)
 {
 	pixelSize = pixelSize < 1 ? 13 : pixelSize;
-	m_font.setPixelSize(pixelSize);
+	m_fontSize = pixelSize;
 	m_conf->setValue(MS_CONFIG_PREFIX + "/font_size", pixelSize);
 }
 
@@ -517,38 +641,19 @@ void MeteorShowersMgr::setLastUpdate(const QDateTime &datetime)
 	m_conf->setValue(MS_CONFIG_PREFIX + "/last_update", m_lastUpdate.toString(Qt::ISODate));
 }
 
-void MeteorShowersMgr::setStatusOfLastUpdate(const int &downloadStatus)
-{
-	m_statusOfLastUpdate = (DownloadStatus) downloadStatus;
-	if (m_statusOfLastUpdate != UPDATING)
-	{
-		m_conf->setValue(MS_CONFIG_PREFIX + "/last_update_status", downloadStatus);
-	}
-	emit(downloadStatusChanged(m_statusOfLastUpdate));
-}
-
 QDateTime MeteorShowersMgr::getNextUpdate()
 {
 	return m_lastUpdate.addSecs(m_updateFrequencyHours * 3600);
 }
 
-void MeteorShowersMgr::displayMessage(const QString& message, const QString hexColor)
+void MeteorShowersMgr::displayMessage(const QString& message, const QString &hexColor)
 {
-	m_messageIDs << GETSTELMODULE(LabelMgr)->labelScreen(message, 30, 30 + (20 * m_messageIDs.count()), true, 16, hexColor);
-	m_messageTimer->start();
+	m_messageIDs << GETSTELMODULE(LabelMgr)->labelScreen(message, 30, 30 + (20 * m_messageIDs.count()), true, 16, hexColor, false, 9000);
 }
 
-void MeteorShowersMgr::messageTimeout()
+void MeteorShowersMgr::locationChanged(const StelLocation &location)
 {
-	foreach(int i, m_messageIDs)
-	{
-		GETSTELMODULE(LabelMgr)->deleteLabel(i);
-	}
-}
-
-void MeteorShowersMgr::locationChanged(StelLocation location)
-{
-	m_onEarth = location.planetName == "Earth";
+	m_onEarth = (location.planetName == "Earth");
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -567,7 +672,8 @@ StelPluginInfo MeteorShowersStelPluginInterface::getPluginInfo() const
 	info.id = "MeteorShowers";
 	info.displayedName = N_("Meteor Showers");
 	info.authors = "Marcos Cardinot";
-	info.contact = "mcardinot@gmail.com";
+	info.contact = STELLARIUM_DEV_URL;
+	info.acknowledgements = N_("This plugin was initially created in the 2013 campaign of the ESA Summer of Code in Space programme.");
 	info.description = N_(
 	"<p>"
 		"This plugin enables you to simulate periodic meteor showers and "
@@ -577,29 +683,9 @@ StelPluginInfo MeteorShowersStelPluginInterface::getPluginInfo() const
 		"By a single click on the radiant's marker, you can see all the "
 		"details about its position and activity. Most data used on this "
 		"plugin comes from the official <a href=\"http://imo.net\">International "
-		"Meteor Organization</a> catalog."
-	"</p>"
-	"<p>"
-		"It has three types of markers:"
-		"<ul>"
-			"<li>"
-				"<b>Confirmed:</b> "
-				"the radiant is active and its data was confirmed."
-				" Thus, this is a historical (really occurred in the past) or predicted"
-				" meteor shower."
-			"</li>"
-			"<li>"
-				"<b>Generic:</b> "
-				"the radiant is active, but its data was not confirmed."
-				" It means that this can occur in real life, but that we do not have proper"
-				" data about its activity for the current year."
-			"</li>"
-			"<li>"
-				"<b>Inactive:</b> "
-				"the radiant is inactive for the current sky date."
-			"</li>"
-		"</ul>"
+		"Meteor Organization</a> catalog and <a href=\"https://www.ta3.sk/IAUC22DB/MDC2007/\">IAU Meteor Data Center</a>."
 	"</p>");
-	info.version = METEORSHOWERS_PLUGIN_VERSION;
+	info.version = PACKAGE_VERSION;
+	info.license = METEORSHOWERS_PLUGIN_LICENSE;
 	return info;
 }

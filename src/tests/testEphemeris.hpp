@@ -17,11 +17,11 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _TESTEPHEMERIS_HPP_
-#define _TESTEPHEMERIS_HPP_
+#ifndef TESTEPHEMERIS_HPP
+#define TESTEPHEMERIS_HPP
 
 #include <QObject>
-#include <QTest>
+#include <QtTest>
 
 class TestEphemeris : public QObject
 {
@@ -29,6 +29,7 @@ class TestEphemeris : public QObject
 
 private slots:
 	void initTestCase();
+
 	// VSOP87
 	void testMercuryHeliocentricEphemerisVsop87();	
 	void testVenusHeliocentricEphemerisVsop87();
@@ -37,6 +38,7 @@ private slots:
 	void testSaturnHeliocentricEphemerisVsop87();
 	void testUranusHeliocentricEphemerisVsop87();
 	void testNeptuneHeliocentricEphemerisVsop87();
+
 	// JPL DE430
 	void testMercuryHeliocentricEphemerisDe430();
 	void testVenusHeliocentricEphemerisDe430();
@@ -45,8 +47,9 @@ private slots:
 	void testSaturnHeliocentricEphemerisDe430();
 	void testUranusHeliocentricEphemerisDe430();
 	void testNeptuneHeliocentricEphemerisDe430();
+
 	// JPL DE431
-	void testMercuryHeliocentricEphemerisDe431();
+	void testMercuryHeliocentricEphemerisDe431();	
 	void testVenusHeliocentricEphemerisDe431();
 	void testMarsHeliocentricEphemerisDe431();
 	void testJupiterHeliocentricEphemerisDe431();
@@ -54,11 +57,32 @@ private slots:
 	void testUranusHeliocentricEphemerisDe431();
 	void testNeptuneHeliocentricEphemerisDe431();
 
-private:
-	QString de430FilePath, de431FilePath;
-	QVariantList mercury, venus, mars, jupiter, saturn, uranus, neptune;
+	// JPL DE440
+	void testMercuryHeliocentricEphemerisDe440();
+	void testVenusHeliocentricEphemerisDe440();
+	void testMarsHeliocentricEphemerisDe440();
+	void testJupiterHeliocentricEphemerisDe440();
+	void testSaturnHeliocentricEphemerisDe440();
+	void testUranusHeliocentricEphemerisDe440();
+	void testNeptuneHeliocentricEphemerisDe440();
 
+	// JPL DE441
+	void testMercuryHeliocentricEphemerisDe441();
+	void testVenusHeliocentricEphemerisDe441();
+	void testMarsHeliocentricEphemerisDe441();
+	void testJupiterHeliocentricEphemerisDe441();
+	void testSaturnHeliocentricEphemerisDe441();
+	void testUranusHeliocentricEphemerisDe441();
+	void testNeptuneHeliocentricEphemerisDe441();
+
+	void testL12Theory();
+	void testMarsSatTheory();
+	void testHTC20Theory();
+
+private:
+	QString de430FilePath, de431FilePath, de440FilePath, de441FilePath;
+	QVariantList mercury, venus, mars, jupiter, saturn, uranus, neptune;
 };
 
-#endif // _TESTEPHEMERIS_HPP_
+#endif // _TESTEPHEMERIS_HPP
 

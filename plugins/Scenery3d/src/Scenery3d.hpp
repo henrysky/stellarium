@@ -18,26 +18,23 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _SCENERY3D_HPP_
-#define _SCENERY3D_HPP_
+#ifndef SCENERY3D_HPP
+#define SCENERY3D_HPP
 
 #include <QMap>
 #include <QStringList>
-#include <QFont>
 #include <QtConcurrent>
 
 #include "StelCore.hpp"
 #include "StelPluginInterface.hpp"
 #include "StelModule.hpp"
-#include "StelUtils.hpp"
 #include "StelFader.hpp"
-#include "StelActionMgr.hpp"
 #include "StelProgressController.hpp"
 
 #include "SceneInfo.hpp"
 #include "S3DEnum.hpp"
+#include "S3DRenderer.hpp"
 
-class S3DRenderer;
 class Scenery3dDialog;
 class StoredViewDialog;
 class QSettings;
@@ -46,6 +43,27 @@ class S3DScene;
 
 Q_DECLARE_LOGGING_CATEGORY(scenery3d)
 
+/*! @defgroup scenery3D 3D Sceneries plug-in
+@{
+3D foreground renderer. Walk around, find and avoid obstructions in
+your garden, find and demonstrate possible astronomical alignments
+in temples, see shadows on sundials etc.
+
+To move around, press Ctrl+cursor keys. To lift eye height, use Ctrl+PgUp/PgDn.
+Movement speed is linked to field of view (i.e. zoom in for fine adjustments).
+You can even keep moving by releasing Ctrl before cursor key.
+
+Development of this plugin was in parts supported by the Austrian
+Science Fund (FWF) project ASTROSIM (P 21208-G19).
+More: http://astrosim.univie.ac.at/
+@}
+*/
+
+//! @class Scenery3d
+//! @ingroup scenery3D
+//! Main class of the 3D Sceneries plug-in.
+//! @authors Georg Zotti, Simon Parzer, Peter Neubauer, Andrei Borza, Florian Schaukowitsch
+
 //! Main class of the module, inherits from StelModule.
 //! Manages initialization, provides an interface to change Scenery3d properties and handles user input
 class Scenery3d : public StelModule
@@ -53,52 +71,56 @@ class Scenery3d : public StelModule
 	Q_OBJECT
 
 	// toggle to switch it off completely.
-	Q_PROPERTY(bool enableScene  READ getEnableScene WRITE setEnableScene NOTIFY enableSceneChanged)
-	Q_PROPERTY(bool enablePixelLighting READ getEnablePixelLighting WRITE setEnablePixelLighting NOTIFY enablePixelLightingChanged)
-	Q_PROPERTY(bool enableShadows READ getEnableShadows WRITE setEnableShadows NOTIFY enableShadowsChanged)
-	Q_PROPERTY(bool useSimpleShadows READ getUseSimpleShadows WRITE setUseSimpleShadows NOTIFY useSimpleShadowsChanged)
-	Q_PROPERTY(bool enableBumps READ getEnableBumps WRITE setEnableBumps NOTIFY enableBumpsChanged)
+	Q_PROPERTY(bool enableScene                  READ getEnableScene            WRITE setEnableScene           NOTIFY enableSceneChanged)
+	Q_PROPERTY(bool enablePixelLighting          READ getEnablePixelLighting    WRITE setEnablePixelLighting   NOTIFY enablePixelLightingChanged)
+	Q_PROPERTY(bool enableShadows                READ getEnableShadows          WRITE setEnableShadows         NOTIFY enableShadowsChanged)
+	Q_PROPERTY(bool useSimpleShadows             READ getUseSimpleShadows       WRITE setUseSimpleShadows      NOTIFY useSimpleShadowsChanged)
+	Q_PROPERTY(bool enableBumps                  READ getEnableBumps            WRITE setEnableBumps           NOTIFY enableBumpsChanged)
 	Q_PROPERTY(S3DEnum::ShadowFilterQuality shadowFilterQuality READ getShadowFilterQuality WRITE setShadowFilterQuality NOTIFY shadowFilterQualityChanged)
-	Q_PROPERTY(bool enablePCSS READ getEnablePCSS WRITE setEnablePCSS NOTIFY enablePCSSChanged)
-	Q_PROPERTY(S3DEnum::CubemappingMode cubemappingMode READ getCubemappingMode WRITE setCubemappingMode NOTIFY cubemappingModeChanged)
-	Q_PROPERTY(bool useFullCubemapShadows READ getUseFullCubemapShadows WRITE setUseFullCubemapShadows NOTIFY useFullCubemapShadowsChanged)
-	Q_PROPERTY(bool enableDebugInfo READ getEnableDebugInfo WRITE setEnableDebugInfo NOTIFY enableDebugInfoChanged)
-	Q_PROPERTY(bool enableLocationInfo READ getEnableLocationInfo WRITE setEnableLocationInfo NOTIFY enableLocationInfoChanged)
-	Q_PROPERTY(bool enableTorchLight READ getEnableTorchLight WRITE setEnableTorchLight NOTIFY enableTorchLightChanged)
-	Q_PROPERTY(float torchStrength READ getTorchStrength WRITE setTorchStrength NOTIFY torchStrengthChanged)
-	Q_PROPERTY(float torchRange READ getTorchRange WRITE setTorchRange NOTIFY torchRangeChanged)
-	Q_PROPERTY(bool enableLazyDrawing READ getEnableLazyDrawing WRITE setEnableLazyDrawing NOTIFY enableLazyDrawingChanged)
-	Q_PROPERTY(double lazyDrawingInterval READ getLazyDrawingInterval WRITE setLazyDrawingInterval NOTIFY lazyDrawingIntervalChanged)
-	Q_PROPERTY(bool onlyDominantFaceWhenMoving READ getOnlyDominantFaceWhenMoving WRITE setOnlyDominantFaceWhenMoving NOTIFY onlyDominantFaceWhenMovingChanged)
-	Q_PROPERTY(bool secondDominantFaceWhenMoving READ getSecondDominantFaceWhenMoving WRITE setSecondDominantFaceWhenMoving NOTIFY secondDominantFaceWhenMovingChanged)
-	Q_PROPERTY(uint cubemapSize READ getCubemapSize WRITE setCubemapSize NOTIFY cubemapSizeChanged)
-	Q_PROPERTY(uint shadowmapSize READ getShadowmapSize WRITE setShadowmapSize NOTIFY shadowmapSizeChanged)
-	Q_PROPERTY(QString currentSceneID READ getCurrentSceneID NOTIFY currentSceneIDChanged STORED false)
-	Q_PROPERTY(QString loadingSceneID READ getLoadingSceneID NOTIFY loadingSceneIDChanged STORED false)
+	Q_PROPERTY(bool enablePCSS                   READ getEnablePCSS             WRITE setEnablePCSS            NOTIFY enablePCSSChanged)
+	Q_PROPERTY(S3DEnum::CubemappingMode cubemappingMode READ getCubemappingMode WRITE setCubemappingMode       NOTIFY cubemappingModeChanged)
+	Q_PROPERTY(bool useFullCubemapShadows        READ getUseFullCubemapShadows  WRITE setUseFullCubemapShadows NOTIFY useFullCubemapShadowsChanged)
+	Q_PROPERTY(bool enableDebugInfo              READ getEnableDebugInfo        WRITE setEnableDebugInfo       NOTIFY enableDebugInfoChanged)
+	Q_PROPERTY(bool enableLocationInfo           READ getEnableLocationInfo     WRITE setEnableLocationInfo    NOTIFY enableLocationInfoChanged)
+	Q_PROPERTY(S3DRenderer::LocationInfoStyle locationInfoStyle READ getLocationInfoStyle    WRITE setLocationInfoStyle     NOTIFY locationInfoStyleChanged)
+	Q_PROPERTY(bool forceHorizonPolyline         READ getForceHorizonPolyline   WRITE setForceHorizonPolyline  NOTIFY forceHorizonPolylineChanged)
+	Q_PROPERTY(bool enableTorchLight             READ getEnableTorchLight       WRITE setEnableTorchLight      NOTIFY enableTorchLightChanged)
+	Q_PROPERTY(float torchStrength               READ getTorchStrength          WRITE setTorchStrength         NOTIFY torchStrengthChanged)
+	Q_PROPERTY(float torchRange                  READ getTorchRange             WRITE setTorchRange            NOTIFY torchRangeChanged)
+	Q_PROPERTY(float directionalLightPush        READ getDirectionalLightPush   WRITE setDirectionalLightPush  NOTIFY directionalLightPushChanged)
+	Q_PROPERTY(bool ignoreInitialView            READ getIgnoreInitialView      WRITE setIgnoreInitialView     NOTIFY ignoreInitialViewChanged)
+	Q_PROPERTY(bool enableLazyDrawing            READ getEnableLazyDrawing      WRITE setEnableLazyDrawing     NOTIFY enableLazyDrawingChanged)
+	Q_PROPERTY(double lazyDrawingInterval        READ getLazyDrawingInterval    WRITE setLazyDrawingInterval   NOTIFY lazyDrawingIntervalChanged)
+	Q_PROPERTY(bool onlyDominantFaceWhenMoving   READ getOnlyDominantFaceWhenMoving    WRITE setOnlyDominantFaceWhenMoving   NOTIFY onlyDominantFaceWhenMovingChanged)
+	Q_PROPERTY(bool secondDominantFaceWhenMoving READ getSecondDominantFaceWhenMoving  WRITE setSecondDominantFaceWhenMoving NOTIFY secondDominantFaceWhenMovingChanged)
+	Q_PROPERTY(uint cubemapSize                  READ getCubemapSize            WRITE setCubemapSize   NOTIFY cubemapSizeChanged)
+	Q_PROPERTY(uint shadowmapSize                READ getShadowmapSize          WRITE setShadowmapSize NOTIFY shadowmapSizeChanged)
+	Q_PROPERTY(QString currentSceneID            READ getCurrentSceneID         NOTIFY currentSceneIDChanged STORED false)
+	Q_PROPERTY(QString loadingSceneID            READ getLoadingSceneID         NOTIFY loadingSceneIDChanged STORED false)
 
 	//these properties are only valid after init() has been called
-	Q_PROPERTY(bool isGeometryShaderSupported READ getIsGeometryShaderSupported)
-	Q_PROPERTY(bool areShadowsSupported READ getAreShadowsSupported)
-	Q_PROPERTY(bool isShadowFilteringSupported READ getIsShadowFilteringSupported)
-	Q_PROPERTY(bool isANGLE READ getIsANGLE)
-	Q_PROPERTY(uint maximumFramebufferSize READ getMaximumFramebufferSize)
+	Q_PROPERTY(bool isGeometryShaderSupported    READ getIsGeometryShaderSupported  CONSTANT)
+	Q_PROPERTY(bool areShadowsSupported          READ getAreShadowsSupported        CONSTANT)
+	Q_PROPERTY(bool isShadowFilteringSupported   READ getIsShadowFilteringSupported CONSTANT)
+	Q_PROPERTY(bool isANGLE                      READ getIsANGLE                    CONSTANT)
+	Q_PROPERTY(uint maximumFramebufferSize       READ getMaximumFramebufferSize     CONSTANT)
 
 public:
     Scenery3d();
-    virtual ~Scenery3d();
+    ~Scenery3d() override;
 
     //StelModule members
-    virtual void init();
-    virtual void deinit();
-    virtual void draw(StelCore* core);
-    virtual void update(double deltaTime);
-    virtual double getCallOrder(StelModuleActionName actionName) const;
-    virtual bool configureGui(bool show);
+    void init() override;
+    void deinit() override;
+    void draw(StelCore* core) override;
+    void update(double deltaTime) override;
+    double getCallOrder(StelModuleActionName actionName) const override;
+    bool configureGui(bool show) override;
     //! Walk/Fly Navigation with Ctrl+Cursor and Ctrl+PgUp/Dn keys.
     //! Pressing Ctrl-Alt: 5x, Ctrl-Shift: 10x speedup; Ctrl-Shift-Alt: 50x!
     //! To allow fine control, zoom in.
     //! If you release Ctrl key while pressing cursor key, movement will continue.
-    virtual void handleKeys(QKeyEvent* e);
+    void handleKeys(QKeyEvent* e) override;
 
     //! Sends the progressReport() signal, which eventually updates the progress bar. Can be called from another thread.
     void updateProgress(const QString& str, int val, int min, int max) const;
@@ -114,9 +136,13 @@ signals:
     void useFullCubemapShadowsChanged(const bool val);
     void enableDebugInfoChanged(const bool val);
     void enableLocationInfoChanged(const bool val);
+    void locationInfoStyleChanged(S3DRenderer::LocationInfoStyle style);
+    void forceHorizonPolylineChanged(const bool val);
     void enableTorchLightChanged(const bool val);
     void torchStrengthChanged(const float val);
     void torchRangeChanged(const float val);
+    void directionalLightPushChanged(const float val);
+    void ignoreInitialViewChanged(const bool ignore);
     void enableLazyDrawingChanged(const bool val);
     void lazyDrawingIntervalChanged(const double val);
     void onlyDominantFaceWhenMovingChanged(const bool val);
@@ -129,7 +155,7 @@ signals:
     void loadingSceneIDChanged(const QString& sceneID);
 
     //! This signal is emitted from another thread than this QObject belongs to, so use QueuedConnection.
-    void progressReport(const QString& str, int val, int min, int max) const;
+    void progressReport(const QString& str, int val, int min, int max) const; // ignore clazy warning here.
 
 public slots:
     //! Performs a relative translation of the viewer's position.
@@ -137,7 +163,7 @@ public slots:
     //! Does nothing if no scene is currently loaded.
     //!
     //! The first component specifies movement in the "right" direction, the second
-    //! component in the "forward" directon, and the last value
+    //! component in the "forward" direction, and the last value
     //! is used to adjust the height offset of the viewer (he is still
     //! positioned according to the heightmap).
     void relativeMove(const Vec3d& move);
@@ -192,9 +218,19 @@ public slots:
     void setEnableDebugInfo(const bool debugEnabled);
     bool getEnableDebugInfo() const;
 
-    //! Set to true to show the current standing positin as text on screen.
+    //! Set to true to show the current standing position as text on screen.
     void setEnableLocationInfo(const bool enableLocationInfo);
     bool getEnableLocationInfo() const;
+
+    //! Set location info style
+    void setLocationInfoStyle(const S3DRenderer::LocationInfoStyle style);
+    S3DRenderer::LocationInfoStyle getLocationInfoStyle() const;
+
+    //! Set the overdrawing of a landscape (horizon) polygon after the 3D scenery.
+    //! This shows the difference (error) between our planar (tangential plane) modelling and effects of earth curvature.
+    //! The landscape has to include such a polygon, of course.
+    void setForceHorizonPolyline(const bool forcePolyline);
+    bool getForceHorizonPolyline() const;
 
     //! Set to true to add an additional light source centered at the current position, useful in night scenes.
     void setEnableTorchLight(const bool enableTorchLight);
@@ -207,6 +243,17 @@ public slots:
     //! Sets the range of the torchlight.
     void setTorchRange(const float torchRange);
     float getTorchRange() const;
+
+    //! Sets the exaggeration strength for directional light (default: 1).
+    //! Going over 1 can be useful for very tiny holes casting important specks of light into dark interiors.
+    //! Example: meridiana "sundials" in Italian churches.
+    void setDirectionalLightPush(const float push);
+    float getDirectionalLightPush() const;
+
+    //! Allow ignoring the configured start_az_alt_fov.
+    //! This may be helpful in a digital planetarium where fov should stay at ~180...200° and view direction is usually close to zenith.
+    void setIgnoreInitialView(const bool ignore);
+    bool getIgnoreInitialView() const;
 
     //! Sets the state of the cubemap lazy-drawing mode
     void setEnableLazyDrawing(const bool val);
@@ -273,7 +320,7 @@ public slots:
     void setView(const StoredView& view, const bool setDate);
     //! Returns a StoredView that represents the current observer position + view direction.
     //! Label and description are empty.
-    StoredView getCurrentView();
+    StoredView getCurrentView() const;
 
 private slots:
     void clearMessage();
@@ -294,8 +341,10 @@ private:
 
     // the other "main" objects
     S3DRenderer* renderer;
+#ifndef NO_GUI
     Scenery3dDialog* scenery3dDialog;
     StoredViewDialog* storedViewDialog;
+#endif
 
     QSettings* conf;
     QString defaultScenery3dID;
@@ -312,8 +361,10 @@ private:
     LinearFader messageFader;
     QTimer* messageTimer;
     Vec3f textColor;
-    QFont font;
+    int fontSize;
     QString currentMessage;
+    bool forceHorizonPolyline; // if true, the LandscapeMgr is called after scene rendering to repeat rendering the landscape polygon, if one has been defined in the current Landscape.
+    bool ignoreInitialViewSettings; // if true, don't use start_az_alt_fov from the scenery3d.ini.
 
     volatile bool loadCancel;
     StelProgressController* progressBar;
@@ -333,11 +384,11 @@ class Scenery3dStelPluginInterface : public QObject, public StelPluginInterface
 	Q_PLUGIN_METADATA(IID StelPluginInterface_iid)
 	Q_INTERFACES(StelPluginInterface)
 public:
-	virtual StelModule* getStelModule() const;
-	virtual StelPluginInfo getPluginInfo() const;
-	virtual QObjectList getExtensionList() const;
+	StelModule* getStelModule() const override;
+	StelPluginInfo getPluginInfo() const override;
+	QObjectList getExtensionList() const override;
 };
 
 
-#endif // _SCENERY3D_HPP_
+#endif // SCENERY3D_HPP
 

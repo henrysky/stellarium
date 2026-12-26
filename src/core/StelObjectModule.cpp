@@ -32,45 +32,52 @@ StelObjectModule::~StelObjectModule()
 bool StelObjectModule::matchObjectName(const QString& objName, const QString& objPrefix, bool useStartOfWords) const
 {
 	if (useStartOfWords)
-	{
 		return objName.startsWith(objPrefix, Qt::CaseInsensitive);
-	}
 	else
-	{
 		return objName.contains(objPrefix, Qt::CaseInsensitive);
-	}
 }
 
-QStringList StelObjectModule::listMatchingObjects(const QString &objPrefix, int maxNbItem, bool useStartOfWords, bool inEnglish) const
+QList<StelObjectP> StelObjectModule::searchAround(const Vec3d& v, double limitFov, const StelCore* core) const
 {
-	QStringList result;
-	if (maxNbItem <= 0)
-	{
-		return result;
-	}
+	Q_UNUSED(v) Q_UNUSED(limitFov) Q_UNUSED(core)
+	return QList<StelObjectP>();
+}
 
-	QStringList names = listAllObjects(inEnglish);
-	foreach(const QString& name, names)
+QVector<QPair<QString,StelObjectP>> StelObjectModule::listMatchingObjects(const QString &objPrefix, int maxNbItem, bool useStartOfWords) const
+{
+	QVector<QPair<QString,StelObjectP>> result;
+	if (maxNbItem <= 0)
+		return result;
+
+	QVector<QPair<QString,StelObjectP>> objs;
+	objs << listAllObjects(false) << listAllObjects(true);
+	QString fullMatchName;
+	StelObjectP fullMatchP;
+	for (const auto& [name,obj] : std::as_const(objs))
 	{
 		if (!matchObjectName(name, objPrefix, useStartOfWords))
-		{
 			continue;
-		}
 
-		result.append(name);
-		if (result.size() >= maxNbItem)
+		if (name==objPrefix)
 		{
-			break;
+			fullMatchName = name;
+			fullMatchP = obj;
 		}
+		else
+			result.append({name,obj});
+		if (result.size() >= maxNbItem)
+			break;
 	}
 
-	result.sort();
+	std::sort(result.begin(), result.end(), [](auto& a, auto& b){ return a.first < b.first; });
+	if (!fullMatchName.isEmpty())
+		result.prepend({fullMatchName, fullMatchP});
 	return result;
 }
 
-QStringList StelObjectModule::listAllObjectsByType(const QString &objType, bool inEnglish) const
+QVector<QPair<QString,StelObjectP>> StelObjectModule::listAllObjectsByType(const QString &objType, bool inEnglish) const
 {
-	Q_UNUSED(objType);
-	Q_UNUSED(inEnglish);
-	return QStringList();
+	Q_UNUSED(objType)
+	Q_UNUSED(inEnglish)
+	return {};
 }

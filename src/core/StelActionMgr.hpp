@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELACTIONMGR_HPP_
-#define _STELACTIONMGR_HPP_
+#ifndef STELACTIONMGR_HPP
+#define STELACTIONMGR_HPP
 
 #include "StelPropertyMgr.hpp"
 #include <QKeySequence>
@@ -124,16 +124,10 @@ private:
 	StelProperty* boolProperty;
 	QMetaMethod slot;
 
-	// Currently, there is no proper way to handle shortcuts with non latin
-	// keyboards layouts.  So for the moment, if we don't use QuickView, we
-	// create a QAction added to the main view that will trigger the
-	// StelAction when the shortcut is typed.
-#ifndef USE_QUICKVIEW
 private slots:
 	void onChanged();
 private:
 	class QAction* qAction;
-#endif
 };
 
 //! Manager for StelAction instances. Allows registration of new actions, and finding an existing one by name.
@@ -142,7 +136,7 @@ class StelActionMgr : public QObject
 	Q_OBJECT
 public:
 	StelActionMgr();
-	~StelActionMgr();
+	~StelActionMgr() override;
 	//! Create and add a new StelAction, connected to an object property or slot.
 	//! @param id Global identifier.
 	//! @param groupId Group identifier.
@@ -158,10 +152,26 @@ public:
 	//! @param altShortcut Alternative shortcut
 	//! @param global determines QAction shortcut context (not necessary anymore?)
 	StelAction* addAction(const QString& id, const QString& groupId, const QString& text,
-						  QObject* target, const char* slot,
-						  const QString& shortcut="", const QString& altShortcut="",
-						  bool global=false);
+			      QObject* target, const char* slot,
+			      const QString& shortcut="", const QString& altShortcut="",
+			      bool global=false);
+
+	//! Create and add a new StelAction, connected to an object slot.
+	//! @param id Global identifier.
+	//! @param groupId Group identifier.
+	//! @param text Short human-readable description in English.
+	//! @param context a reference object. When this is deleted, the Lambda function will not be called.
+	//! @param lambda a void function (Lambda). This can call slots and other functions.
+	//! @param shortcut Default shortcut/key combination for this action
+	//! @param altShortcut Alternative shortcut
+	//! @param global determines QAction shortcut context (not necessary anymore?)
+	StelAction* addAction(const QString& id, const QString& groupId, const QString& text,
+			      QObject* context,  std::function<void()> lambda,
+			      const QString& shortcut="", const QString& altShortcut="",
+			      bool global=false);
+
 	StelAction* findAction(const QString& id);
+	StelAction* findActionFromShortcut(const QString& shortcut);
 	bool pushKey(int key, bool global=false);
 
 	//! Returns a list of all current StelAction groups
@@ -170,11 +180,13 @@ public:
 	QList<StelAction*> getActionList(const QString& group) const;
 	//! Returns all registered StelActions
 	QList<StelAction*> getActionList() const;
+	QStringList getShortcutsList() const;
 
 	//! Save current shortcuts to file.
 	void saveShortcuts();
 	//! Restore the default shortcuts combinations
 	void restoreDefaultShortcuts();
+	void restoreDefaultShortcut(StelAction* action);
 
 signals:
 	//! Emitted when any action registered with this StelActionMgr is toggled
@@ -186,7 +198,7 @@ signals:
 
 public slots:
 	//! Enable/disable all actions of application.
-	//! need for editing shortcuts without trigging any actions
+	//! need for editing shortcuts without triggering any actions
 	//! @todo find out if this is really necessary and why.
 	void setAllActionsEnabled(bool value) {actionsEnabled = value;}
 
@@ -198,4 +210,4 @@ private:
 	QList<int> keySequence;
 };
 
-#endif // _STELACTIONMGR_HPP_
+#endif // STELACTIONMGR_HPP

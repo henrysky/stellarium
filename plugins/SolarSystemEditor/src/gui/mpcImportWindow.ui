@@ -8,117 +8,30 @@
     <x>0</x>
     <y>0</y>
     <width>476</width>
-    <height>488</height>
+    <height>515</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout_2">
    <property name="spacing">
     <number>0</number>
    </property>
-   <property name="margin">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
     <number>0</number>
    </property>
    <item>
-    <widget class="BarFrame" name="TitleBar">
-     <property name="sizePolicy">
-      <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
-       <horstretch>0</horstretch>
-       <verstretch>0</verstretch>
-      </sizepolicy>
+    <widget class="TitleBar" name="titleBar">
+     <property name="title">
+      <string extracomment="The title of the window will be set during runtime">Import data</string>
      </property>
-     <property name="minimumSize">
-      <size>
-       <width>0</width>
-       <height>25</height>
-      </size>
-     </property>
-     <property name="maximumSize">
-      <size>
-       <width>16777215</width>
-       <height>30</height>
-      </size>
-     </property>
-     <property name="focusPolicy">
-      <enum>Qt::NoFocus</enum>
-     </property>
-     <property name="autoFillBackground">
-      <bool>false</bool>
-     </property>
-     <property name="frameShape">
-      <enum>QFrame::StyledPanel</enum>
-     </property>
-     <layout class="QHBoxLayout" name="_2">
-      <property name="spacing">
-       <number>6</number>
-      </property>
-      <property name="leftMargin">
-       <number>0</number>
-      </property>
-      <property name="topMargin">
-       <number>0</number>
-      </property>
-      <property name="rightMargin">
-       <number>4</number>
-      </property>
-      <property name="bottomMargin">
-       <number>0</number>
-      </property>
-      <item>
-       <spacer name="leftSpacer">
-        <property name="orientation">
-         <enum>Qt::Horizontal</enum>
-        </property>
-        <property name="sizeHint" stdset="0">
-         <size>
-          <width>40</width>
-          <height>20</height>
-         </size>
-        </property>
-       </spacer>
-      </item>
-      <item>
-       <widget class="QLabel" name="stelWindowTitle">
-        <property name="text">
-         <string extracomment="The title of the window will be set during runtime">Import data</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <spacer name="rightSpacer">
-        <property name="orientation">
-         <enum>Qt::Horizontal</enum>
-        </property>
-        <property name="sizeHint" stdset="0">
-         <size>
-          <width>40</width>
-          <height>20</height>
-         </size>
-        </property>
-       </spacer>
-      </item>
-      <item>
-       <widget class="QPushButton" name="closeStelWindow">
-        <property name="minimumSize">
-         <size>
-          <width>16</width>
-          <height>16</height>
-         </size>
-        </property>
-        <property name="maximumSize">
-         <size>
-          <width>16</width>
-          <height>16</height>
-         </size>
-        </property>
-        <property name="focusPolicy">
-         <enum>Qt::NoFocus</enum>
-        </property>
-        <property name="text">
-         <string/>
-        </property>
-       </widget>
-      </item>
-     </layout>
     </widget>
    </item>
    <item>
@@ -131,7 +44,16 @@
        <property name="spacing">
         <number>0</number>
        </property>
-       <property name="margin">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
         <number>0</number>
        </property>
        <item>
@@ -147,7 +69,16 @@
            <property name="spacing">
             <number>0</number>
            </property>
-           <property name="margin">
+           <property name="leftMargin">
+            <number>0</number>
+           </property>
+           <property name="topMargin">
+            <number>0</number>
+           </property>
+           <property name="rightMargin">
+            <number>0</number>
+           </property>
+           <property name="bottomMargin">
             <number>0</number>
            </property>
            <item>
@@ -156,7 +87,16 @@
               <string>Select the type</string>
              </property>
              <layout class="QVBoxLayout" name="verticalLayoutType_3">
-              <property name="margin">
+              <property name="leftMargin">
+               <number>0</number>
+              </property>
+              <property name="topMargin">
+               <number>0</number>
+              </property>
+              <property name="rightMargin">
+               <number>0</number>
+              </property>
+              <property name="bottomMargin">
                <number>0</number>
               </property>
               <item>
@@ -182,7 +122,16 @@
               <string>Select the source</string>
              </property>
              <layout class="QVBoxLayout" name="verticalLayout_8">
-              <property name="margin">
+              <property name="leftMargin">
+               <number>0</number>
+              </property>
+              <property name="topMargin">
+               <number>0</number>
+              </property>
+              <property name="rightMargin">
+               <number>0</number>
+              </property>
+              <property name="bottomMargin">
                <number>0</number>
               </property>
               <item>
@@ -215,7 +164,14 @@
                   </widget>
                  </item>
                  <item>
-                  <widget class="QComboBox" name="comboBoxBookmarks"/>
+                  <widget class="QComboBox" name="comboBoxBookmarks">
+                   <property name="editable">
+                    <bool>true</bool>
+                   </property>
+                   <property name="insertPolicy">
+                    <enum>QComboBox::NoInsert</enum>
+                   </property>
+                  </widget>
                  </item>
                  <item>
                   <widget class="QLabel" name="labelEnter">
@@ -227,7 +183,16 @@
                  <item>
                   <widget class="QFrame" name="frameBookmarkURL">
                    <layout class="QHBoxLayout" name="horizontalLayoutBookmarkURL">
-                    <property name="margin">
+                    <property name="leftMargin">
+                     <number>0</number>
+                    </property>
+                    <property name="topMargin">
+                     <number>0</number>
+                    </property>
+                    <property name="rightMargin">
+                     <number>0</number>
+                    </property>
+                    <property name="bottomMargin">
                      <number>0</number>
                     </property>
                     <item>
@@ -253,7 +218,16 @@
                  <item>
                   <widget class="QFrame" name="frameBookmarkTitle">
                    <layout class="QHBoxLayout" name="horizontalLayoutBookmarkName">
-                    <property name="margin">
+                    <property name="leftMargin">
+                     <number>0</number>
+                    </property>
+                    <property name="topMargin">
+                     <number>0</number>
+                    </property>
+                    <property name="rightMargin">
+                     <number>0</number>
+                    </property>
+                    <property name="bottomMargin">
                      <number>0</number>
                     </property>
                     <item>
@@ -299,7 +273,7 @@
                   <widget class="QPushButton" name="pushButtonBrowse">
                    <property name="icon">
                     <iconset resource="../../../../data/gui/guiRes.qrc">
-                     <normaloff>:/graphicGui/folder.png</normaloff>:/graphicGui/folder.png</iconset>
+                     <normaloff>:/graphicGui/uibtFolder.png</normaloff>:/graphicGui/uibtFolder.png</iconset>
                    </property>
                   </widget>
                  </item>
@@ -362,13 +336,22 @@
               <string>Online search</string>
              </property>
              <layout class="QVBoxLayout" name="verticalLayout_10">
-              <property name="margin">
+              <property name="leftMargin">
+               <number>0</number>
+              </property>
+              <property name="topMargin">
+               <number>0</number>
+              </property>
+              <property name="rightMargin">
+               <number>0</number>
+              </property>
+              <property name="bottomMargin">
                <number>0</number>
               </property>
               <item>
                <widget class="QLabel" name="labelQueryLink">
                 <property name="text">
-                 <string notr="true">Query the MPC's &lt;a href=&quot;http://www.minorplanetcenter.net/iau/MPEph/MPEph.html&quot;&gt;Minor Planet &amp;amp; Comet Ephemeris Service&lt;/a&gt;:</string>
+                 <string notr="true">Query the MPC's &lt;a href=&quot;https://www.minorplanetcenter.net/iau/MPEph/MPEph.html&quot;&gt;Minor Planet &amp;amp; Comet Ephemeris Service&lt;/a&gt;:</string>
                 </property>
                 <property name="wordWrap">
                  <bool>true</bool>
@@ -387,7 +370,16 @@
                  <enum>QFrame::Raised</enum>
                 </property>
                 <layout class="QHBoxLayout" name="horizontalLayout">
-                 <property name="margin">
+                 <property name="leftMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="topMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="rightMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="bottomMargin">
                   <number>0</number>
                  </property>
                  <item>
@@ -397,7 +389,7 @@
                   <widget class="QPushButton" name="pushButtonSendQuery">
                    <property name="icon">
                     <iconset resource="../../../../data/gui/guiRes.qrc">
-                     <normaloff>:/graphicGui/searchButtonImage.png</normaloff>:/graphicGui/searchButtonImage.png</iconset>
+                     <normaloff>:/graphicGui/uibtSearch.png</normaloff>:/graphicGui/uibtSearch.png</iconset>
                    </property>
                   </widget>
                  </item>
@@ -405,7 +397,7 @@
                   <widget class="QPushButton" name="pushButtonAbortQuery">
                    <property name="icon">
                     <iconset resource="../../../../data/gui/guiRes.qrc">
-                     <normaloff>:/graphicGui/closeButton-hover.png</normaloff>:/graphicGui/closeButton-hover.png</iconset>
+                     <normaloff>:/graphicGui/uibtClose.png</normaloff>:/graphicGui/uibtClose.png</iconset>
                    </property>
                   </widget>
                  </item>
@@ -422,7 +414,7 @@
               <item>
                <widget class="QLabel" name="labelQueryInstructions">
                 <property name="text">
-                 <string notr="true">Only one result will be returned if the query is successful.&lt;br&gt;Both comets and asteroids can be identified with their number, name or provisional designation.&lt;br&gt;Comet &lt;i&gt;names&lt;/i&gt; need to be prefixed with &lt;b&gt;C/&lt;/b&gt; or &lt;b&gt;P/&lt;/b&gt;. If more than one comet matches a name, only the first result will be returned. For example, &quot;C/Halley&quot; will return 1P/Halley, Halley's Comet, but &quot;Halley&quot; will return the asteroid (2688) Halley.</string>
+                 <string notr="true">Only one result will be returned if the query is successful.&lt;br&gt;Both comets and asteroids can be identified with their number, name or IAU designation.&lt;br&gt;Comet &lt;i&gt;names&lt;/i&gt; need to be prefixed with &lt;b&gt;C/&lt;/b&gt; or &lt;b&gt;P/&lt;/b&gt;. If more than one comet matches a name, only the first result will be returned. For example, &quot;C/Halley&quot; will return 1P/Halley, Halley's Comet, but &quot;Halley&quot; will return the asteroid (2688) Halley.</string>
                 </property>
                 <property name="wordWrap">
                  <bool>true</bool>
@@ -456,7 +448,16 @@
        <property name="spacing">
         <number>0</number>
        </property>
-       <property name="margin">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
         <number>0</number>
        </property>
        <item>
@@ -465,13 +466,22 @@
           <string>Objects found</string>
          </property>
          <layout class="QVBoxLayout" name="verticalLayout_4">
-          <property name="margin">
+          <property name="leftMargin">
+           <number>0</number>
+          </property>
+          <property name="topMargin">
+           <number>0</number>
+          </property>
+          <property name="rightMargin">
+           <number>0</number>
+          </property>
+          <property name="bottomMargin">
            <number>0</number>
           </property>
           <item>
            <widget class="QLabel" name="labelInstructions">
             <property name="text">
-             <string>Mark the objects you wish to be imported. In &lt;i&gt;italic&lt;/i&gt; are listed names that match the names of already loaded objects. In &lt;b&gt;bold&lt;/b&gt; are listed names that match the names of objects inherited from Stellarium's default Solar System configuration.&lt;br/&gt;Note that adding a large number of objects may cause Stellarium to run slowly.</string>
+             <string>Mark the objects you wish to be imported. &lt;i&gt;italics&lt;/i&gt; indicate objects with names matching those of already loaded objects. &lt;br/&gt;&lt;br/&gt;Note that adding a large number of objects may cause Stellarium to run slowly.</string>
             </property>
             <property name="wordWrap">
              <bool>true</bool>
@@ -480,20 +490,29 @@
           </item>
           <item>
            <widget class="QRadioButton" name="radioButtonOverwrite">
+            <property name="toolTip">
+             <string>This will update existing objects only.</string>
+            </property>
             <property name="text">
-             <string>Overwrite existing objects</string>
+             <string>Overwrite existing objects only</string>
             </property>
            </widget>
           </item>
           <item>
            <widget class="QRadioButton" name="radioButtonUpdate">
+            <property name="toolTip">
+             <string>This will add new objects AND update existing ones.</string>
+            </property>
             <property name="text">
-             <string>Update existing objects</string>
+             <string>Add new and update existing objects</string>
             </property>
            </widget>
           </item>
           <item>
            <widget class="QCheckBox" name="checkBoxOnlyOrbitalElements">
+            <property name="toolTip">
+             <string>If not checked, also update the type (comet, asteroid, ...) and magnitude data.</string>
+            </property>
             <property name="text">
              <string>Update only the orbital elements</string>
             </property>
@@ -504,6 +523,9 @@
           </item>
           <item>
            <widget class="QLineEdit" name="lineEditSearch"/>
+          </item>
+          <item>
+           <widget class="QLabel" name="labelNumberOfObjects"/>
           </item>
           <item>
            <widget class="QListView" name="listViewObjects">
@@ -524,7 +546,16 @@
              <enum>QFrame::Raised</enum>
             </property>
             <layout class="QHBoxLayout" name="horizontalLayoutMarkButtons">
-             <property name="margin">
+             <property name="leftMargin">
+              <number>0</number>
+             </property>
+             <property name="topMargin">
+              <number>0</number>
+             </property>
+             <property name="rightMargin">
+              <number>0</number>
+             </property>
+             <property name="bottomMargin">
               <number>0</number>
              </property>
              <item>
@@ -569,10 +600,15 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>BarFrame</class>
+   <class>TitleBar</class>
    <extends>QFrame</extends>
    <header>Dialog.hpp</header>
    <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>StelCloseButton</class>
+   <extends>QPushButton</extends>
+   <header>gui/StelCloseButton.hpp</header>
   </customwidget>
  </customwidgets>
  <tabstops>

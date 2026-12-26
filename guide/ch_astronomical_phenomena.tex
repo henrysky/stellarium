@@ -31,10 +31,46 @@ sphere in a great circle known as the \emph{ecliptic}. Stellarium can
 draw the ecliptic on the sky. To toggle drawing of the ecliptic, press
 the \key{,} key.
 
-\emph{WARNING: Looking at the Sun can permanently damage the eye. Never
-look at the Sun without using the proper filters! By far the safest way
-to observe the Sun it to look at it on a computer screen, courtesy of
-Stellarium!}
+\emph{WARNING: Looking at the Sun with even the smallest telescope or
+  binoculars can permanently damage the eye. Never look at the Sun
+  without using the proper filters attached to the front end
+  (objective lens) of your instrument! Never use screw-in ocular
+  filters, they may break in the heat and expose your eye to damaging
+  amounts of energy. By far the safest way to observe the Sun is to
+  look at it on a computer screen, courtesy of Stellarium!}
+
+\subsection{Twilight}
+\label{sec:Phenomena:sun:twilight}
+
+The sunlight is scattered in Earth's atmosphere even if the Sun is
+below the horizon. The period after sunset when the Sun is higher than
+$-6°$ is called \indexterm[twilight!civil]{civil twilight}. The sky
+is generally bright enough for outdoor activity or reading the
+newspaper.
+
+As time progresses, the first stars will appear. The phase where the
+Sun is between $-6°$ and $-12°$ below the (mathematical) horizon is
+called \indexterm[twilight!nautical]{nautical twilight}: before the
+invention of satellite navigation, celestial navigation was used to
+find a ship's position on the oceans. This required that it was still
+bright enough so that the horizon line was visible, but already dark
+enough to see enough stars to clearly identify them and measure the
+altitude of a few of them. (See also section \ref{sec:plugins:NavigationalStars}.)
+
+The twilight phase when the Sun is between $-12°$ and $-18°$ is called
+\indexterm[twilight!astronomical]{astronomical twilight}. Only the
+western horizon shows some brightening, but else the natural sky is
+``almost'' as dark as it can get.
+
+In the morning the game is reversed. Dawn starts with astronomical
+twilight, progresses to nautical and civil twilight, and sunrise
+ends the night.
+
+In Stellarium, you can \newFeature{0.21.2} set the time when the Sun
+reaches a configured altitude. See
+section~\ref{sec:gui:help:hotkeys:example} about how to configure the
+program.
+
 
 \section{Stars}
 \label{sec:Phenomena:stars}
@@ -78,57 +114,167 @@ constellations. In many cultures, the various constellations have been
 associated with mythological entities. As such people have often
 projected pictures into the skies as can be seen in figure~\ref{fig:ursamajor} which shows the constellation of Ursa Major. On the
 left is a picture with the image of the mythical Great Bear, on the
-right only a line-art version (or \emph{stick figure}) is shown. The seven bright stars of Ursa
-Major are widely recognised, known variously as ``the plough'', the
-``pan-handle'', and the ``big dipper''. This sub-grouping is known as an
-\emph{asterism} --- a distinct grouping of stars. On the right, the
-picture of the bear has been removed and only a constellation diagram
-remains.
+right only a line-art version (or \emph{stick figure}) is shown. 
 
-\begin{figure}[hb]
-\centering\includegraphics[scale=0.8]{uma}
+
+
+\begin{figure}[tbp]
+\centering\includegraphics[scale=0.8]{uma.png}
 \caption{Ursa Major}
 \label{fig:ursamajor}
 \end{figure}
 
 
+\begin{table}[p]
+    \footnotesize\centering
+  \begin{tabular}{lll||lll}
+    \toprule
+\emph{Abbr.} & \emph{Name} & \emph{Genitive} & \emph{Abbr.} & \emph{Name}   & \emph{Genitive}       \\\midrule
+And & Andromeda            & Andromedae            & Lac & Lacerta              & Lacertae              \\
+Ant & Antlia               & Antliae               & Leo & Leo                  & Leonis                \\
+Aps & Apus                 & Apodis                & LMi & Leo Minor            & Leonis Minoris        \\
+Aqr & Aquarius             & Aquarii               & Lep & Lepus                & Leporis               \\
+Aql & Aquila               & Aquilae               & Lib & Libra                & Librae                \\
+%                                                  & %                                                  \\
+Ara & Ara                  & Arae                  & Lup & Lupus                & Lupi                  \\
+Ari & Aries                & Arietis               & Lyn & Lynx                 & Lyncis                \\
+Aur & Auriga               & Aurigae               & Lyr & Lyra                 & Lyrae                 \\
+Boo & Bootes               & Bootis                & Men & Mensa                & Mensae                \\
+Cae & Caelum               & Caeli                 & Mic & Microscopium         & Microscopii           \\
+%                                                  & %                                                  \\
+Cam & Camelopardalis       & Camelopardalis        & Mon & Monoceros            & Monocerotis           \\
+Cnc & Cancer               & Cancri                & Mus & Musca                & Muscae                \\
+Cvn & Canes Venatici       & Canum Venaticorum     & Nor & Norma                & Normae                \\
+CMa & Canis Maior          & Canis Maioris         & Oct & Octans               & Octantis              \\
+CMi & Canis Minor          & Canis Minoris         & Oph & Ophiuchus            & Ophiuchi              \\
+%                                                  & %                                                  \\
+Cap & Capricornus          & Capricorni            & Ori & Orion                & Orionis               \\
+Car & Carina               & Carinae               & Pav & Pavo                 & Pavonis               \\
+Cas & Cassiopeia           & Cassiopeiae           & Peg & Pegasus              & Pegasi                \\
+Cen & Centaurus            & Centauri              & Per & Perseus              & Persei                \\
+Cep & Cepheus              & Cephei                & Phe & Phoenix              & Phoenicis             \\
+%                                                  & %                                                  \\
+Cet & Cetus                & Ceti                  & Pic & Pictor               & Pictoris              \\
+Cha & Chamaeleon           & Chamaeleonis          & Psc & Pisces               & Piscium               \\
+Cir & Circinus             & Circini               & PsA & Piscis Austrinus     & Piscis Austrini       \\
+Col & Columba              & Columbae              & Pup & Puppis               & Puppis                \\
+Com & Coma Berenices       & Comae Berenicis       & Pyx & Pyxis                & Pyxidis               \\
+%                                                  & %                                                  \\
+CrA & Corona Australis     & Coronae Australis     & Ret & Reticulum            & Reticuli              \\
+CrB & Corona Borealis      & Coronae Borealis      & Sge & Sagitta              & Sagittae              \\
+Crt & Crater               & Crateris              & Sgr & Sagittarius          & Sagittarii            \\
+Crv & Corvus               & Corvi                 & Sco & Scorpius             & Scorpii               \\
+Cru & Crux                 & Crucis                & Scl & Sculptor             & Sculptoris            \\
+%                                                  & %                                                  \\
+Cyg & Cygnus               & Cygni                 & Sct & Scutum               & Scuti                 \\
+Del & Delphinus            & Delphini              & Ser & Serpens              & Serpentis             \\
+Dor & Dorado               & Doradus               & Sex & Sextans              & Sextantis             \\
+Dra & Draco                & Draconis              & Tau & Taurus               & Tauri                 \\
+Equ & Equuleus             & Equulei               & Tel & Telescopium          & Telescopii            \\
+%                                                  & %                                                  \\
+Eri & Eridanus             & Eridani               & Tri & Triangulum           & Trianguli             \\
+For & Fornax               & Fornacis              & TrA & Triangulum Australe  & Trianguli Australis   \\
+Gem & Gemini               & Geminorum             & Tuc & Tucana               & Tucanae               \\
+Gru & Grus                 & Gruis                 & UMa & Ursa Maior           & Ursae Maioris         \\
+Her & Hercules             & Herculis              & UMi & Ursa Minor           & Ursae Minoris         \\
+%                                                  & %                                                  \\
+Hor & Horologium           & Horologii             & Vel & Vela                 & Velae                 \\
+Hya & Hydra                & Hydrae                & Vir & Virgo                & Virginis              \\
+Hyi & Hydrus               & Hydri                 & Vol & Volans               & Volantis              \\
+Ind & Indus                & Indi                  & Vul & Vulpecula            & Vulpeculae            \\
+\bottomrule
+  \end{tabular}
+  \caption{The official 88 IAU constellation names and abbreviations}
+  \label{tab:IAUConstellations}
+\end{table}
+
+\begin{table}[p]
+  \centering
+  \begin{tabular}{>{$}c<{$}l>{$}c<{$}l>{$}c<{$}l>{$}c<{$}l>{$}c<{$}l>{$}c<{$}l}
+    \toprule
+    \alpha    & alpha   & \epsilon  & epsilon & \iota     & iota    & \nu       & nu       & \rho     & rho       & \varphi  & phi    \\ 
+    \beta     & beta    & \zeta     & zeta    & \kappa    & kappa   & \xi       & xi       & \sigma   & sigma     & \chi     & chi    \\ 
+    \gamma    & gamma   & \eta      & eta     & \lambda   & lambda  & \omicron  & omicron  & \tau     & tau       & \psi     & psi    \\ 
+    \delta    & delta   & \theta    & theta   & \mu       & mu      & \pi       & pi       & \upsilon & upsilon   & \omega   & omega  \\ 
+     \bottomrule
+ \end{tabular}
+  \caption{The Greek alphabet used by Bayer}
+  \label{tab:Phenomena:StarNames:BayerLetters}
+\end{table}
+
+
 Stellarium can draw both constellation diagrams and artistic
 representations of the constellations. Multiple sky cultures are
-supported: Western, Polynesian, Egyptian, Chinese, and several other sky cultures are
-available, although at time of writing the non-Western constellations
-are not complete, and as yet there are no artistic representations of
-these sky-cultures.
+supported: Stellarium's default 'Modern' skyculture is an amalgamate of European scientific traditions 
+that are rooted in Ptolemy's Almagest, with constellation figures mostly from ancient Greek mythology. 
+In the upcoming era of Islam, the Almagest was translated to Arab, including
+star names that often just described the location of a star within the constellation. 
+Around the year 1000 the Almagest was re-introduced to Western Europe, but some star names were misspelled 
+and transferred without re-tranalation, introducing a large number of star names of Arab origin now in use for many centuries.
 
-Aside from historical and mythological value, to the modern astronomer
+Aside from historical and mythological value still valued by storytellers around the campfires, 
+to the modern astronomer
 the constellations provide a way to segment the sky for the purposes
-of describing locations of objects, indeed one of the first tasks for
-an amateur observer is \emph{learning the constellations} --- the
+of describing locations of objects. Indeed, one of the first tasks for
+an amateur observer is \emph{astrognosis} (learning the constellations) --- the
 process of becoming familiar with the relative positions of the
 constellations, at what time of year a constellation is visible, and
 in which constellations observationally interesting objects reside.
-The International Astronomical Union has adopted 88 ``Western''
-constellations as a common system for segmenting the sky. They are
-based on Greek/Roman mythology, but with several additions from
-Renaissance and later centuries.  As such some formalisation has been
-adopted, each constellation having a \emph{proper name}, which is in
-Latin, and a three letter abbreviation of that name.  For example,
-Ursa Major has the abbreviation UMa. Also, the ``Western''
-constellation have clearly defined boundaries \cite{Delporte:1930}, which you can draw in
+
+As scientific astronomy evolved in the Renaissance and later, star atlases were produced, 
+each introducing more constellations to fill gaps left between the classic 48 Ptolemaic constellations, 
+with artistic figures often overwhelming the actual star map.
+The telescope age and needs to assign each fixed celestial object coordinates and a 'host constellation' 
+finally had to bring an end to the uncontrolled growth of officially recognized constellations. 
+In 1930, the International Astronomical Union \index{IAU} has adopted 88 
+constellations as a common system for segmenting the sky (Table~\ref{tab:IAUConstellations}). 
+Some formalisation has been adopted, each constellation having a \emph{proper name} in Latin, 
+and a three letter abbreviation of that name.  
+For example, Ursa Major has the abbreviation UMa. Also, the IAU
+constellations have clearly defined \emph{boundaries}\citep{Delporte:1930}, which you can draw in
 Stellarium when you press the \key{B} key\footnote{These boundaries or
-  borders have been drawn using star maps from 1875. Due to the effect
+  borders have been defined using coordinates from 1875. Due to the effect
   of \emph{precession}, these borders are no longer parallel to
-  today's coordinates.}. The IAU constellation a selected object is placed in 
-is also available in the object information data \cite{1987PASP...99..695R}, 
-regardless of the currently active skyculture.  On the other hand, the shapes 
-of mythological figures, and also stick figures, have not been canonized, so 
-you will find deviations between Stellarium and printed atlases.
+  today's coordinate grid.}. The IAU constellation a selected object is placed in 
+is also available in the object information data \citep{1987PASP...99..695R}, 
+regardless of the currently active sky culture.  
+
+On the other hand, the shapes of mythological figures, and also stick figures, have not been canonized, so 
+you will likely find deviations between Stellarium's default skyculture and your favourite printed atlas. 
+In this sense, do also not assume Stellarium's default stick figures to be in any way authoritative. 
+As any other, they are an artistic interpretation that should help memorizing and discerning the constellations.
+
+\subsubsection{Asterisms}
+\label{sec:Phenomena:Asterisms}
+
+As nonscientific observing of the sky became a pastime for non-scientists (amateur astronomers) in the late 19th century, 
+some easy to recognize star groups were described and labeled in sky observing guides. 
+These are internationally not standardized and may show even regionally differing names for (almost) the same figure. 
+For example, the seven bright stars of Ursa Major are widely recognised, known variously as ``the plough'', the
+``pan-handle'', ``greater wagon'' or the ``big dipper''. 
+
+After the canonisation of the IAU constellations, these figures became commonly known as \emph{asterisms}%
+\footnote{Note that in other scientific contexts, `asterism' may also be the general designation of a star figure (often of other cultures). 
+However, in Stellarium an `asterism' can be understood as `informal second-class figure' that may be used for culture-dependent purposes.}. 
+In Stellarium, you can display them as stick figures with name labels in colors different from the ``main'' constellations. 
+
+\subsubsection{Non-European Constellations}
+\label{sec:Phenomena:OtherSkycultures}
+
+Many other sky cultures are available in Stellarium which show constellations and other elements of ethnoastronomy 
+of other traditions, contributed by users and scientists from all over the world, and showing the diversity 
+and ubiquity of human interest in the sky all around the globe.
+ 
+We welcome well-made contributions, but as time evolves these skyculture contributions may be further extended by the original authors, 
+other contributors (if allowed by respective licenses), or removed if found problematic. See chapter~\ref{ch:SkyCultures} for full details.
+
 
 \subsection{Star Names}
 \label{sec:Phenomena:StarNames}
 
-Stars can have many names. The brighter stars often have \emph{common
+The brighter stars often have one or more \emph{common
 names} relating to mythical characters from the various traditions. For
-example the brightest star in the sky, Sirius is also known as The Dog
+example the brightest star in the sky, Sirius, is also known as The Dog
 Star (the name Canis Major --- the constellation Sirius is found in ---
 is Latin for ``The Great Dog''). 
 
@@ -143,9 +289,16 @@ often misspelled, and used henceforth as proper names.
 A few more proper names have been added later, sometimes dedicatory
 names added by court astronomers into their maps. There are also 3
 stars named after the victims of the Apollo~1 disaster in 1967.
-Today, the International Astronomical Union (IAU) is the only
+Today, the International Astronomical Union (IAU)\index{IAU} is the only
 scientifically accepted authority which can give proper names to
-stars. Some companies offer a paid name service for commemoration or
+stars, and a `Working Group on Star Names' (WGSN) has been established. 
+Apart from canonizing one spelling for the well-known stars and avoiding using the same name for multiple stars, 
+recently WGSN has started to assign star names from non-European cultures to hitherto unnamed 
+(usually dimmer, but still naked-eye) stars in order to diversify star names. 
+(Constellation names and IAU borders are not affected.) 
+Stellarium closely follows this development in the default `Modern' and `IAU' Skycultures.
+
+Some companies offer a paid name service for commemoration or
 dedication of a star for deceased relatives or such, but all you get
 here is a piece of paper with coordinates of (usually) an unremarkably
 dim star only visible in a telescope, and a name to remember, stored
@@ -156,18 +309,22 @@ There are several more formal naming conventions that are in common use.
 \subsubsection{Bayer Designation}
 \label{sec:Phenomena:StarNames:Bayer}
 
-German astronomer \name[Johann]{Bayer} (1572--1625) devised one such system for his
-atlas, the \emph{Uranographia}, first published in 1603. His scheme
-names the stars according to the constellation in which they lie
-prefixed by a lower case Greek letter, starting at $\alpha$ for
-(usually) the brightest star in the constellation and proceeding with
-$\beta, \gamma, \ldots$ in descending order of apparent magnitude. For
-example, such a \emph{Bayer Designation} for Sirius is ``$\alpha$
-Canis Majoris'' (note that the genitive form of the constellation name
-is used; today also the short form $\alpha$ CMa is in use). There are
-some exceptions to the descending magnitude ordering, and some
-multiple stars (both real and optical) are named with a numerical
-superscript after the Greek letter, e.g.\ $\pi^1$...  $\pi^6$ Orionis.
+The German astronomer \name[Johann]{Bayer} (1572--1625) devised one
+such system for his atlas, the \emph{Uranographia}, first published in
+1603. His scheme names the stars according to the constellation in
+which they lie prefixed by a lower case Greek letter (see
+Tab.~\ref{tab:Phenomena:StarNames:BayerLetters}), starting at $\alpha$
+for (usually) the brightest star in the constellation and proceeding
+with $\beta, \gamma, \ldots$ in descending order of apparent
+magnitude. For example, such a \emph{Bayer Designation} for Sirius is
+``$\alpha$ Canis Majoris'' (note that the genitive form of the
+constellation name is used, refer to Table~\ref{tab:IAUConstellations};
+today also the short form $\alpha$ CMa is in use).
+There are some exceptions to the descending magnitude
+ordering, and some multiple stars (both real and optical) are named
+with a numerical superscript after the Greek letter, e.g.\ $\pi^1$...
+$\pi^6$ Orionis.
+
 
 \subsubsection{Flamsteed Designation}
 \label{sec:Phenomena:StarNames:Flamsteed}
@@ -188,7 +345,7 @@ Ideas for such a mission dated from 1967, with the mission accepted by
 ESA in 1980. The satellite was launched by an Ariane 4 on 8 August 1989.
 The original goal was to place the satellite in a geostationary orbit
 above the earth, however a booster rocket failure resulted in a highly
-elliptical orbit from 315 to 22,300 miles altitude. Despite this
+elliptical orbit from 500 to 35,800~km (310 to 22,240 miles) altitude. Despite this
 difficulty, all of the scientific goals were accomplished.
 Communications were terminated on 15 August 1993.
 
@@ -207,6 +364,12 @@ June 1997. The Hipparcos and Tycho data have been used to create the
 Millennium Star Atlas: an all-sky atlas of one million stars to visual
 magnitude 11, from the Hipparcos and Tycho Catalogues and 10,000
 non-stellar objects included to complement the catalogue data.
+
+\begin{figure}[htb]
+\centering\includegraphics[width=0.75\textwidth]{names.png}
+\caption{Star Names and Data}
+\label{fig:starnames}
+\end{figure}
 
 There were questions over whether Hipparcos has a systematic error of
 about 1 milli arc-second in at least some parts of the sky. The value
@@ -238,12 +401,6 @@ name, Bayer/Flamsteed designations and Hipparcos number are shown,
 followed by the RA/Dec coordinates, apparent magnitude, distance and
 other data.
 
-\begin{figure}[h]
-\centering\includegraphics{names}
-\caption{Star Names and Data}
-\label{fig:starnames}
-\end{figure}
-
 \subsection{Spectral Type \& Luminosity Class}
 \label{sec:Phenomena:SpectralTypeLuminosityClass}
 
@@ -261,8 +418,8 @@ emits --- the \indexterm{spectrum} --- a great deal of interesting information
 can be discovered about a star including its surface temperature, and
 the presence of various elements in its atmosphere.
 
-\begin{table}[htb]
-  \centering
+\begin{table}[tb]
+  \centering\small
   \begin{tabular}{lll}
 \toprule
 \emph{Spectral Type} & \emph{Surface Temperature (K)} & \emph{Star Colour}\\\midrule
@@ -309,9 +466,9 @@ The \indexterm{luminosity class} is an indication of the type of star ---
 whether it is main sequence, a giant or a dwarf. Luminosity classes are
 denoted by a number in roman numerals, as described in table~\ref{tab:luminosityclass}.
 
-\begin{table}[htb]
-  \centering
-  \begin{tabular}{lll}
+\begin{table}[tb]
+  \centering\small
+  \begin{tabular}{ll}
 \toprule
 \emph{Luminosity class} & \emph{Description}\\\midrule
 Ia, Ib & Super-giants\\
@@ -332,11 +489,10 @@ temperature gives a diagram called a Hertzsprung-Russell diagram
 (after the two astronomers \name[Ejnar]{Hertzsprung} (1873--1967) and 
 \name[Henry Norris]{Russell} (1877--1957) who devised it). A slight variation of this is shown
 in figure~\ref{fig:colourmag} (which is technically a colour/magnitude
-in figure~\ref{fig:colourmag} (which is technically a colour/magnitude
 plot).
 
-\begin{figure}[tp]
-\centering\includegraphics[width=\textwidth]{colour_magnitude_graph}
+\begin{figure}[tbp]
+\centering\includegraphics[width=\textwidth]{colour_magnitude_graph.png}
 \caption{Hertzsprung-Russell Diagram}
 \label{fig:colourmag}
 \end{figure}
@@ -367,6 +523,9 @@ in brightness as seen from the Earth. These include rotating variables,
 stars whose apparent brightness change due to rotation, and eclipsing
 binaries.
 
+Stellarium's catalogs include many kinds variable stars. 
+See section~\ref{sec:StarCatalogues:VariableStars} for more details. 
+
 \section{Our Moon}
 \label{sec:Moon}
 
@@ -386,22 +545,53 @@ from being totally in shadow to being fully illuminated and back to
 being in shadow again. This process is divided up into various phases as
 described in table~\ref{tab:moonphases}.
 
-\begin{longtabu} to \textwidth {l|X}
+\begin{table}[tb]
+\small
+\begin{tabularx}{\textwidth}{l|X}
 \toprule
-New Moon&The moon's disc is fully in shadow, or there is just a slither of illuminated surface on the edge.\\
+New Moon       & The moon's disc is fully in shadow, or there is just a slither of illuminated surface on the edge.\\
 Waxing Crescent& Less than half the disc is illuminated, but more is illuminated each night.\\
-First Quarter& Approximately half the disc is illuminated, and increasing each night.\\
-Waxing Gibbous& More than half of the disc is illuminated, and still increasing each night.\\
-Full Moon& The whole disc of the moon is illuminated.\\
-Waning Gibbous& More than half of the disc is illuminated, but the amount gets smaller each night.\\
-Last Quarter & Approximately half the disc is illuminated, but this gets less each night.\\
+First Quarter  & Approximately half the disc is illuminated, and increasing each night.\\
+Waxing Gibbous & More than half of the disc is illuminated, and still increasing each night.\\
+Full Moon      & The whole disc of the moon is illuminated.\\
+Waning Gibbous & More than half of the disc is illuminated, but the amount gets smaller each night.\\
+Last Quarter   & Approximately half the disc is illuminated, but this gets less each night.\\
 Waning Crescent& Less than half the disc of the moon is illuminated, and this gets less each night.\\
 \bottomrule
+\end{tabularx}
 \caption{Lunar Phases}
 \label{tab:moonphases}
-\end{longtabu}
+\end{table}
 
-\newpage
+\subsection{The Lunar Magnitude}
+\label{sec:Moon:magnitude}
+
+The eastern half of the Moon has more dark \emph{maria}, therefore
+careful studies \citep{Russell:1916} have shown that in the waxing
+phases the Moon is slightly brighter than in the waning phase of the
+same degree of illumination.
+
+Around Full Moon, the Moon shows an \indexterm{opposition surge}, a
+strong increase in brightness which \citet{Krisciunas-Schaefer:1991}
+describe as a 35\% increase in luminous flux over the curve
+extrapolated from measurements when the phase angle $|\alpha|<7^\circ$. 
+
+Of course, just at Full Moon when the opposition is near-perfect, the
+Moon will also move through Earth's shadow during a Lunar eclipse.
+
+The Moon %is a large reflective body which 
+reflects not only sunlight
+which directly hits it, but also sunlight reflected from Earth to the
+Moon \citep{Agrawal:2016}. This \indexterm{earthshine}, also known as
+\indexterm{ashen glow}, is brightest when the Moon is most strongly
+illuminated by the Earth, i.e., when the Moon as seen from Earth shows
+only a thin crescent. In these days around the New Moon, the
+thin crescent can often be seen complemented into a softly glowing
+full disk. \newFeature{0.21.0} Stellarium's estimate for visual
+magnitude is based on the mentioned references and a new standard 
+value for the solar illumination constant of 133.1~klx \citep{Ashdown:2019}.
+
+
 \section{The Major Planets}
 \label{sec:Planets}
 
@@ -413,7 +603,7 @@ formal definition of a planet, leading to some confusion about the
 classification for some bodies traditionally regarded as being planets, but
 which didn't seem to fit with the others.
 
-In 2006 the International Astronomical Union defined a planet as a
+In 2006 the International Astronomical Union (IAU)\index{IAU} defined a planet as a
 celestial body that, within the Solar System:
 
 \begin{enumerate}
@@ -445,9 +635,9 @@ definition of a planet in 2006 Pluto has been relegated to having the
 status of \emph{dwarf planet}, along with bodies such as Ceres and Eris.
 See figure~\ref{fig:planets}.
 
-\begin{figure}[t]
+\begin{figure}[tb]
   \centering
-  \includegraphics[width=0.9\linewidth]{pictures/the_planets.jpg}
+  \includegraphics[width=0.9\linewidth]{the_planets.jpg}
   \caption{The Planets}
   \label{fig:planets}
 \end{figure}
@@ -477,13 +667,59 @@ metallic cores). Because of this, they have an average density which is
 much less than the terrestrial planets. Saturn's mean density is only
 about $0.7 \g/\cm^3$ -- it would float in water!
 
+\subsection{Apparent Magnitudes of the Planets}
+The apparent magnitude of the planets can be found in astronomical
+almanachs. Over time, several scientific studies have refined these
+models. A few of them have been implemented in Stellarium:
+\begin{description}
+\item[M\"uller 1893] G. M\"uller formulated
+  \indexterm[magnitudes, visual]{visual magnitudes} for the
+  planets from visual observations of 1877--1891. They can be found in
+  \citet{AstronomicalAlgorithms:1998} and \citet{ESAE:1961}. They give 
+  notably lower brightness estimates than the later models, which however 
+  provide \indexterm[magnitudes, instrumental]{instrumental magnitudes}
+  in the Johnson V photometric system. Several important 
+  historical studies from the early 20th century are based on these estimates.
+\item[Astronomical Almanac 1984] This model was used in the
+  Astronomical Almanac starting in 1984. The expressions are allegedly
+  ``due to D. L.  Harris'', but J.
+  \citet[p.286]{AstronomicalAlgorithms:1998} denies this origin. 
+\item[Explanatory Supplement 1992] Expressions from \citet{ESAA:1992}.
+\item[Explanatory Supplement 2013] Expressions from \citet{ESAA:2013}.
+\item[Mallama \& Hilton 2018] The currently most modern expressions
+  include e.g. a model for Mars which takes the brightening and
+  dimming of albedo features into account \citep{Mallama:2018}.
+\item[Generic] A simple model based on albedo, size and distance.
+\end{description}
+
 \section{The Minor Bodies}%\label{the-minor-planets}
 
-As well as the Major Planets, the solar system also contains
+As well as the Major Planets, the Solar system also contains
 innumerable smaller bodies in orbit around the Sun. These are
 generally the \emph{dwarf planets} (Ceres, Pluto, Eris), the other
 \emph{minor planets}, also known as \emph{planetoids} or
 \emph{asteroids}, and comets.
+
+While the positions of the major planets can meanwhile be computed for
+many millennia in the past and future, the minor bodies have only been
+systematically observed since the beginning of the 19th
+century.\footnote{The first discovered asteroid, (1) Ceres, was in
+  fact discovered on January 1, 1801.} The small masses occasionally
+pass by the larger planets which exert gravitational forces, so that
+the orbits of the minor bodies are not stable and cannot be computed
+for long periods. The positions are computed by using
+\indexterm[orbital elements, osculating]{osculating orbital elements}, which describe the motions on
+instantaneous \indexterm{Kepler orbits}\footnote{The mathematician and
+  astronomer \name[Johannes]{Kepler} (1571--1630) discovered that
+  planets do not move on circles (which had been postulated since
+  antiquity), but on ``conical sections'', i.e., ellipses, parabolae
+  or even hyperbolae. The latter two can be observed for far-out
+  comets and recently even interstellar objects passing the Sun.}. If
+you want to compute positions of these objects with Stellarium, you
+need to have valid (current) \indexterm[orbital elements, osculating]{orbital elements}. See
+Solar System Editor plugin (section~\ref{sec:plugins:SolarSystemEditor}) and 
+Appendix~\ref{sec:ssystem.ini:minor} for more details. For long-term valid orbital data,
+see Appendix~\ref{sec:ssystem.ini:MultiEpoch}.
 
 \subsection{Asteroids}
 \label{sec:Phenomena:Asteroids}
@@ -497,7 +733,7 @@ hundreds of kilometres.
 \subsection{Comets}
 \label{sec:Phenomena:Comets}
 
-A comet is a small body in the solar system that orbits the Sun and (at
+A comet is a small body in the Solar system that orbits the Sun and (at
 least occasionally) exhibits a coma (or atmosphere) and/or a tail.
 
 Most comets have a very eccentric orbit (featuring a highly flattened
@@ -506,7 +742,9 @@ time a very long way from the Sun. Comets are composed of rock, dust
 and ices. When they come close to the Sun, the heat evaporates the
 ices, causing a gaseous release. This gas and loose material which
 comes away from the body of the comet is swept away from the Sun by
-the Solar wind, forming the tail.
+the Solar wind, forming the tail. The outgassing may also change the
+orbit of the comet, so that its orbital elements should be used only
+for a few months around their \indexterm{epoch}. 
 
 Most larger comets exhibit two kinds of tail: a straight gas tail
 (often blue-green in photographs), and a wider, occasionally curved
@@ -515,9 +753,9 @@ dust tail (reflecting whitish sunlight).
 Comets whose orbit brings them close to the Sun more frequently than
 every 200 years are considered to be \emph{short period} comets, the
 most famous of which is probably Comet Halley, named after the British
-astronomer \name[Edmund]{Halley} (1656--1741/42\footnote{Halley lived 
+astronomer \name[Edmund]{Halley} (1656--1741/42\footnote{\name[Edmund]{Halley} lived 
 in a time when Great Britain still used the Julian calendar and started 
-the years in March. He died January 14th, 1741 (Julian), 
+the years in March. He died on January 14th, 1741 (British Julian), 
 which was called January 25th 1742 (Gregorian) in most other European countries.}), 
 which has an orbital period of roughly 76~years.
 
@@ -526,8 +764,9 @@ which has an orbital period of roughly 76~years.
 \label{sec:Phenomena:Meteoroids}
 
 These objects are small pieces of space debris left over from the early
-days of the solar system that orbit the Sun. They come in a variety of
-shapes, sizes an compositions, ranging from microscopic dust particles
+days of the Solar system or which crumbled off a comet when it came close to the sun. 
+These particles orbit the Sun and come in a variety of shapes, 
+sizes an compositions, ranging from microscopic dust particles
 up to about ten meters across.
 
 Sometimes these objects collide with the Earth. The closing speed of
@@ -546,13 +785,18 @@ Sometimes the angle of the collision means that larger objects pass
 through the atmosphere but do not strike the Earth. When this happens,
 spectacular fireballs are sometimes seen.
 
-\emph{Meteoroids} is the name given to such objects when they are
-floating in space.
-
-A \emph{Meteor} is the name given to the visible atmospheric phenomenon.
-
-\emph{Meteorites} is the name given to objects that penetrate the
-atmosphere and land on the surface.
+To clarify some terminology:
+\begin{description}
+\item[Meteoroids]  are the objects when they are floating in space.
+\item[Meteor] is the name given to the visible atmospheric phenomenon.
+\begin{description}
+ \item[Shooting Star] colloquial term for a small meteor
+ \item[Fireball, Bolide] term for a very bright meteor. These illuminate the landscape, 
+  sometimes for several seconds, and occasionally even cause sounds. These are also candidates for 
+\end{description}
+\item[Meteorites], the objects that penetrate the
+atmosphere and land (or \emph{impact}) on the surface.
+\end{description}
 
 In some nights over the year you can observe increased meteorite
 activity. Those meteors seem to come from a certain point in the sky,
@@ -575,8 +819,8 @@ can be observed with dark-adapted eyes in perfect skies: the
 \emph{Gegenschein} (counterglow). 
 
 This is sunlight reflected off the same dust and meteoroids in the
-plane of our solar system which is the source of meteors. Stellarium's
-sky can show the Zodiacal light~\cite{Kwon:2004:ZodiacalLight}, but
+plane of our Solar system which is the source of meteors. Stellarium's
+sky can show the Zodiacal light \citep{Kwon:2004:ZodiacalLight}, but
 observe how quickly light pollution kills its visibility!
 
 
@@ -654,6 +898,48 @@ over a single night.
 
 Stellarium includes images of many Messier objects.
 
+%
+% Source: https://en.wikipedia.org/wiki/Caldwell_catalogue
+%
+\subsection{The Caldwell catalogue}
+\label{sec:Phenomena:Caldwell}
+
+The \emph{Caldwell} catalogue is an astronomical catalogue of 109 star
+clusters, nebulae, and galaxies for observation by amateur
+astronomers. The list was compiled by \name[Patrick]{Moore}
+(1923--2012) as a complement to the Messier catalogue
+\citep{SJOMeara:2003}.
+
+While the Messier catalogue is used by amateur astronomers as a list
+of deep-sky objects for observation, Moore noted that Messier's list
+was not compiled for that purpose and excluded many of the sky's
+brightest deep-sky objects \citep{SJOMeara:2003}, such as the Hyades,
+the Double Cluster (NGC 869 and NGC 884), and the Sculptor Galaxy (NGC
+253). The Messier catalogue was actually compiled as a list of known
+objects that might be confused with comets. Moore also observed that
+since Messier compiled his list from observations in Paris, it did not
+include bright deep-sky objects visible in the Southern Hemisphere,
+such as Omega Centauri, Centaurus A, the Jewel Box, and 47 Tucanae
+\citep{SJOMeara:2003}. Moore compiled a list of 109 objects to match
+the commonly accepted number of Messier objects (he excluded M110
+\citep{Moore:1995}), and the list was published in \emph{Sky \&
+  Telescope} in December 1995 \citep{Moore:1995}.
+
+Moore used his other surname -- Caldwell -- to name the list, since
+the initial of ``Moore'' is already used for the Messier catalogue
+\citep{SJOMeara:2003}. Entries in the catalogue are designated with a
+``C'' and the catalogue number (1 to 109).
+
+Unlike objects in the Messier catalogue, which are listed roughly in
+the order of discovery by Messier and his peers, the Caldwell
+catalogue is ordered by declination, with C1 being the most northerly
+and C109 being the most southerly \citep{SJOMeara:2003}, although two
+objects (C~26=NGC~4244 and C~41, the Hyades) are listed out of
+sequence \citep{SJOMeara:2003}. Other errors in the original list have
+since been corrected: it incorrectly identified the S Norma Cluster
+(C~89=NGC~6087) as NGC 6067 and incorrectly labelled the Lambda
+Centauri Cluster (C~100=IC~2944) as the Gamma Centauri Cluster
+\citep{SJOMeara:2003}.
 
 \section{Galaxies}
 \label{sec:Phenomena:Galaxies}
@@ -691,11 +977,11 @@ galaxies}, \emph{lenticular galaxies} and \emph{irregular galaxies}.
 
 
 
-\section{Eclipses}
+\section{Eclipses and Transits}
 \label{sec:Eclipses}
 
 Eclipses occur when an apparently large celestial body (planet, moon
-etc.) moves between the observer (that's you!) and a more distant object
+etc.) moves between the observer and a more distant object
 -- the more distant object being eclipsed by the nearer one.
 
 \subsection{Solar Eclipses}
@@ -703,27 +989,53 @@ etc.) moves between the observer (that's you!) and a more distant object
 
 Solar eclipses occur when our Moon moves between the Earth and the Sun.
 This happens when the inclined orbit of the Moon causes its path to
-cross our line of sight to the Sun. In essence it is the observer
-falling under the shadow of the moon.
+cross the ecliptic and our line of sight to the Sun. In essence it is the observer
+falling under the shadow of the Moon. 
 
-There are three types of solar eclipses:
+By a wonderful coincidence, Sun and Moon appear of almost identical
+size in Earth's sky, but the Moon's elliptical orbit sometimes causes
+it to appear just a bit smaller than the Sun.
 
-\textbf{Partial} The Moon only covers part of the Sun's surface.
-
-\textbf{Total} The Moon completely obscures the Sun's surface.
-
-\textbf{Annular} The Moon is at apogee (furthest from Earth in its
+There are therefore three types of Solar eclipses:
+\begin{description}
+\item[Partial] The Moon only covers part of the Sun's surface which, 
+for higher eclipse magnitudes, appears as crescent.\nocite{Meeus:Morsels4}%Chapt.15. 
+\item[Total] The Moon completely obscures the Sun's surface.
+\item[Annular] The Moon is at or close to apogee (furthest from Earth in its
 elliptic orbit) and its disc is too small to completely cover the Sun.
 In this case most of the Sun's disc is obscured -- all except a thin ring
 around the edge.
+\end{description}
+Sometimes the eclipse starts annular, but when the shadow reaches the
+part of the globe closest to the Moon, it becomes just large enough to
+cover the Sun totally, and when receding, it may go back to the
+annular characteristic. This is called \emph{annular-total} in the
+classical literature, or \emph{hybrid} in more recent works.
 
 \subsection{Lunar Eclipses}
 \label{sec:Eclipses:lunar}
 
 Lunar eclipses occur when the Earth moves between the Sun and the Moon,
 and the Moon is in the Earth's shadow. They occur under the same basic
-conditions as the solar eclipse but can occur more often because the
-Earth's shadow is so much larger than the Moon's.
+conditions as Solar eclipses but appear to occur more often because the
+Earth's shadow is so much larger than the Moon's, and a Lunar eclipse is
+observable from more than half of the Earth's surface, while a Solar eclipse
+is limited to a smaller region.
+
+The geometrical begin of a Lunar eclipse is totally unobservable: seen
+from a point near the observable edge of the Lunar surface, the large black
+disk of Earth just touches the Solar disk. While the time of this
+event can be determined, the effect on the apparent brightness of the
+Moon's surface as observed from Earth is close to zero. Only as more
+of the Solar disk is occulted by Earth, this spot on the Lunar surface
+will receive less sunlight and will appear darker when observed from
+Earth. A rule of thumb says that 70\% of the Moon must enter the
+Earth's \indexterm{penumbra} (partial shadow) before a light defect can be noted by attentive human
+observers. 
+
+The Earth's \indexterm{umbra} (deep shadow) is then much darker. As soon as an observer on
+the Lunar edge experiences a Total Solar eclipse, observers on Earth
+see the begin of the partial eclipse.
 
 Total lunar eclipses are more noticeable than partial eclipses because
 the Moon moves fully into the Earth's shadow and there is very
@@ -732,8 +1044,113 @@ noticeable darkening. However, the Earth's atmosphere refracts light
 surface even during total eclipses. The blue parts of sunlight are scattered and filtered away, 
 so that there is a marked reddening of the light as it passes through the atmosphere, and this 
 makes the Moon appear in a deep red colour. The darkness and colors are notably influenced by 
-atmospheric clarity and clouds. After big volcanic eruptions eclipses are often reported darker.
+atmospheric clarity and clouds. After big volcanic eruptions eclipses are often reported to appear darker.
+\name[Andr\'e]{Danjon} (1890--1967) has introduced a scale for the apparent brightness of the 
+fully eclipsed Moon, where 0 is given for extremely dark eclipses and 4 for very bright ones. 
+These unpredictable brightness differences make accurate simulation of the exact appearance impossible, 
+but Stellarium's display gives a pretty good impression for eclipses given as 2-3 on this \indexterm{Danjon scale}. 
 
+Earth's atmosphere also makes the shadow slightly larger than what can
+be derived by the geometrical sizes and distances of the involved
+objects. The Astronomical Almanac uses a traditional enlargement by 2\% after
+\name[William]{Chauvenet} (1820--1870) while recent eclipse experts prefer another
+formulation which leads to a slightly smaller enlargement after \name[Andr\'e]{Danjon} \citep{Espenak-Meeus:2009}. You
+can select which formulation you prefer (see section~\ref{sec:gui:view:sso}).
+
+\subsection{Transits}
+\label{sec:Eclipses:Transits}
+
+The term ``transit'' generally describes the passage of one object in
+front of another\footnote{Another ``transit'' means the crossing of
+  the meridian by the object.}. The most prominent examples are the
+passages of the \indexterm{inferior planets} Mercury or Venus between the Sun
+and Earth, where they appear as tiny black disks on the glaringly
+bright Solar disk. The disk of Venus can be seen with the unaided
+eye\footnote{Never look into the Sun without proper filters!}, while
+Mercury is too small to be discernible.
+
+Observing the transits of Venus from various locations on Earth was an
+important scientific endeavour in previous centuries. It allows a
+direct determination of the distance scale in the Solar
+system. Unfortunately, these transits are rare events: After two such
+transits 8 years apart, there is a gap lasting more than a
+century. The last such transits occurred in 2004 and 2012. Mercury's
+transits are much more frequent.
+
+In the telescope age, this also can be a passage of a Jovian Moon in
+front of Jupiter, or even the passage of a shadow of such a moon over
+Jupiter's disk, or, more recently, the passage of an artificial
+satellite in front of the Sun or Moon.
+
+\subsection{Contact Times}
+\label{sec:Eclipses:ContactTimes}
+
+Eclipse and transit observers like to prepare tables of precomputed
+\indexterm{contact times} for which they use terminology shown in
+Tables~\ref{tab:Eclipses:ContactTimesSolar}-\ref{tab:Eclipses:ContactTimes}.
+
+\begin{table}[p]
+  \centering\small
+  \begin{tabular}{lll}
+\toprule
+\emph{Contact} & \emph{Name}       & \emph{Description}\\\midrule
+First   & Begin of partial eclipse & Moon first touches Sun from the outside\\  
+Second  & Begin of totality        & Moon completely covers the Sun \\  
+        & Mid-eclipse & central time\\
+Third   & End of totality          & Bright Solar edge re-appears from complete occultation\\  
+Fourth  & End of partial eclipse   & Moon leaves Sun completely \\  
+\bottomrule
+\end{tabular}
+\caption{Contact terminology for Total Solar eclipses.}
+\label{tab:Eclipses:ContactTimesSolar}
+\end{table}
+
+\begin{table}[p]
+  \centering\small
+  \begin{tabular}{ll}
+\toprule
+\emph{Contact} & \emph{Name, Description}\\\midrule
+First  Penumbral & P1 - Begin of (penumbral) eclipse. Unobservable. \\
+                 & Moon first touches Earth's geometrical shadow cone from the outside. \\  
+Second Penumbral & P2 - Begin of total immersion in penumbra\\
+                 & Moon shows a notable darkening \\  
+First  Umbral    & U1 - Begin of partial eclipse\\
+                 & Moon first touches the central dark shadow \\  
+Second Umbral    & U2 - Begin of totality\\
+                 & Moon completely immersed in Earth's umbra (dark shadow) \\  
+Maximum          & G - Mid-eclipse, central time\\
+Third  Umbral    & U3 - End of totality\\
+                 & A bright Lunar edge re-appears from complete occultation \\  
+Fourth Umbral    & U4 - End of partial eclipse\\
+                 & Moon leaves umbra completely \\  
+Third  Penumbral & P3 - End of total penumbral phase\\
+                 & Lunar edge leaves penumbra. The opposite side is still darkened\\  
+Fourth Penumbral & P4 - End of (penumbral) eclipse. Unobservable. \\
+                 & Moon leaves penumbra completely. \\  
+\bottomrule
+\end{tabular}
+\caption{Contact terminology for Lunar eclipses. Depending on shadow
+  geometry, the second penumbral contact may occur only after the first
+  umbral, and third penumbral contact before fourth umbral.}
+\label{tab:Eclipses:ContactTimesLunar}
+\end{table}
+
+
+\begin{table}[p]
+  \centering\small
+  \begin{tabular}{lll}
+\toprule
+\emph{Contact} & \emph{Name} & \emph{Description}\\\midrule
+First  & Exterior Ingress & Planet/Moon first touches Sun from the outside\\  
+Second & Interior Ingress & Planet/Moon starts to be visible completely inside Sun \\  
+       & Mid-transit & central time\\
+Third  & Interior Egress & Planet/Moon first touches Sun from the inside\\  
+Fourth & Exterior Egress & Planet/Moon leaves Sun completely \\  
+\bottomrule
+\end{tabular}
+\caption{Contact terminology for Transits and Annular Solar eclipses.}
+\label{tab:Eclipses:ContactTimes}
+\end{table}
 
 
 \section{Observing Hints}
@@ -751,9 +1168,9 @@ easily, make the most of it when you are away.
 
 \item[Wrap up warm] The best observing conditions are the same
 conditions that make for cold nights, even in the summer time. Observing
-is not a strenuous physical activity, so you will feel the cold a lot
+is not a strenuous physical activity, so you will feel the cold %a lot
 more than if you were walking around. Wear a lot of warm clothing, don't
-sit/lie on the floor (at least use a camping mat, consider taking a
+sit/lie on the floor (at least use a camping mat, better take a
 deck-chair), and take a flask of hot drink.
 
 \item[Dark adaptation] The true majesty of the night sky only
@@ -793,8 +1210,13 @@ side but concentrating on the object's location can often reveal it.
 \subsection{Atmospheric Extinction}
 \label{sec:phenomena:Extinction}
 
-\begin{figure}[tb]
-\centering\includegraphics[width=\textwidth]{gz_extinctionmag}
+\begin{figure}[tbp]
+\centering
+\ifpdf
+\includegraphics[width=\textwidth]{gz_extinctionmag}
+\else
+\includegraphics[width=\textwidth]{gz_extinctionmag.png}
+\fi
 \caption{Airmass and Extinction.  The figure shows Airmass (blue)
   along the line of sight in the altitude labeled on the left side.
   The green curves show how many magnitudes an object is dimmed down,
@@ -812,10 +1234,10 @@ our atmosphere, through layers of mixed gas, water vapour and dust. If
 a star is in the zenith, its light must pass one \indexterm{air mass}
 and is reduced by whatever amount of water and dust is above you. When
 the star is on the horizon, it has to pass about 40 times longer
-through the atmosphere: 40 air masses (Fig.~\ref{fig:Extinction}. The
+through the atmosphere: 40 air masses (Fig.~\ref{fig:Extinction}). The
 number of air masses increases fast in low altitudes, this is why we
 see so few stars along the horizon. Usually blue light is extinguished
-more, this is why the sun and moon (and brigher stars) appear reddish
+more, this is why the sun and moon (and brighter stars) appear reddish
 on the horizon.
 
 Stellarium can simulate extinction, and you can set the opacity of
@@ -838,7 +1260,12 @@ usable for good locations in lower altitudes.
 %\end{figure}
 
 \begin{sidewaysfigure}%[p]
-\centering\includegraphics[width=\textwidth]{gz_refraction}
+\centering
+\ifpdf
+\includegraphics[width=\textwidth]{gz_refraction}
+\else
+\includegraphics[width=\textwidth]{gz_refraction.png}
+\fi
 \caption{Refraction. The figure shows corrective values (degrees)
   which are subtracted from observed altitudes (left side) to reach
   geometric altitudes, or values to be added to computed values (right
@@ -904,14 +1331,16 @@ environmental issues like dangers for the nocturnal fauna, are ever
 worsening conditions for astronomical observations or just enjoyment
 of the night sky. 
 
-Stellarium can simulate the effect of light pollution on the visibility 
-of celestial objects. This is controlled from the
-light pollution section of the \emph{Sky} tab of the \emph{View}
-window (see section~\ref{fig:gui:view:sky}).  Light pollution levels are set using a numerical value
-between 1 and 9 which corresponds to the \emph{Bortle Dark Sky Scale}
-(see Appendix~\ref{ch:BortleScale}). Given that public lighting became 
-bright enough to cause adverse effects on observability only during 
-the 19th century, Stellarium presents an unpolluted sky for dates before 1825. 
+Stellarium can simulate the effect of light pollution on the visibility
+of celestial objects. The \emph{Light pollution} controls on the \emph{Sky}
+tab of the \emph{View} window (see section~\ref{sec:gui:view:sky}) let you
+set the zenith luminance using a slider, enter a Sky Quality Meter reading,
+or use the locations database. The slider's tooltip shows the estimated
+Bortle class (see Appendix~\ref{ch:BortleScale}) and naked-eye limiting magnitude.
+
+Given that public lighting became bright enough to cause adverse effects on
+observability only during the 19th century, Stellarium presents an unpolluted
+sky for dates before 1825.
 Note that of course light pollution was not switched on over night, 
 but became gradually noticeable over decades, but you have to estimate the appropriate level. 
 

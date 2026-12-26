@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>530</width>
-    <height>358</height>
+    <width>666</width>
+    <height>525</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -30,106 +30,10 @@
     <number>0</number>
    </property>
    <item>
-    <widget class="BarFrame" name="TitleBar">
-     <property name="sizePolicy">
-      <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
-       <horstretch>0</horstretch>
-       <verstretch>0</verstretch>
-      </sizepolicy>
+    <widget class="TitleBar" name="titleBar">
+     <property name="title" stdset="0">
+      <string>Remote Control Plug-in Configuration</string>
      </property>
-     <property name="minimumSize">
-      <size>
-       <width>530</width>
-       <height>25</height>
-      </size>
-     </property>
-     <property name="maximumSize">
-      <size>
-       <width>16777215</width>
-       <height>25</height>
-      </size>
-     </property>
-     <property name="focusPolicy">
-      <enum>Qt::NoFocus</enum>
-     </property>
-     <property name="autoFillBackground">
-      <bool>false</bool>
-     </property>
-     <property name="frameShape">
-      <enum>QFrame::StyledPanel</enum>
-     </property>
-     <layout class="QHBoxLayout">
-      <property name="spacing">
-       <number>0</number>
-      </property>
-      <property name="leftMargin">
-       <number>0</number>
-      </property>
-      <property name="topMargin">
-       <number>0</number>
-      </property>
-      <property name="rightMargin">
-       <number>4</number>
-      </property>
-      <property name="bottomMargin">
-       <number>0</number>
-      </property>
-      <item>
-       <spacer>
-        <property name="orientation">
-         <enum>Qt::Horizontal</enum>
-        </property>
-        <property name="sizeHint" stdset="0">
-         <size>
-          <width>40</width>
-          <height>20</height>
-         </size>
-        </property>
-       </spacer>
-      </item>
-      <item>
-       <widget class="QLabel" name="stelWindowTitle">
-        <property name="text">
-         <string>Remote Control Plug-in Configuration</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <spacer>
-        <property name="orientation">
-         <enum>Qt::Horizontal</enum>
-        </property>
-        <property name="sizeHint" stdset="0">
-         <size>
-          <width>40</width>
-          <height>20</height>
-         </size>
-        </property>
-       </spacer>
-      </item>
-      <item>
-       <widget class="QPushButton" name="closeStelWindow">
-        <property name="minimumSize">
-         <size>
-          <width>16</width>
-          <height>16</height>
-         </size>
-        </property>
-        <property name="maximumSize">
-         <size>
-          <width>16</width>
-          <height>16</height>
-         </size>
-        </property>
-        <property name="focusPolicy">
-         <enum>Qt::NoFocus</enum>
-        </property>
-        <property name="text">
-         <string/>
-        </property>
-       </widget>
-      </item>
-     </layout>
     </widget>
    </item>
    <item>
@@ -146,7 +50,7 @@
       </attribute>
       <layout class="QFormLayout" name="formLayout">
        <item row="7" column="0">
-        <widget class="QLabel" name="label">
+        <widget class="QLabel" name="labelPortNumber">
          <property name="text">
           <string>Port Number:</string>
          </property>
@@ -155,7 +59,7 @@
          </property>
         </widget>
        </item>
-       <item row="14" column="0">
+       <item row="17" column="0">
         <spacer name="verticalSpacer_3">
          <property name="orientation">
           <enum>Qt::Vertical</enum>
@@ -168,7 +72,7 @@
          </property>
         </spacer>
        </item>
-       <item row="15" column="0" colspan="2">
+       <item row="18" column="0" colspan="2">
         <layout class="QHBoxLayout" name="horizontalLayout_7">
          <item>
           <widget class="QPushButton" name="restoreDefaultsButton">
@@ -179,9 +83,25 @@
             </sizepolicy>
            </property>
            <property name="text">
-            <string>Restore default settings</string>
+            <string>Restore defaults</string>
            </property>
           </widget>
+         </item>
+         <item>
+          <spacer name="horizontalSpacer">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeType">
+            <enum>QSizePolicy::Fixed</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>20</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
          </item>
          <item>
           <widget class="QPushButton" name="saveSettingsButton">
@@ -192,7 +112,7 @@
             </sizepolicy>
            </property>
            <property name="text">
-            <string>Save settings as default</string>
+            <string>Save settings</string>
            </property>
           </widget>
          </item>
@@ -206,7 +126,7 @@
         </widget>
        </item>
        <item row="9" column="0">
-        <widget class="QLabel" name="label_2">
+        <widget class="QLabel" name="labelPassword">
          <property name="text">
           <string>Password</string>
          </property>
@@ -219,7 +139,7 @@
         <widget class="QLineEdit" name="passwordEdit"/>
        </item>
        <item row="10" column="0" colspan="2">
-        <widget class="QLabel" name="label_3">
+        <widget class="QLabel" name="labelNote">
          <property name="font">
           <font>
            <italic>true</italic>
@@ -240,7 +160,24 @@
          </property>
         </widget>
        </item>
-       <item row="12" column="0" colspan="2">
+       <item row="13" column="0">
+        <widget class="QCheckBox" name="enableCorsCheckbox">
+         <property name="text">
+          <string>Enable CORS for the following origin</string>
+         </property>
+        </widget>
+       </item>
+       <item row="13" column="1">
+        <widget class="QLineEdit" name="corsOriginEdit"/>
+       </item>
+       <item row="14" column="0" colspan="2">
+        <widget class="QLabel" name="labelCors">
+         <property name="text">
+          <string>Cross-Origin Resource Sharing lets the specified website access and control your Stellarium.&lt;br/&gt;Specify &quot;*&quot; to let any website take control - do this at your own risk.</string>
+         </property>
+        </widget>
+       </item>
+       <item row="15" column="0" colspan="2">
         <widget class="QWidget" name="restartPanel" native="true">
          <layout class="QVBoxLayout" name="verticalLayout">
           <item>
@@ -284,6 +221,52 @@
          </property>
         </widget>
        </item>
+       <item row="11" column="0">
+        <widget class="QLabel" name="maximumRequestLabel">
+         <property name="text">
+          <string>Maximum Request Size</string>
+         </property>
+        </widget>
+       </item>
+       <item row="11" column="1">
+        <widget class="QSpinBox" name="maximumRequestSpinBox">
+         <property name="toolTip">
+          <string>Payload size may become larger than allowed by default size when sending large scripts directly.</string>
+         </property>
+         <property name="minimum">
+          <number>16384</number>
+         </property>
+         <property name="maximum">
+          <number>5242880</number>
+         </property>
+         <property name="singleStep">
+          <number>16384</number>
+         </property>
+        </widget>
+       </item>
+       <item row="12" column="0">
+        <widget class="QLabel" name="maximumMultipartLabel">
+         <property name="text">
+          <string>Maximum Multipart Size</string>
+         </property>
+        </widget>
+       </item>
+       <item row="12" column="1">
+        <widget class="QSpinBox" name="maximumMultipartSpinBox">
+         <property name="toolTip">
+          <string>Payload size may become larger than allowed by default size when sending large scripts directly.</string>
+         </property>
+         <property name="minimum">
+          <number>1048576</number>
+         </property>
+         <property name="maximum">
+          <number>5242880</number>
+         </property>
+         <property name="singleStep">
+          <number>1048576</number>
+         </property>
+        </widget>
+       </item>
       </layout>
      </widget>
      <widget class="QWidget" name="aboutTab">
@@ -312,7 +295,7 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>BarFrame</class>
+   <class>TitleBar</class>
    <extends>QFrame</extends>
    <header>Dialog.hpp</header>
    <container>1</container>

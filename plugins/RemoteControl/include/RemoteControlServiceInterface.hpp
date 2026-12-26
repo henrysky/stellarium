@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef REMOTECONTROLSERVICEINTERFACE_HPP_
-#define REMOTECONTROLSERVICEINTERFACE_HPP_
+#ifndef REMOTECONTROLSERVICEINTERFACE_HPP
+#define REMOTECONTROLSERVICEINTERFACE_HPP
 
 #include <QByteArray>
 #include <QDebug>
@@ -39,7 +39,6 @@ public:
 	//! Constructs an invalid response
 	APIServiceResponse() : status(-1)
 	{
-
 	}
 
 	//! Sets a specific HTTP header to the specified value
@@ -101,7 +100,7 @@ public:
 
 	//! Because the HTML descriptions in Stellarium are often not compatible
 	//! with "clean" HTML5 which is used for the main interface,
-	//! this method can be used to explicitely wrap the given HTML snippet
+	//! this method can be used to explicitly wrap the given HTML snippet
 	//! in a valid HTML 4.01 transitional document for better results, and include the stylesheet
 	//! \c iframestyle.css for consistent styling when used in iframes of the RemoteControl web interface
 	//! @param html The HTML snippet to wrap with HTML document tags
@@ -154,7 +153,6 @@ public:
 	}
 
 private:
-
 	int status;
 	QByteArray statusText;
 	QMap<QByteArray,QByteArray> headers;

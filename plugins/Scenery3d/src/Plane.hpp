@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _PLANE_HPP_
-#define _PLANE_HPP_
+#ifndef PLANE_HPP
+#define PLANE_HPP
 
 #include "GeomMath.hpp"
 #include "SPolygon.hpp"
@@ -38,7 +38,7 @@ public:
 	float distance, sDistance;
 
 	void setPoints(const Vec3f &v1, const Vec3f &v2, const Vec3f &v3, SPolygon::Order o = SPolygon::CCW);
-	float calcDistance(const Vec3f p) const;
+	float calcDistance(const Vec3f &p) const;
 	bool isBehind(const Vec3f& p) const;
 	void saveValues();
 	void resetValues();

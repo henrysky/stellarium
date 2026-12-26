@@ -17,37 +17,62 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _HELPDIALOG_HPP_
-#define _HELPDIALOG_HPP_
+#ifndef HELPDIALOG_HPP
+#define HELPDIALOG_HPP
 
 #include <QString>
 #include <QObject>
 #include <QSettings>
+#include <QNetworkReply>
 
 #include "StelDialog.hpp"
 
 class Ui_helpDialogForm;
 class QListWidgetItem;
+class QNetworkAccessManager;
 
 class HelpDialog : public StelDialog
 {
 	Q_OBJECT
 public:
-	HelpDialog(QObject* parent);
-	~HelpDialog();
+	//! @enum UpdateState
+	//! Used for keeping for track of the download/update status
+	enum UpdateState {
+		Updating,				//!< Update in progress
+		CompleteNoUpdates,	//!< Update completed, there we no updates
+		CompleteUpdates,		//!< Update completed, there were updates
+		DownloadError,			//!< Error during download phase
+		OtherError				//!< Other error
+	};
 
-	//! Notify that the application style changed
-	void styleChanged();
+	HelpDialog(QObject* parent);
+	~HelpDialog() override;
 
 
 public slots:
-	void retranslate();	
+	//! Apply application style change
+	void styleChanged(const QString &style) override;
+	void retranslate() override;
 
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots
-	virtual void createDialogContent();
+	void createDialogContent() override;
 
 	Ui_helpDialogForm* ui;
+
+private:
+	QString message;
+	UpdateState updateState;
+	QNetworkAccessManager * networkManager;
+	QNetworkReply * downloadReply;
+
+	QString hotkeyTextWrapper(const QString hotkey) const;
+	//! Make sure that no tabs icons are outside of the viewport.
+	//! @todo Limit the width to the width of the screen *available to the window*.
+	void updateTabBarListWidgetWidth();
+
+signals:
+	void checkUpdatesComplete(void);
 
 private slots:
 	//! Show/bring to foreground the shortcut editor window.
@@ -56,18 +81,27 @@ private slots:
 	//! On tab change, if the Log tab is selected, call refreshLog().
 	void updateLog(int);
 
+	//! On tab change, if the Config tab is selected, call refreshConfig().
+	void updateConfig(int);
+
 	//! Updated text in Help tab.
-	void updateHelpText(void);
+	void updateHelpText(void) const;
 
 	//! Updated text in About tab.
-	void updateAboutText(void);
+	void updateAboutText(void) const;
 
 	//! Sync the displayed log.
-	void refreshLog();
+	void refreshLog() const;
+
+	//! Sync the displayed config.
+	void refreshConfig() const;
 
 	void changePage(QListWidgetItem *current, QListWidgetItem *previous);
 
+	void checkUpdates(void);
+	void downloadComplete(QNetworkReply * reply);
+	void setKeyButtonState(bool state);
 };
 
-#endif /*_HELPDIALOG_HPP_*/
+#endif /*_HELPDIALOG_HPP*/
 

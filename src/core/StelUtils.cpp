@@ -17,12 +17,10 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifdef CYGWIN
- #include <malloc.h>
-#endif
-
 #include "StelUtils.hpp"
 #include "VecMath.hpp"
+#include "StelLocaleMgr.hpp"
+#include "StelVersion.hpp"
 #include <QBuffer>
 #include <QString>
 #include <QStringList>
@@ -30,185 +28,155 @@
 #include <QFile>
 #include <QDebug>
 #include <QLocale>
-#include <QRegExp>
+#include <QTimeZone>
+#include <QRegularExpression>
 #include <QProcess>
 #include <QSysInfo>
+#include <QJsonValue>
 #include <cmath> // std::fmod
+#include <limits>
 #include <zlib.h>
+
+#ifdef CYGWIN
+#include <malloc.h>
+#endif
+
+#if defined Q_OS_FREEBSD || defined Q_OS_OPENBSD || defined Q_OS_NETBSD || defined Q_OS_HAIKU || defined Q_OS_SOLARIS
+#include <sys/utsname.h>
+#endif
+
+namespace
+{
+double sqr(double x) { return x*x; }
+}
 
 namespace StelUtils
 {
-//! Return the full name of stellarium, i.e. "stellarium 0.9.0"
+//! Return the full name of stellarium, e.g. "Stellarium 23.1"
 QString getApplicationName()
 {
-	return QString("Stellarium")+" "+StelUtils::getApplicationVersion();
+	return QString("Stellarium %1").arg(STELLARIUM_BUIDING_VERSION);
 }
 
-//! Return the version of stellarium, i.e. "0.9.0"
+//! Return the version of stellarium, e.g. "23.1.0"
 QString getApplicationVersion()
 {
-#if defined(STELLARIUM_VERSION)
-	return QString(STELLARIUM_VERSION);
-#elif defined(BZR_REVISION)
-	return QString("%1.%2 [%3]").arg(PACKAGE_VERSION).arg(BZR_REVISION).arg(BZR_BRANCH);
-#else
+	if (STELLARIUM_HAS_REVISION)
+		return QString("%1-%2 [%3]").arg(PACKAGE_VERSION, GIT_REVISION, GIT_BRANCH);
 	return QString(PACKAGE_VERSION);
-#endif
+}
+
+//! Return whether the version of stellarium contains a revision id
+bool isApplicationVersionDetailed()
+{
+	return STELLARIUM_HAS_REVISION;
+}
+
+//! Return the public version of stellarium, e.g. "23.1"
+QString getApplicationPublicVersion()
+{
+	return QString(STELLARIUM_PUBLIC_VERSION);
+}
+
+//! Return the series of stellarium, e.g. "23.0"
+QString getApplicationSeries()
+{
+	return QString(STELLARIUM_SERIES);
 }
 
 QString getUserAgentString()
 {
-	// Get info about operating system
-	QString platform = StelUtils::getOperatingSystemInfo();
-	if (platform.contains("Linux"))
-		platform = "Linux";
-	if (platform.contains("FreeBSD"))
-		platform = "FreeBSD";
-	if (platform.contains("NetBSD"))
-		platform = "NetBSD";
-	if (platform.contains("OpenBSD"))
-		platform = "OpenBSD";
-
-	// Set user agent as "Stellarium/$version$ ($platform$; $CPU architecture$)"
-	#if QT_VERSION >= 0x050400
-	// TODO: Remove #ifdef when Qt 5.4 will set as minimal
-	platform.append("; " + QSysInfo::currentCpuArchitecture());
-	#endif
-
-	return QString("Stellarium/%1 (%2)").arg(StelUtils::getApplicationVersion()).arg(platform);
+	// Set user agent as "Stellarium/$version$ ($operating system$; $CPU architecture$)"
+	return QString("Stellarium/%1 (%2; %3)").arg(StelUtils::getApplicationPublicVersion(), StelUtils::getOperatingSystemInfo(), QSysInfo::currentCpuArchitecture());
 }
 
 QString getOperatingSystemInfo()
 {
-	QString OS = "Unknown operating system";
+	QString OS = QSysInfo::prettyProductName();
 
-	#ifdef Q_OS_WIN
-	switch(QSysInfo::WindowsVersion)
-	{
-		case QSysInfo::WV_95:
-			OS = "Windows 95";
-			break;
-		case QSysInfo::WV_98:
-			OS = "Windows 98";
-			break;
-		case QSysInfo::WV_Me:
-			OS = "Windows Me";
-			break;
-		case QSysInfo::WV_NT:
-			OS = "Windows NT";
-			break;
-		case QSysInfo::WV_2000:
-			OS = "Windows 2000";
-			break;
-		case QSysInfo::WV_XP:
-			OS = "Windows XP";
-			break;
-		case QSysInfo::WV_2003:
-			OS = "Windows Server 2003";
-			break;
-		case QSysInfo::WV_VISTA:
-			OS = "Windows Vista";
-			break;
-		case QSysInfo::WV_WINDOWS7:
-			OS = "Windows 7";
-			break;
-		case QSysInfo::WV_WINDOWS8:
-			OS = "Windows 8";
-			break;
-		#if QT_VERSION >= 0x050200
-		case QSysInfo::WV_WINDOWS8_1:
-			OS = "Windows 8.1";
-			break;
-		#endif
-		#if QT_VERSION >= 0x050500
-		case QSysInfo::WV_WINDOWS10:
-			OS = "Windows 10";
-			break;
-		#endif
-		default:
-			OS = "Unsupported Windows version";
-			break;
-	}
-
-	// somebody writing something useful for Macs would be great here
-	#elif defined Q_OS_MAC
-	switch(QSysInfo::MacintoshVersion)
-	{
-		case QSysInfo::MV_PANTHER:
-			OS = "Mac OS X 10.3 series";
-			break;
-		case QSysInfo::MV_TIGER:
-			OS = "Mac OS X 10.4 series";
-			break;
-		case QSysInfo::MV_LEOPARD:
-			OS = "Mac OS X 10.5 series";
-			break;
-		case QSysInfo::MV_SNOWLEOPARD:
-			OS = "Mac OS X 10.6 series";
-			break;
-		case QSysInfo::MV_LION:
-			OS = "Mac OS X 10.7 series";
-			break;
-		case QSysInfo::MV_MOUNTAINLION:
-			OS = "Mac OS X 10.8 series";
-			break;
-		case QSysInfo::MV_MAVERICKS:
-			OS = "Mac OS X 10.9 series";
-			break;
-		case QSysInfo::MV_YOSEMITE:
-			OS = "Mac OS X 10.10 series";
-			break;
-		#if QT_VERSION >= 0x050500
-		case QSysInfo::MV_ELCAPITAN:
-			OS = "Mac OS X 10.11 series";
-			break;
-		#endif
-		#if QT_VERSION >= 0x050600
-		case QSysInfo::MV_SIERRA:
-			OS = "Mac OS X 10.12 series";
-			break;
-		#endif
-		default:
-			OS = "Unsupported Mac version";
-			break;
-	}
-
-	#elif defined Q_OS_LINUX
-	QFile procVersion("/proc/version");
-	if(!procVersion.open(QIODevice::ReadOnly | QIODevice::Text))
-		OS = "Unknown Linux version";
-	else
-	{
-		QString version = procVersion.readAll();
-		if(version.right(1) == "\n")
-			version.chop(1);
-		OS = version;
-		procVersion.close();
-	}
-	#elif defined Q_OS_BSD4
-	// Check FreeBSD, NetBSD, OpenBSD and DragonFly BSD
-	QProcess uname;
-	uname.start("/usr/bin/uname -srm");
-	uname.waitForStarted();
-	uname.waitForFinished();
-	const QString BSDsystem = uname.readAllStandardOutput();
-	OS = BSDsystem.trimmed();
+	#if defined Q_OS_FREEBSD || defined Q_OS_OPENBSD || defined Q_OS_NETBSD || defined Q_OS_SOLARIS
+	struct utsname buff;
+	if (uname(&buff) != -1)
+		OS = QString("%1 %2").arg(buff.sysname, buff.release);
 	#endif
+
+	#ifdef Q_OS_HAIKU
+	struct utsname buff;
+	if (uname(&buff) != -1)
+	{
+		QString revision = QString("%1").arg(buff.version).split(" ").first();
+		OS = QString("%1 %2 (%3)").arg(buff.sysname, buff.release, revision);
+	}
+	#endif
+
+	if (OS.isEmpty() || OS==QStringLiteral("unknown"))
+		OS = "Unknown operating system";
 
 	return OS;
 }
 
-double hmsToRad(const unsigned int h, const unsigned int m, const double s )
+QString getAddressingMode()
 {
-	//return (double)M_PI/24.*h*2.+(double)M_PI/12.*m/60.+s*M_PI/43200.; // Wrong formula! --AW
-	return (double)h*M_PI/12.+(double)m*M_PI/10800.+(double)s*M_PI/648000.;
+	QString mode("32-bit");
+	#if defined(__LP64__) || defined(_WIN64)
+	mode = "64-bit";
+	#endif
+	return mode;
 }
 
-double dmsToRad(const int d, const unsigned int m, const double s)
+double hmsStrToHours(const QString& s)
 {
-	if (d>=0)
-		return (double)M_PI/180.*d+(double)M_PI/10800.*m+s*M_PI/648000.;
-	return (double)M_PI/180.*d-(double)M_PI/10800.*m-s*M_PI/648000.;
+	static const QRegularExpression reg("(\\d+)h(\\d+)m(\\d+)s");
+	QRegularExpressionMatch match=reg.match(s);
+	if (!match.hasMatch())
+		return 0.;
+	uint hrs = match.captured(1).toUInt();
+	uint min = match.captured(2).toUInt();
+	int sec  = match.captured(3).toInt();
+
+	return hmsToHours(hrs, min, sec);
+}
+
+/*************************************************************************
+ Convert a real duration in days to DHMS formatted string
+*************************************************************************/
+QString daysFloatToDHMS(float days)
+{
+	float remain = days;
+
+	int d = static_cast<int> (remain); remain -= d;
+	remain *= 24.0f;
+	int h = static_cast<int> (remain); remain -= h;
+	remain *= 60.0f;
+	int m = static_cast<int> (remain); remain -= m;
+	remain *= 60.0f;
+
+	auto r = QString("%1%2 %3%4 %5%6 %7%8")
+	                .arg(d)		.arg(qc_("d", "duration"))
+	                .arg(h)		.arg(qc_("h", "duration"))
+	                .arg(m)		.arg(qc_("m", "duration"))
+	                .arg(remain)	.arg(qc_("s", "duration"));
+
+	return r;
+}
+QString daysFloatToDHMSnarration(float days)
+{
+	float remain = days;
+
+	int d = static_cast<int> (remain); remain -= d;
+	remain *= 24.0f;
+	int h = static_cast<int> (remain); remain -= h;
+	remain *= 60.0f;
+	int m = static_cast<int> (remain); remain -= m;
+	remain *= 60.0f;
+
+	auto r = QString("%1 %2 %3 %4 %5 %6 %7 %8 %9").arg(
+			QString::number(d),        qc_("days", "duration"),
+			QString::number(h),        qc_("hours", "duration"),
+			QString::number(m),        qc_("minutes", "duration"), qc_("and", "object narration"),
+			narrateDecimal(remain, 0), qc_("seconds", "duration"));
+
+	return r;
 }
 
 /*************************************************************************
@@ -221,15 +189,15 @@ void radToHms(double angle, unsigned int& h, unsigned int& m, double& s)
 
 	angle *= 12./M_PI;
 
-	h = (unsigned int)angle;
-	m = (unsigned int)((angle-h)*60);
-	s = (angle-h)*3600.-60.*m;	
+	h = static_cast<unsigned int>(angle);
+	m = static_cast<unsigned int>((angle-h)*60);
+	s = qAbs((angle-h)*3600.-60.*m);
 }
 
 /*************************************************************************
  Convert an angle in radian to dms
 *************************************************************************/
-void radToDms(double angle, bool& sign, unsigned int& d, unsigned int& m, double& s)
+void radToDms(double angle, bool& sign, unsigned int& d, unsigned int& m, double& s, int precision)
 {
 	angle = std::fmod(angle,2.0*M_PI);
 	sign=true;
@@ -238,12 +206,24 @@ void radToDms(double angle, bool& sign, unsigned int& d, unsigned int& m, double
 		angle *= -1;
 		sign = false;
 	}
-	angle *= 180./M_PI;
+	angle *= M_180_PI;
 
-	d = (unsigned int)angle;
-	m = (unsigned int)((angle - d)*60);
+	if (precision >= 0)
+	{
+		// Round once at the requested precision and then split, so a carry always reaches
+		// the minutes and degrees.
+		const qint64 scale = static_cast<qint64>(std::pow(10., precision));
+		const qint64 units = std::llround(angle * 3600. * static_cast<double>(scale));
+		d = static_cast<unsigned int>(units / (3600 * scale));
+		m = static_cast<unsigned int>((units / (60 * scale)) % 60);
+		s = static_cast<double>(units % (60 * scale)) / static_cast<double>(scale);
+		return;
+	}
+
+	d = static_cast<unsigned int>(angle);
+	m = static_cast<unsigned int>((angle - d)*60);
 	s = (angle-d)*3600-60*m;
-	// workaround for rounding numbers	
+	// workaround for rounding numbers
 	if (s>59.9)
 	{
 		s = 0.;
@@ -251,44 +231,26 @@ void radToDms(double angle, bool& sign, unsigned int& d, unsigned int& m, double
 	}
 	if (m==60)
 	{
-		m = 0.;
+		m = 0;
 		d += 1;
-	}	
+	}
 }
 
-void radToDecDeg(double rad, bool &sign, double &deg)
+QString radToDecDegStr(const double angle, const int precision, const bool useD, const bool positive)
 {
-	rad = std::fmod(rad,2.0*M_PI);
-	sign=true;
-	if (rad<0)
-	{
-		rad *= -1;
-		sign = false;
-	}
-	deg = rad*180./M_PI;
+	const QChar degsign = (useD ? 'd' : QChar(0x00B0));
+	double deg = (positive ? fmodpos(angle, 2.0*M_PI) : std::fmod(angle, 2.0*M_PI)) * M_180_PI;
+
+	return QString("%1%2").arg(QString::number(deg, 'f', precision), degsign);
 }
 
-QString radToDecDegStr(const double angle, const int precision, const bool useD, const bool useC)
+QString radToDecDegNarration(const double angle, const int precision, const bool useD, const bool positive)
 {
-	QChar degsign('d');
-	QString str;	
-	if (!useD)
-	{
-		degsign = 0x00B0;		
-	}
-	bool sign;
-	double deg;
-	StelUtils::radToDecDeg(angle, sign, deg);
-	str = QString("%1%2%3").arg((sign?"+":"-"), QString::number(deg, 'f', precision), degsign);
-	if (useC)
-	{
-		if (!sign)
-			deg = 360. - deg;
+	Q_UNUSED(useD)
+	const QString degsign = qc_("degrees", "object narration");
+	double deg = (positive ? fmodpos(angle, 2.0*M_PI) : std::fmod(angle, 2.0*M_PI)) * M_180_PI;
 
-		str = QString("+%1%2").arg(QString::number(deg, 'f', precision), degsign);
-	}
-
-	return str;
+	return QString("%1%2").arg(narrateDecimal(deg, precision), degsign);
 }
 
 /*************************************************************************
@@ -297,28 +259,31 @@ QString radToDecDegStr(const double angle, const int precision, const bool useD,
 *************************************************************************/
 QString radToHmsStrAdapt(const double angle)
 {
-	unsigned int h,m;
-	double s;
+	// Round once to tenths of a second, the most that is shown, and then split, so that
+	// 59.96s carries into the minutes instead of being printed as 60.0s.
+	const qint64 tenths = std::llround(fmodpos(angle, 2.0*M_PI) * 12. / M_PI * 36000.) % (24 * 36000);
+	const qint64 h = tenths / 36000;
+	const qint64 m = (tenths / 600) % 60;
+	const qint64 s10 = tenths % 600;
 	QString buf;
 	QTextStream ts(&buf);
-	StelUtils::radToHms(angle+0.005*M_PI/12/(60*60), h, m, s);
 	ts << h << 'h';
-	if (std::fabs(s*100-(int)s*100)>=1)
+	if (s10 % 10 != 0)
 	{
 		ts << m << 'm';
 		ts.setRealNumberNotation(QTextStream::FixedNotation);
 		ts.setPadChar('0');
 		ts.setFieldWidth(4);
 		ts.setRealNumberPrecision(1);
-		ts << s;
+		ts << static_cast<double>(s10) / 10.;
 		ts.reset();
 		ts << 's';
 	}
-	else if ((int)s!=0)
+	else if (s10 != 0)
 	{
-		ts << m << 'm' << (int)s << 's';
+		ts << m << 'm' << s10 / 10 << 's';
 	}
-	else if (m!=0)
+	else if (m != 0)
 	{
 		ts << m << 'm';
 	}
@@ -328,14 +293,14 @@ QString radToHmsStrAdapt(const double angle)
 /*************************************************************************
  Convert an angle in radian to a hms formatted string
  If decimal is true,  output should be like this: "  16h29m55.3s"
- If decimal is true,  output should be like this: "  16h20m0.4s"
- If decimal is false, output should be like this: "0h26m5s"
+ If decimal is true,  output should be like this: "  16h20m00.4s"
+ If decimal is false, output should be like this: "   0h26m5s"
 *************************************************************************/
 QString radToHmsStr(const double angle, const bool decimal)
 {
 	unsigned int h,m;
 	double s;
-	StelUtils::radToHms(angle+0.005*M_PI/12/(60*60), h, m, s);
+	StelUtils::radToHms(angle, h, m, s);
 	int width, precision;
 	QString carry;
 	if (decimal)
@@ -354,7 +319,7 @@ QString radToHmsStr(const double angle, const bool decimal)
 	// handle carry case (when seconds are rounded up)
 	if (QString("%1").arg(s, 0, 'f', precision) == carry)
 	{
-		s=0;
+		s=0.;
 		m+=1;
 	}
 	if (m==60)
@@ -362,10 +327,49 @@ QString radToHmsStr(const double angle, const bool decimal)
 		m=0;
 		h+=1;
 	}
-	if (h==24 && m==0 && s==0)
+	if (h==24 && m==0 && s==0.)
 		h=0;
 
-	return QString("%1h%2m%3s").arg(h, width).arg(m,2,10,QLatin1Char('0')).arg(s, 0, 'f', precision);
+	return QString("%1h%2m%3s").arg(h, width).arg(m, 2, 10, QChar('0')).arg(s, 3+precision, 'f', precision, QChar('0'));
+}
+QString radToHmsNarration(const double angle, const bool decimal)
+{
+	unsigned int h,m;
+	double s;
+	StelUtils::radToHms(angle, h, m, s);
+	int precision;
+	QString carry;
+	if (decimal)
+	{
+		precision=2;
+		carry="60.00";
+	}
+	else
+	{
+		precision=1;
+		carry="60.0";
+	}
+
+	// handle carry case (when seconds are rounded up)
+	if (QString("%1").arg(s, 0, 'f', precision) == carry)
+	{
+		s=0.;
+		m+=1;
+	}
+	if (m==60)
+	{
+		m=0;
+		h+=1;
+	}
+	if (h==24 && m==0 && s==0.)
+		h=0;
+
+	const QString hours=qc_("hours", "object narration");
+	const QString minutes=qc_("minutes", "object narration");
+	const QString andStr=qc_("and", "object narration");
+	const QString seconds=qc_("seconds", "object narration");
+
+	return QString("%1 %2, %3 %4, %5 %6 %7").arg(QString::number(h), hours, QString::number(m), minutes, andStr, narrateDecimal(s, 1), seconds);
 }
 
 /*************************************************************************
@@ -374,26 +378,28 @@ QString radToHmsStr(const double angle, const bool decimal)
 *************************************************************************/
 QString radToDmsStrAdapt(const double angle, const bool useD)
 {
-	QChar degsign('d');
-	if (!useD)
-	{
-		degsign = 0x00B0;
-	}
+	const QChar degsign = (useD ? 'd' : QChar(0x00B0));
 	bool sign;
 	unsigned int d,m;
 	double s;
-	StelUtils::radToDms(angle+0.005*M_PI/180/(60*60)*(angle<0?-1.:1.), sign, d, m, s);
+	// Round to hundredths of an arcsecond, the most that is shown, before splitting.
+	// Without a precision radToDms moves anything above 59.9" to the next minute.
+	StelUtils::radToDms(angle, sign, d, m, s, 2);
 	QString str;
 	QTextStream os(&str);
 
 	os << (sign?'+':'-') << d << degsign;
-	if (std::fabs(s*100-(int)s*100)>=1)
+	if (qRound(s*100) % 100 != 0)
 	{
+		#if (QT_VERSION>=QT_VERSION_CHECK(5, 14, 0))
+		os << m << '\'' << Qt::fixed << qSetRealNumberPrecision(2) << qSetFieldWidth(5) << qSetPadChar('0') << s << qSetFieldWidth(0) << '\"';
+		#else
 		os << m << '\'' << fixed << qSetRealNumberPrecision(2) << qSetFieldWidth(5) << qSetPadChar('0') << s << qSetFieldWidth(0) << '\"';
+		#endif
 	}
-	else if ((int)s!=0)
+	else if (static_cast<int>(s)!=0)
 	{
-		os << m << '\'' << (int)s << '\"';
+		os << m << '\'' << static_cast<int>(s) << '\"';
 	}
 	else if (m!=0)
 	{
@@ -409,37 +415,64 @@ QString radToDmsStrAdapt(const double angle, const bool useD)
 *************************************************************************/
 QString radToDmsStr(const double angle, const bool decimal, const bool useD)
 {
-	QChar degsign('d');
-	if (!useD)
-	{
-		degsign = 0x00B0;
-	}
+	const int precision = decimal ? 1 : 0;
+	return StelUtils::radToDmsPStr(angle, precision, useD);
+}
+QString radToDmsNarration(const double angle, const bool decimal, const bool useD)
+{
+	const int precision = decimal ? 1 : 0;
+	return StelUtils::radToDmsPNarration(angle, precision, useD);
+}
+
+/*************************************************************************
+ Convert an angle in radian to a dms formatted string
+*************************************************************************/
+QString radToDmsPStr(const double angle, const int precision, const bool useD)
+{
+	const QChar degsign = (useD ? 'd' : QChar(0x00B0));
 	bool sign;
 	unsigned int d,m;
 	double s;
-	StelUtils::radToDms(angle+0.005*M_PI/180/(60*60)*(angle<0?-1.:1.), sign, d, m, s);
+	// Round at the shown precision, so that e.g. 59.7 seconds at precision 0 carries over instead of showing 60
+	StelUtils::radToDms(angle, sign, d, m, s, qMax(precision, 0));
 	QString str;
 	QTextStream os(&str);
 	os << (sign?'+':'-') << d << degsign;
 
 	os << qSetFieldWidth(2) << qSetPadChar('0') << m << qSetFieldWidth(0) << '\'';
-	int width;
-	if (decimal)
-	{
-		os << qSetRealNumberPrecision(1);
-		width = 4;
-	}
-	else
-	{
-		os << qSetRealNumberPrecision(0);
-		width = 2;
-	}
-	os << fixed << qSetFieldWidth(width) << qSetPadChar('0') << s << qSetFieldWidth(0) << '\"';
-
+	int width = 2;
+	if (precision>0)
+		width = 3 + precision;
+	#if (QT_VERSION>=QT_VERSION_CHECK(5, 14, 0))
+	os << qSetRealNumberPrecision(precision) << Qt::fixed << qSetFieldWidth(width) << qSetPadChar('0') << s << qSetFieldWidth(0) << '\"';
+	#else
+	os << qSetRealNumberPrecision(precision) << fixed << qSetFieldWidth(width) << qSetPadChar('0') << s << qSetFieldWidth(0) << '\"';
+	#endif
 	return str;
 }
 
-void decDegToDms(double angle, bool &sign, unsigned int &d, unsigned int &m, double &s)
+QString radToDmsPNarration(const double angle, const int precision, const bool useD)
+{
+	Q_UNUSED(useD)
+	const QString degsign = qc_("degrees", "object narration");
+	bool sign;
+	unsigned int d,m;
+	double s;
+	StelUtils::radToDms(angle, sign, d, m, s);
+	QString str;
+	QTextStream os(&str);
+	os << (sign ? "" : q_("minus")) << " ";
+	if (d>0)
+		os << d << " " << degsign << " ";
+	if (m>0)
+		os << m << " " << qc_("arc minutes", "object narration") << " " << qc_("and", "object narration") << " ";
+
+	int width = (precision>0) ? 3 + precision : 2;
+	os << narrateDecimal(s, width) << " " << qc_("arc seconds", "object narration") ;
+	return str;
+}
+
+void decDegToDms(double angle, bool &sign, unsigned int &d, unsigned int &m, double &s, int precision)
 {
 	sign = true;
 	if (angle<0.)
@@ -448,11 +481,23 @@ void decDegToDms(double angle, bool &sign, unsigned int &d, unsigned int &m, dou
 		angle *= -1;
 	}
 
-	d = (unsigned int)angle;
-	m = (unsigned int)((angle-d)*60);
+	if (precision >= 0)
+	{
+		// Round once at the requested precision and then split, so the seconds are neither
+		// cut off just below a whole value nor left at 60.
+		const qint64 scale = static_cast<qint64>(std::pow(10., precision));
+		const qint64 units = std::llround(angle * 3600. * static_cast<double>(scale));
+		d = static_cast<unsigned int>(units / (3600 * scale));
+		m = static_cast<unsigned int>((units / (60 * scale)) % 60);
+		s = static_cast<double>(units % (60 * scale)) / static_cast<double>(scale);
+		return;
+	}
+
+	d = static_cast<unsigned int>(angle);
+	m = static_cast<unsigned int>((angle-d)*60);
 	s = (angle-d)*3600.-60.*m;
 
-	if (s==60.)
+	if (s>59.9)
 	{
 		s = 0.;
 		m += 1;
@@ -470,228 +515,327 @@ QString decDegToDmsStr(const double angle)
 	bool sign;
 	double s;
 	unsigned int d, m;
-	decDegToDms(angle, sign, d, m, s);
-	return QString("%1%2%3%4\'%5\"").arg(sign?'+':'-').arg(d).arg(QChar(0x00B0)).arg(m,2,10,QLatin1Char('0')).arg((unsigned int)s,2,10,QLatin1Char('0'));
+	// Whole seconds are shown, so round to them before splitting the angle
+	decDegToDms(angle, sign, d, m, s, 0);
+	return QString("%1%2%3%4\'%5\"").arg(sign?'+':'-').arg(d).arg(QChar(0x00B0)).arg(m,2,10,QLatin1Char('0')).arg(static_cast<unsigned int>(s),2,10,QLatin1Char('0'));
+}
+
+// Convert an angle in decimal degrees to a dms formatted string for narration
+QString decDegToDmsNarration(const double angle, bool sayPlus)
+{
+	bool sign;
+	double s;
+	unsigned int d, m;
+	decDegToDms(angle, sign, d, m, s, 0);
+	QString res(sign ? (sayPlus ? q_("plus") : "") : q_("minus"));
+	if (d>0)
+		res.append(QString(" %1 %2,").arg(QString::number(d), q_("degrees")));
+	if (m>0)
+		res.append(QString(" %1 %2,").arg(QString::number(m), qc_("arc minutes", "object narration")));
+	if (d>0 || m>0)
+		res.append(" " + q_("and"));
+	res.append(QString(" %1 %2. ").arg(QString::number(static_cast<unsigned int>(s)), qc_("arc seconds", "object narration")));
+	return res;
+}
+
+// Convert latitude in decimal degrees to a dms formatted string.
+QString decDegToLatitudeStr(const double latitude, bool dms)
+{
+	bool sign;
+	double s;
+	unsigned int d, m;
+	decDegToDms(latitude, sign, d, m, s, 0);
+	// Important note: we use untranslatable designations for North and South directions,
+	//                 because on some languages (e.g. Russian) the name of direction is
+	//                 followed the value of latitude.
+	// Example: N50.036 = 50.036 с.ш. (Russian; "с.ш." = "n.l." (northern latitude))
+	if (dms)
+		return QString("%1%2%3%4\'%5\"").arg(sign ? 'N' : 'S').arg(d).arg(QChar(0x00B0)).arg(m,2,10,QLatin1Char('0')).arg(static_cast<unsigned int>(s),2,10,QLatin1Char('0'));
+	else
+		return QString("%1%2%3").arg(sign ? 'N' : 'S').arg(QString::number(fabs(latitude), 'f', 4), QChar(0x00B0));
+}
+
+// Convert latitude in decimal degrees to a narration-formatted (verbose) string.
+QString decDegToLatitudeNarration(const double latitude, bool dms)
+{
+	const QString degreesStr=qc_("degrees", "object narration");
+	const QString minutesStr=qc_("minutes", "object narration");
+	const QString secondsStr=qc_("seconds", "object narration");
+	const QString andStr    =qc_("and"    , "object narration");
+	bool sign;
+	double s;
+	unsigned int d, m;
+	decDegToDms(latitude, sign, d, m, s, 0);
+	if (dms)
+		return QString("%1: %2 %3, %4 %5, %6 %7 %8").arg((sign ? qc_("North", "object narration") : qc_("South", "object narration")), QString::number(d), degreesStr, QString::number(m), minutesStr, andStr, narrateDecimal(round(s), 0), secondsStr);
+	else
+		return QString("%1: %2 %3").arg((sign ? qc_("North", "object narration") : qc_("South", "object narration")), narrateDecimal(fabs(latitude), 2), qc_("degrees", "object narration"));
+}
+
+// default values as for Earth
+QString decDegToLongitudeStr(const double longitude, bool eastPositive, bool semiSphere, bool dms)
+{
+	bool sign;
+	double s, longMod = longitude;
+	unsigned int d, m;
+	QString positive, negative;
+	if (eastPositive)
+	{
+		positive = "E";
+		negative = "W";
+	}
+	else
+	{
+		longMod = fmodpos(360.-longitude, 360.); // avoid 360.0 for the poles!
+		positive = "W";
+		negative = "E";
+	}
+	if (semiSphere)
+		longMod = longitude > 180. ? longitude-360. : longitude;
+	decDegToDms(longMod, sign, d, m, s, 0);
+	// Important note: we use untranslatable designations for East and West directions,
+	//                 because on some languages (e.g. Russian) the name of direction is
+	//                 followed the value of longitude.
+	// Example: E82.136 = 82.136 в.д. (Russian; "в.д." = "e.l." (eastern longitude))
+	if (dms)
+		return QString("%1%2%3%4\'%5\"").arg(sign ? positive : negative).arg(d).arg(QChar(0x00B0)).arg(m,2,10,QLatin1Char('0')).arg(static_cast<unsigned int>(s),2,10,QLatin1Char('0'));
+	else
+		return QString("%1%2%3").arg(sign ? positive : negative).arg(QString::number(fabs(longMod), 'f', 4), QChar(0x00B0));
+}
+
+QString decDegToLongitudeNarration(const double longitude, bool eastPositive, bool semiSphere, bool dms)
+{
+	double longMod = longitude;
+	const QString degreesStr=qc_("degrees", "object narration");
+	const QString minutesStr=qc_("minutes", "object narration");
+	const QString secondsStr=qc_("seconds", "object narration");
+	const QString andStr    =qc_("and"    , "object narration");
+	QString positive, negative;
+
+	if (eastPositive)
+	{
+		positive = qc_("East", "object narration");
+		negative = qc_("West", "object narration");
+	}
+	else
+	{
+		longMod = fmodpos(360.-longitude, 360.); // avoid 360.0 for the poles!
+		negative = qc_("East", "object narration");
+		positive = qc_("West", "object narration");
+	}
+	if (semiSphere)
+		longMod = longitude > 180. ? longitude-360. : longitude;
+
+	bool sign;
+	double s;
+	unsigned int d, m;
+	decDegToDms(longMod, sign, d, m, s, 0);
+	if (dms)
+		return QString("%1: %2 %3, %4 %5, %6 %7 %8").arg((sign ? positive : negative), QString::number(d), degreesStr, QString::number(m), minutesStr, andStr, QString::number(round(s)), secondsStr);
+	else
+		return QString("%1: %2 %3").arg((sign ? positive : negative), narrateDecimal(fabs(longMod), 2), degreesStr);
 }
 
 // Convert a dms formatted string to an angle in radian
 double dmsStrToRad(const QString& s)
 {
-	QRegExp reg("([\\+\\-])(\\d+)d(\\d+)'(\\d+)\"");
-	if (!reg.exactMatch(s))
+	static const QRegularExpression reg("([\\+\\-])(\\d+)d(\\d+)'(\\d+)\"");
+	QRegularExpressionMatch match=reg.match(s);
+	if (!match.hasMatch())
 		return 0;
-	QStringList list = reg.capturedTexts();
-	bool sign = (list[1] == "+");
-	int deg = list[2].toInt();
-	int min = list[3].toInt();
-	int sec = list[4].toInt();
+	bool sign = (match.captured(1) == "-");
+	int deg   = match.captured(2).toInt();
+	uint min  = match.captured(3).toUInt();
+	int sec   = match.captured(4).toInt();
 
-	return dmsToRad(sign ? deg : -deg, min, sec);
-}
+	double rad = dmsToRad(qAbs(deg), min, sec);
+	if (sign)
+		rad *= -1;
 
-Vec2f strToVec2f(const QStringList &s)
-{
-	if (s.size()<2)
-		 return Vec2f(0.f,0.f);
-
-	return Vec2f(s[0].toFloat(),s[1].toFloat());
-}
-
-Vec2f strToVec2f(const QString &s)
-{
-	return strToVec2f(s.split(","));
-}
-
-// Obtains a Vec3f from a string with the form x,y,z
-Vec3f strToVec3f(const QStringList& s)
-{
-	if (s.size()<3)
-		 return Vec3f(0.f,0.f,0.f);
-
-	return Vec3f(s[0].toFloat(),s[1].toFloat(),s[2].toFloat());
-}
-
-Vec3f strToVec3f(const QString& s)
-{
-	return strToVec3f(s.split(","));
-}
-
-Vec4d strToVec4d(const QStringList &s)
-{
-	if(s.size()<4)
-		return Vec4d(0.0,0.0,0.0,0.0);
-
-	return Vec4d(s[0].toDouble(), s[1].toDouble(), s[2].toDouble(), s[3].toDouble());
-}
-
-Vec4d strToVec4d(const QString& str)
-{
-	return strToVec4d(str.split(","));
-}
-
-QString vec2fToStr(const Vec2f &v)
-{
-	return QString("%1,%2")
-		.arg(v[0],0,'f',6)
-		.arg(v[1],0,'f',6);
-}
-
-QString vec3fToStr(const Vec3f &v)
-{
-	return QString("%1,%2,%3")
-		.arg(v[0],0,'f',6)
-		.arg(v[1],0,'f',6)
-		.arg(v[2],0,'f',6);
-}
-
-QString vec4dToStr(const Vec4d &v)
-{
-	return QString("%1,%2,%3,%4")
-		.arg(v[0],0,'f',10)
-		.arg(v[1],0,'f',10)
-		.arg(v[2],0,'f',10)
-		.arg(v[3],0,'f',10);
-}
-
-// Converts a Vec3f to HTML color notation.
-QString vec3fToHtmlColor(const Vec3f& v)
-{
-	return QString("#%1%2%3")
-		.arg(qMin(255, int(v[0] * 255)), 2, 16, QChar('0'))
-		.arg(qMin(255, int(v[1] * 255)), 2, 16, QChar('0'))
-		.arg(qMin(255, int(v[2] * 255)), 2, 16, QChar('0'));
-}
-
-Vec3f htmlColorToVec3f(const QString& c)
-{
-	Vec3f v;
-	QRegExp re("^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$");
-	if (re.exactMatch(c))
-	{
-		bool ok;
-		int i = re.capturedTexts().at(1).toInt(&ok, 16);
-		v[0] = (float)i / 255.;
-		i = re.capturedTexts().at(2).toInt(&ok, 16);
-		v[1] = (float)i / 255.;
-		i = re.capturedTexts().at(3).toInt(&ok, 16);
-		v[2] = (float)i / 255.;
-	}
-	else
-	{
-		v[0] = 0.;
-		v[1] = 0.;
-		v[2] = 0.;
-	}
-	return v;
-}
-
-void spheToRect(const double lng, const double lat, Vec3d& v)
-{
-	const double cosLat = cos(lat);
-	v.set(cos(lng) * cosLat, sin(lng) * cosLat, sin(lat));
-}
-
-void spheToRect(const float lng, const float lat, Vec3f& v)
-{	
-	const double dlng = lng, dlat = lat, cosLat = cos(dlat);
-	v.set(cos(dlng) * cosLat, sin(dlng) * cosLat, sin(dlat));
-}
-
-void rectToSphe(double *lng, double *lat, const Vec3d& v)
-{
-	double r = v.length();
-	*lat = asin(v[2]/r);
-	*lng = atan2(v[1],v[0]);
-}
-
-void rectToSphe(float *lng, float *lat, const Vec3d& v)
-{
-	double r = v.length();
-	*lat = asin(v[2]/r);
-	*lng = atan2(v[1],v[0]);
-}
-
-void rectToSphe(float *lng, float *lat, const Vec3f& v)
-{
-	float r = v.length();
-	*lat = asin(v[2]/r);
-	*lng = atan2(v[1],v[0]);
-}
-
-void rectToSphe(double *lng, double *lat, const Vec3f& v)
-{
-	double r = v.length();
-	*lat = asin(v[2]/r);
-	*lng = atan2(v[1],v[0]);
-}
-
-void equToEcl(const double raRad, const double decRad, const double eclRad, double *lambdaRad, double *betaRad)
-{
-	*lambdaRad=std::atan2(std::sin(raRad)*std::cos(eclRad)+std::tan(decRad)*std::sin(eclRad), std::cos(raRad));
-	*betaRad=std::asin(std::sin(decRad)*std::cos(eclRad)-std::cos(decRad)*std::sin(eclRad)*std::sin(raRad));
-}
-
-void eclToEqu(const double lambdaRad, const double betaRad, const double eclRad, double *raRad, double *decRad)
-{
-	*raRad = std::atan2(std::sin(lambdaRad)*std::cos(eclRad)-std::tan(betaRad)*std::sin(eclRad), std::cos(lambdaRad));
-	*decRad = std::asin(std::sin(betaRad)*std::cos(eclRad)+std::cos(betaRad)*std::sin(eclRad)*std::sin(lambdaRad));
+	return rad;
 }
 
 double getDecAngle(const QString& str)
 {
-	QRegExp re1("^\\s*([\\+\\-])?\\s*(\\d+)\\s*([hHDd\xBA])\\s*(\\d+)\\s*['Mm]\\s*(\\d+(\\.\\d+)?)\\s*[\"Ss]\\s*([NSEWnsew])?\\s*$"); // DMS/HMS
-	QRegExp re2("^\\s*([\\+\\-])?\\s*(\\d+(\\.\\d+)?).?([NSEWnsew])?\\s*$"); // Decimal
-	QRegExp re3("([+-]?[\\d.]+)°(?:([\\d.]+)')?(?:([\\d.]+)\")?"); // DMS like +121°33'38.28"
+	static const QString reStr("([-+]?)\\s*"                         // [sign]  (1)
+				   "(?:"                                 // either
+				   "(\\d+(?:\\.\\d+)?)\\s*"              //  fract  (2)
+				   "([dhms°º]?)"                         //  [dhms] (3) \u00B0\u00BA
+				   "|"                                   // or
+				   "(?:(\\d+)\\s*([hHdD°º])\\s*)?"       //  [int degs]   (4) (5)
+				   "(?:"                                 //  either
+				   "(?:(\\d+)\\s*['mM]\\s*)?"            //   [int mins]  (6)
+				   "(\\d+(?:\\.\\d+)?)\\s*[\"sS]"        //   fract secs  (7)
+				   "|"                                   //  or
+				   "(\\d+(?:\\.\\d+)?)\\s*['mM]"         //   fract mins  (8)
+				   ")"                                   //  end
+				   ")"                                   // end
+				   "\\s*([NSEW]?)"                       // [point] (9)
+				  );
 
-	if (re1.exactMatch(str))
+	#if (QT_VERSION >= QT_VERSION_CHECK(5, 12, 0))
+	static const QRegularExpression rex(QRegularExpression::anchoredPattern(reStr), QRegularExpression::CaseInsensitiveOption);
+	QRegularExpressionMatch match=rex.match(str);
+	if( match.hasMatch() )
 	{
-		bool neg = (re1.capturedTexts().at(1) == "-");
-		float d = re1.capturedTexts().at(2).toFloat();
-		float m = re1.capturedTexts().at(4).toFloat();
-		double s = re1.capturedTexts().at(5).toDouble();
-		if (re1.capturedTexts().at(3).toUpper() == "H")
-		{
-			d *= 15;
-			m *= 15;
-			s *= 15;
+		QStringList caps = match.capturedTexts();
+	#else
+	QRegExp rex(reStr, Qt::CaseInsensitive);
+	if( rex.exactMatch(str) )
+	{
+		QStringList caps = rex.capturedTexts();
+	#endif
+	#if 0
+		qDebug() << "reg exp: ";
+		for( int i = 1; i <= rex.captureCount() ; ++i ){
+			qDebug() << i << "=\"" << caps.at(i) << "\" ";
 		}
-		QString cardinal = re1.capturedTexts().at(7);
-		double deg = d + (m/60) + (s/3600);
-		if (cardinal.toLower() == "s" || cardinal.toLower() == "w" || neg)
-			deg *= -1.;
-		return (deg * 2 * M_PI / 360.);
-	}
-	else if (re2.exactMatch(str))
-	{
-		bool neg = (re2.capturedTexts().at(1) == "-");
-		double deg = re2.capturedTexts().at(2).toDouble();
-		QString cardinal = re2.capturedTexts().at(4);
-		if (cardinal.toLower() == "s" || cardinal.toLower() == "w" || neg)
-			deg *= -1.;
-		return (deg * 2 * M_PI / 360.);
-	}
-	else if (re3.exactMatch(str))
-	{
-		float deg = re3.capturedTexts()[1].toFloat();
-		float min = re3.capturedTexts()[2].isEmpty()? 0 : re3.capturedTexts()[2].toFloat();
-		float sec = re3.capturedTexts()[3].isEmpty()? 0 : re3.capturedTexts()[3].toFloat();
-		float r = qAbs(deg) + min / 60 + sec / 3600;
-		if (deg<0)
-			r *= -1.;
-		return (r * 2 * M_PI / 360.);
+	#endif
+		double d = 0;
+		double m = 0;
+		double s = 0;
+		ushort hd = caps.at(5).isEmpty() ? 'd' : caps.at(5).toLower().at(0).unicode();
+		QString pointStr = caps.at(9).toUpper() + " ";
+		if( caps.at(7) != "" )
+		{
+			// [dh, degs], [m] and s entries at 4, 5, 6, 7
+			d = caps.at(4).toDouble();
+			m = caps.at(6).toDouble();
+			s = caps.at(7).toDouble();
+		}
+		else if( caps.at(8) != "" )
+		{
+			// [dh, degs] and m entries at 4, 5, 8
+			d = caps.at(4).toDouble();
+			m = caps.at(8).toDouble();
+		}
+		else if( caps.at(2) != "" )
+		{
+			// some value at 2, dh|m|s at 3
+			double x = caps.at(2).toDouble();
+			QString sS = caps.at(3) + caps.at(9);
+			switch( sS.length() )
+			{
+				case 0:
+					// degrees, no point
+					hd = 'd';
+					break;
+				case 1:
+					// NnSEeWw is point for degrees, "dhms°..." distinguish dhms
+					if( QString("NnSEeWw").contains(sS.at(0)) )
+					{
+						pointStr = sS.toUpper();
+						hd = 'd';
+					}
+					else
+						hd = sS.toLower().at(0).unicode();
+					break;
+				case 2:
+					// hdms selected by 1st char, NSEW by 2nd
+					hd = sS.at(0).toLower().unicode();
+					pointStr = sS.right(1).toUpper();
+					break;
+			}
+			switch( hd )
+			{
+				case 'h':
+				case 'd':
+				case 0x00B0:
+				case 0x00BA:
+					d = x;
+					break;
+				case 'm':
+				case '\'':
+					m = x;
+					break;
+				case 's':
+				case '"':
+					s = x;
+					break;
+				default:
+					qDebug() << "internal error, hd = " << hd;
+			}
+		}
+		else
+		{
+			qDebug() << "getDecAngle failed to parse angle string: " << str;
+			return -0.0;
+		}
+
+		// General sign handling: group 1 or overruled by point
+		int sgn = caps.at(1) == "-" ? -1 : 1;
+		bool isNS = false;
+		switch( pointStr.at(0).unicode() )
+		{
+			case 'N':
+				sgn = 1;
+				isNS = 1;
+				break;
+			case 'S':
+				sgn = -1;
+				isNS = 1;
+				break;
+			case 'E':
+				sgn = 1;
+				break;
+			case 'W':
+				sgn = -1;
+				break;
+			default:  // OK, there is no NSEW.
+				break;
+		}
+
+		int h2d = 1;
+		if( hd == 'h' )
+		{
+			// Sanity check - h and N/S not accepted together
+			if( isNS  )
+			{
+				qDebug() << "getDecAngle does not accept ...H...N/S: " << str;
+				return -0.0;
+			}
+			h2d = 15;
+		}
+		double deg = (d + (m/60) + (s/3600))*h2d*sgn;
+		return deg * 2 * M_PI / 360.;
 	}
 
-	qDebug() << "getDecAngle failed to parse angle string:" << str;
+	qDebug() << "getDecAngle failed to parse angle string: " << str;
 	return -0.0;
 }
 
-// Check if a number is a power of 2
-bool isPowerOfTwo(const int value)
+bool naturalLessThan(const QString& a, const QString& b)
 {
-	return (value & -value) == value;
+	// Indices are int (not qsizetype) so QString::operator[] resolves
+	// unambiguously on Qt 5.12 + MSVC x64 — where qsizetype is long long but
+	// operator[] is only overloaded for int/uint, causing C2593 'operator ['
+	// is ambiguous. Catalog designations are short, so int range is enough.
+	int ia = 0, ib = 0;
+	while (ia < a.size() && ib < b.size())
+	{
+		if (a[ia].isDigit() && b[ib].isDigit())
+		{
+			int ja = ia, jb = ib;
+			while (ja < a.size() && a[ja].isDigit()) ++ja;
+			while (jb < b.size() && b[jb].isDigit()) ++jb;
+			const qlonglong numA = a.mid(ia, ja - ia).toLongLong();
+			const qlonglong numB = b.mid(ib, jb - ib).toLongLong();
+			if (numA != numB)
+				return numA < numB;
+			ia = ja;
+			ib = jb;
+		}
+		else
+		{
+			const QChar ca = a[ia].toLower(), cb = b[ib].toLower();
+			if (ca != cb)
+				return ca < cb;
+			++ia; ++ib;
+		}
+	}
+	return a.size() < b.size();
 }
 
-// Return the first power of two bigger than the given value
 int getBiggerPowerOfTwo(int value)
 {
 	int p=1;
@@ -700,41 +844,29 @@ int getBiggerPowerOfTwo(int value)
 	return p;
 }
 
-// Return the inverse sinus hyperbolic of z
-double asinh(const double z)
+// Return the first power of two smaller than or equal to the given value
+int getSmallerPowerOfTwo(const int value)
 {
-	double returned;
-	if(z>0)
-	   returned = std::log(z + std::sqrt(z*z+1));
-	else
-	   returned = -std::log(-z + std::sqrt(z*z+1));
+	if (value==0) return 1;
+	const auto bigger = getBiggerPowerOfTwo(value);
+	// Leave exact power of two unchanged
+	if (bigger == value) return value;
 
-	return returned;
-}
-
-// Simple integer modulo where the result is always positive.
-int imod(const int a, const int b)
-{
-   int ret = a % b;
-   if(ret < 0)
-     ret+=b;
-   return ret;
+	return bigger >> 1;
 }
 
 /*************************************************************************
- Convert a QT QDateTime class to julian day
+ Convert a Qt QDateTime class to Julian Day
 *************************************************************************/
-double qDateTimeToJd(const QDateTime& dateTime)
+QDateTime jdToQDateTime(const double& jd, const Qt::TimeSpec timeSpec)
 {
-	return (double)(dateTime.date().toJulianDay())+(double)1./(24*60*60*1000)*QTime(0, 0, 0, 0).msecsTo(dateTime.time())-0.5;
-}
-
-QDateTime jdToQDateTime(const double& jd)
-{
-	int year, month, day;
-	getDateFromJulianDay(jd, &year, &month, &day);
-	QDateTime result = QDateTime::fromString(QString("%1.%2.%3").arg(year, 4, 10, QLatin1Char('0')).arg(month).arg(day), "yyyy.M.d");
-	result.setTime(jdFractionToQTime(jd));
+	Q_ASSERT((timeSpec==Qt::UTC) || (timeSpec==Qt::LocalTime));
+	int year, month, day, hour, minute, second, millis;
+	getDateTimeFromJulianDay(jd, &year, &month, &day, &hour, &minute, &second, &millis);
+	QDateTime result(QDate(year, month, day), QTime(hour, minute, second, millis), timeSpec);
+	if (!result.isValid())
+		qCritical() << "StelUtils::jdToQDateTime(): Invalid QDateTime:" << result;
+	Q_ASSERT(result.isValid());
 	return result;
 }
 
@@ -742,24 +874,22 @@ void getDateFromJulianDay(const double jd, int *yy, int *mm, int *dd)
 {
 	/*
 	 * This algorithm is taken from
-	 * "Numerical Recipes in c, 2nd Ed." (1992), pp. 14-15
+	 * "Numerical Recipes in C, 2nd Ed." (1992), pp. 14-15
 	 * and converted to integer math.
 	 * The electronic version of the book is freely available
 	 * at http://www.nr.com/ , under "Obsolete Versions - Older
-	 * book and code versions.
+	 * book and code versions".
 	 */
 
 	static const long JD_GREG_CAL = 2299161;
 	static const int JB_MAX_WITHOUT_OVERFLOW = 107374182;
-	long julian;
+	const long julian = static_cast<long>(std::floor(jd + 0.5));
 
-	julian = (long)floor(jd + 0.5);
-
-	long ta, jalpha, tb, tc, td, te;
+	long ta, tc;
 
 	if (julian >= JD_GREG_CAL)
 	{
-		jalpha = (4*(julian - 1867216) - 1) / 146097;
+		long jalpha = (4*(julian - 1867216) - 1) / 146097;
 		ta = julian + 1 + jalpha - jalpha / 4;
 	}
 	else if (julian < 0)
@@ -771,17 +901,17 @@ void getDateFromJulianDay(const double jd, int *yy, int *mm, int *dd)
 		ta = julian;
 	}
 
-	tb = ta + 1524;
+	long tb = ta + 1524;
 	if (tb <= JB_MAX_WITHOUT_OVERFLOW)
 	{
 		tc = (tb*20 - 2442) / 7305;
 	}
 	else
 	{
-		tc = (long)(((unsigned long long)tb*20 - 2442) / 7305);
+		tc = static_cast<long>((static_cast<unsigned long long>(tb)*20 - 2442) / 7305);
 	}
-	td = 365 * tc + tc/4;
-	te = ((tb - td) * 10000)/306001;
+	long td = 365 * tc + tc/4;
+	long te = ((tb - td) * 10000)/306001;
 
 	*dd = tb - td - (306001 * te) / 10000;
 
@@ -801,26 +931,53 @@ void getDateFromJulianDay(const double jd, int *yy, int *mm, int *dd)
 	}
 }
 
-void getTimeFromJulianDay(const double julianDay, int *hour, int *minute, int *second, int *millis)
+void getTimeFromJulianDay(const double julianDay, int *hour, int *minute, int *second, int *millis, bool *wrapDay)
 {
-	double frac = julianDay - (floor(julianDay));
+	double frac = julianDay - (std::floor(julianDay));
 	double secs = frac * 24.0 * 60.0 * 60.0 + 0.0001; // add constant to fix floating-point truncation error
-	int s = (int)floor(secs);
+	int s = int(std::floor(secs));
 
-	*hour = ((s / (60 * 60))+12)%24;
+	*hour = ((s / (60 * 60))+12);
+	if (*hour>=24)
+	{
+		*hour-=24;
+		if (*hour>=24)
+			qCritical() << "This is wrapping more than a day!";
+		Q_ASSERT(*hour < 24);
+		if (wrapDay) *wrapDay=true;
+	}
+	else
+		if (wrapDay) *wrapDay=false;
 	*minute = (s/(60))%60;
 	*second = s % 60;
 	if(millis)
 	{
-		*millis = (int)floor((secs - floor(secs)) * 1000.0);
+		*millis = int(std::floor((secs - std::floor(secs)) * 1000.0));
 	}
+	//qDebug() << "getTimeFromJulianDay:" << QString::number(frac, 'f', 18) << QString::number(secs, 'f', 5) << "~" << s << *hour << *minute << *second;
+}
+
+void getDateTimeFromJulianDay(const double julianDay, int *year, int *month, int *day, int *hour, int *minute, int *second, int *millis)
+{
+	bool wrapDay;
+	getTimeFromJulianDay(julianDay, hour, minute, second, millis, &wrapDay);
+	if (wrapDay)
+		getDateFromJulianDay(julianDay+0.1, year, month, day);
+	else
+		getDateFromJulianDay(julianDay, year, month, day);
+}
+
+double getHoursFromJulianDay(const double julianDay)
+{
+	int hr, min, sec, millis;
+	getTimeFromJulianDay(julianDay, &hr, &min, &sec, &millis);
+	return static_cast<double>(hr)+static_cast<double>(min)/60.+static_cast<double>(sec + millis/1000.)/3600.;
 }
 
 QString julianDayToISO8601String(const double jd, bool addMS)
 {
-	int year, month, day, hour, minute, second,millis;
-	getDateFromJulianDay(jd, &year, &month, &day);
-	getTimeFromJulianDay(jd, &hour, &minute, &second, addMS ? &millis : Q_NULLPTR );
+	int year, month, day, hour, minute, second, millis=0;
+	getDateTimeFromJulianDay(jd, &year, &month, &day, &hour, &minute, &second, addMS ? &millis : Q_NULLPTR );
 
 	QString res = QString("%1-%2-%3T%4:%5:%6")
 				 .arg((year >= 0 ? year : -1* year),4,10,QLatin1Char('0'))
@@ -832,8 +989,27 @@ QString julianDayToISO8601String(const double jd, bool addMS)
 
 	if(addMS)
 	{
-		res = res.append(".%1").arg(millis,3,10,QLatin1Char('0'));
+		res.append(QString(".%1").arg(millis,3,10,QLatin1Char('0')));
 	}
+	if (year < 0)
+	{
+		res.prepend("-");
+	}
+	return res;
+}
+
+QString julianDayToExifString(const double jd)
+{
+	int year, month, day, hour, minute, second;
+	getDateTimeFromJulianDay(jd, &year, &month, &day, &hour, &minute, &second, Q_NULLPTR );
+
+	QString res = QString("%1:%2:%3 %4:%5:%6")
+				 .arg((year >= 0 ? year : -1* year),4,10,QLatin1Char('0'))
+				 .arg(month,2,10,QLatin1Char('0'))
+				 .arg(day,2,10,QLatin1Char('0'))
+				 .arg(hour,2,10,QLatin1Char('0'))
+				 .arg(minute,2,10,QLatin1Char('0'))
+				 .arg(second,2,10,QLatin1Char('0'));
 	if (year < 0)
 	{
 		res.prepend("-");
@@ -849,7 +1025,7 @@ QString localeDateString(const int year, const int month, const int day, const i
 	QString out;
 	int quotestartedat = -1;
 
-	for (int i = 0; i < (int)fmt.length(); i++)
+	for (int i = 0; i < fmt.length(); i++)
 	{
 		if (fmt.at(i) == quote)
 		{
@@ -896,11 +1072,11 @@ QString localeDateString(const int year, const int month, const int day, const i
 			}
 			else if (frag == "ddd")
 			{
-				out += QDate::shortDayName(dayOfWeek+1);
+				out += StelLocaleMgr::shortDayName(dayOfWeek+1);
 			}
 			else if (frag == "dddd")
 			{
-				out += QDate::longDayName(dayOfWeek+1);
+				out += StelLocaleMgr::longDayName(dayOfWeek+1);
 			}
 			else if (frag == "M")
 			{
@@ -912,11 +1088,11 @@ QString localeDateString(const int year, const int month, const int day, const i
 			}
 			else if (frag == "MMM")
 			{
-				out += QDate::shortMonthName(month);
+				out += StelLocaleMgr::shortMonthName(month);
 			}
 			else if (frag == "MMMM")
 			{
-				out += QDate::longMonthName(month);
+				out += StelLocaleMgr::longMonthName(month);
 			}
 			else if (frag == "y")
 			{
@@ -936,7 +1112,7 @@ QString localeDateString(const int year, const int month, const int day, const i
 			}
 			else if (frag == "yyyy")
 			{
-				int dispyear = (year >= 0 ? year : -1 * year);
+				int dispyear = abs(year);
 				if (year <  0)
 				{
 					out += QLatin1Char('-');
@@ -950,8 +1126,6 @@ QString localeDateString(const int year, const int month, const int day, const i
 		{
 			out += fmt.at(i);
 		}
-
-
 	}
 
 	return out;
@@ -961,59 +1135,114 @@ QString localeDateString(const int year, const int month, const int day, const i
 //! limitations of qdatetime for large dates in the past.  see QDateTime::toString().
 QString localeDateString(const int year, const int month, const int day, const int dayOfWeek)
 {
-
 	// try the QDateTime first
 	QDate test(year, month, day);
 
 	// try to avoid QDate's non-astronomical time here, don't do BCE or year 0.
-	if (year > 0 && test.isValid() && !test.toString(Qt::LocaleDate).isEmpty())
+	#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+	if (year > 0 && test.isValid() && !test.toString(QLocale().dateFormat(QLocale::ShortFormat)).isEmpty())
 	{
-		return test.toString(Qt::LocaleDate);
+		return test.toString(QLocale().dateFormat(QLocale::ShortFormat));
 	}
+	#else
+	if (year > 0 && test.isValid() && !test.toString(Qt::DefaultLocaleShortDate).isEmpty())
+	{
+		return test.toString(Qt::DefaultLocaleShortDate);
+	}
+	#endif
 	else
 	{
 		return localeDateString(year,month,day,dayOfWeek,QLocale().dateFormat(QLocale::ShortFormat));
 	}
 }
 
+QString localeDiscoveryDateString(const QString& discovery)
+{
+	QString ddate = discovery; // YYYY
+	QStringList date = discovery.split("-");
+	if (date.count()==3) // YYYY-MM-DD
+		ddate = QString("%1 %2 %3").arg(QString::number(date.at(2).toInt()), StelLocaleMgr::longGenitiveMonthName(date.at(1).toInt()), date.at(0));
+	if (date.count()==2) // YYYY-MM
+		ddate = QString("%1 %2").arg(StelLocaleMgr::longMonthName(date.at(1).toInt()), date.at(0));
+
+	return ddate;
+}
+
+int getDayOfWeek(int year, int month, int day)
+{
+	double JD;
+	getJDFromDate(&JD, year, month, day, 0, 0, 0);
+	return getDayOfWeek(JD);
+}
 
 //! use QDateTime to get a Julian Date from the system's current time.
 //! this is an acceptable use of QDateTime because the system's current
 //! time is more than likely always going to be expressible by QDateTime.
 double getJDFromSystem()
 {
-	return qDateTimeToJd(QDateTime::currentDateTime().toUTC());
+	return qDateTimeToJd(QDateTime::currentDateTimeUtc());
 }
 
-double getJDFromBesselianEpoch(const float epoch)
+double getJDFromBesselianEpoch(const double epoch)
 {
 	return 2400000.5 + (15019.81352 + (epoch - 1900.0) * 365.242198781);
 }
 
+double getJDFromJulianEpoch(const double epoch)
+{
+	return 2451545.0 + (epoch - 2000.0) * 365.25;
+}
+
 double qTimeToJDFraction(const QTime& time)
 {
-	return (double)1./(24*60*60*1000)*QTime(0, 0, 0, 0).msecsTo(time)-0.5;
+	return static_cast<double>(1./(24*60*60*1000)*QTime(0, 0, 0, 0).msecsTo(time))-0.5;
 }
 
 QTime jdFractionToQTime(const double jd)
 {
-	double decHours = std::fmod(jd+0.5, 1.0);
-	int hours = (int)(decHours/0.041666666666666666666);
-	int mins = (int)((decHours-(hours*0.041666666666666666666))/0.00069444444444444444444);
-	return QTime::fromString(QString("%1.%2").arg(hours).arg(mins), "h.m");
+	double decHours = std::fmod(jd+0.5, 1.0) * 24.;
+	int hours =int(std::floor(decHours));
+	double decMins = (decHours-hours)*60.;
+	int mins = int(std::floor(decMins));
+	double decSec = (decMins-mins)*60.;
+	int sec = int(std::floor(decSec));
+	double decMsec = (decSec-sec)*1000.;
+	int ms=int(std::round(decMsec));
+
+	if (ms>=1000){
+		ms-=1000;
+		sec+=1;
+	}
+	if (sec>=60){
+		sec-=60;
+		mins+=1;
+	}
+	if (mins>=60){
+		mins-=60;
+		hours+=1;
+	}
+	if (hours >= 24)
+		qWarning() << "Hours exceed a full day!" << hours;
+	hours %= 24;
+
+	QTime tm=QTime(hours, mins, sec, ms);
+	if (!tm.isValid())
+		qWarning() << "Invalid QTime:" << hours << "/" << mins << "/" << sec << "/" << ms << "-->" << tm;
+	Q_ASSERT(tm.isValid());
+	return tm;
 }
 
 // UTC !
-bool getJDFromDate(double* newjd, const int y, const int m, const int d, const int h, const int min, const int s)
+bool getJDFromDate(double* newjd, const int y, const int m, const int d, const int h, const int min, const float s)
 {
 	static const long IGREG2 = 15+31L*(10+12L*1582);
-	double deltaTime = (h / 24.0) + (min / (24.0*60.0)) + (s / (24.0 * 60.0 * 60.0)) - 0.5;
+	double deltaTime = (h / 24.0) + (min / (24.0*60.0)) + (static_cast<double>(s) / (24.0 * 60.0 * 60.0)) - 0.5;
 	QDate test((y <= 0 ? y-1 : y), m, d);
 	// if QDate will oblige, do so.
-	// added hook for Julian calendar, because he has been removed from Qt5 --AW
+	// added hook for Julian calendar, because it has been removed from Qt5 --AW
 	if ( test.isValid() && y>1582)
 	{
-		double qdjd = (double)test.toJulianDay();
+		double qdjd = static_cast<double>(test.toJulianDay());
 		qdjd += deltaTime;
 		*newjd = qdjd;
 		return true;
@@ -1021,11 +1250,9 @@ bool getJDFromDate(double* newjd, const int y, const int m, const int d, const i
 	else
 	{
 		/*
-		 * Algorithm taken from "Numerical Recipes in c, 2nd Ed." (1992), pp. 11-12
+		 * Algorithm taken from "Numerical Recipes in C, 2nd Ed." (1992), pp. 11-12
 		 */
-		long ljul;
 		long jy, jm;
-		long laa, lbb, lcc, lee;
 
 		jy = y;
 		if (m > 2)
@@ -1038,42 +1265,41 @@ bool getJDFromDate(double* newjd, const int y, const int m, const int d, const i
 			jm = m + 13;
 		}
 
-		laa = 1461 * jy / 4;
+		long laa = 1461 * jy / 4;
 		if (jy < 0 && jy % 4)
 		{
 			--laa;
 		}
-		lbb = 306001 * jm / 10000;
-		ljul = laa + lbb + d + 1720995L;
+		long lbb = 306001 * jm / 10000;
+		long ljul = laa + lbb + d + 1720995L;
 
 		if (d + 31L*(m + 12L * y) >= IGREG2)
 		{
-			lcc = jy/100;
+			long lcc = jy/100;
 			if (jy < 0 && jy % 100)
 			{
 				--lcc;
 			}
-			lee = lcc/4;
+			long lee = lcc/4;
 			if (lcc < 0 && lcc % 4)
 			{
 				--lee;
 			}
 			ljul += 2 - lcc + lee;
 		}
-		double jd = (double)ljul;
+		double jd = static_cast<double>(ljul);
 		jd += deltaTime;
 		*newjd = jd;
 		return true;
 	}
-	return false;
 }
 
 double getJDFromDate_alg2(const int y, const int m, const int d, const int h, const int min, const int s)
 {
 	double extra = (100.0* y) + m - 190002.5;
 	double rjd = 367.0 * y;
-	rjd -= floor(7.0*(y+floor((m+9.0)/12.0))/4.0);
-	rjd += floor(275.0*m/9.0) ;
+	rjd -= std::floor(7.0*(y+std::floor((m+9.0)/12.0))/4.0);
+	rjd += std::floor(275.0*m/9.0) ;
 	rjd += d;
 	rjd += (h + (min + s/60.0)/60.)/24.0;
 	rjd += 1721013.5;
@@ -1094,14 +1320,11 @@ int numberOfDaysInMonthInYear(const int month, const int year)
 		case 10:
 		case 12:
 			return 31;
-			break;
 		case 4:
 		case 6:
 		case 9:
 		case 11:
 			return 30;
-			break;
-
 		case 2:
 			if ( year > 1582 )
 			{
@@ -1109,14 +1332,7 @@ int numberOfDaysInMonthInYear(const int month, const int year)
 				{
 					if ( year % 100 == 0 )
 					{
-						if ( year % 400 == 0 )
-						{
-							return 29;
-						}
-						else
-						{
-							return 28;
-						}
+						return ( year % 400 == 0 ? 29 : 28 );
 					}
 					else
 					{
@@ -1130,23 +1346,12 @@ int numberOfDaysInMonthInYear(const int month, const int year)
 			}
 			else
 			{
-				if ( year % 4 == 0 )
-				{
-					return 29;
-				}
-				else
-				{
-					return 28;
-				}
+				return ( year % 4 == 0 ? 29 : 28 );
 			}
-			break;
-
 		case 0:
 			return numberOfDaysInMonthInYear(12, year-1);
-			break;
 		case 13:
 			return numberOfDaysInMonthInYear(1, year+1);
-			break;
 		default:
 			break;
 	}
@@ -1157,24 +1362,34 @@ int numberOfDaysInMonthInYear(const int month, const int year)
 // return true if year is a leap year. Observes 1582 switch from Julian to Gregorian Calendar.
 bool isLeapYear(const int year)
 {
-	if (year>1582){
-		if (year % 400 == 0)
-			return true;
-		else if (year % 100 == 0)
-			return false;
-		else return (year % 4 == 0);
+	if (year>1582)
+	{
+		if (year % 100 == 0)
+			return (year % 400 == 0);
+		else
+			return (year % 4 == 0);
 	}
 	else
-		return (year % 4 == 0);
+		return (year % 4 == 0); // astronomical year counting: strictly every 4th year.
 }
 
 // Find day number for date in year.
 // Meeus, AA 2nd, 1998, ch.7 p.65
 int dayInYear(const int year, const int month, const int day)
 {
-	// set k to 1 (leap) or 2.
-	int k=(isLeapYear(year) ? 1:2);
-	return (int)(275*month/9) - k*(int)((month+9)/12) + day -30;
+	const int k=(isLeapYear(year) ? 1:2);
+	return static_cast<int>(275*month/9) - k*static_cast<int>((month+9)/12) + day -30;
+}
+
+// Find date from day number within year and the year.
+// Meeus, AA 2nd, 1998, ch.7 p.66
+Vec3i dateFromDayYear(const int day, const int year)
+{
+	const int k=(isLeapYear(year) ? 1:2);
+	int month = day<32 ? 1 : static_cast<int>(9.f*(k+day)/275.f+0.98f);
+
+	int monthDay = day - static_cast<int>(275.f*month/9.f) + k*static_cast<int>((month+9)/12.f) + 30;
+	return {year, month, monthDay};
 }
 
 // Return a fractional year like YYYY.ddddd. For negative years, the year number is of course decrease. E.g. -500.5 occurs in -501.
@@ -1183,7 +1398,6 @@ double yearFraction(const int year, const int month, const double day)
 	double d=dayInYear(year, month, 0)+day;
 	double daysInYear=( isLeapYear(year) ? 366.0 : 365.0);
 	return year+d/daysInYear;
-
 }
 
 //! given the submitted year/month/day hour:minute:second, try to
@@ -1194,40 +1408,47 @@ bool changeDateTimeForRollover(int oy, int om, int od, int oh, int omin, int os,
 {
 	bool change = false;
 
-	while ( os > 59 ) {
+	while ( os > 59 ) 
+	{
 		os -= 60;
 		omin += 1;
 		change = true;
 	}
-	while ( os < 0 ) {
+	while ( os < 0 ) 
+	{
 		os += 60;
 		omin -= 1;
 		change = true;
 	}
 
-	while (omin > 59 ) {
+	while (omin > 59 ) 
+	{
 		omin -= 60;
 		oh += 1;
 		change = true;
 	}
-	while (omin < 0 ) {
+	while (omin < 0 ) 
+	{
 		omin += 60;
 		oh -= 1;
 		change = true;
 	}
 
-	while ( oh > 23 ) {
+	while ( oh > 23 ) 
+	{
 		oh -= 24;
 		od += 1;
 		change = true;
 	}
-	while ( oh < 0 ) {
+	while ( oh < 0 ) 
+	{
 		oh += 24;
 		od -= 1;
 		change = true;
 	}
 
-	while ( od > numberOfDaysInMonthInYear(om, oy) ) {
+	while ( od > numberOfDaysInMonthInYear(om, oy) ) 
+	{
 		od -= numberOfDaysInMonthInYear(om, oy);
 		om++;
 		if ( om > 12 ) {
@@ -1236,7 +1457,8 @@ bool changeDateTimeForRollover(int oy, int om, int od, int oh, int omin, int os,
 		}
 		change = true;
 	}
-	while ( od < 1 ) {
+	while ( od < 1 ) 
+	{
 		od += numberOfDaysInMonthInYear(om-1,oy);
 		om--;
 		if ( om < 1 ) {
@@ -1246,24 +1468,28 @@ bool changeDateTimeForRollover(int oy, int om, int od, int oh, int omin, int os,
 		change = true;
 	}
 
-	while ( om > 12 ) {
+	while ( om > 12 ) 
+	{
 		om -= 12;
 		oy += 1;
 		change = true;
 	}
-	while ( om < 1 ) {
+	while ( om < 1 ) 
+	{
 		om += 12;
 		oy -= 1;
 		change = true;
 	}
 
 	// and the julian-gregorian epoch hole: round up to the 15th
-	if ( oy == 1582 && om == 10 && ( od > 4 && od < 15 ) ) {
+	if ( oy == 1582 && om == 10 && ( od > 4 && od < 15 ) ) 
+	{
 		od = 15;
 		change = true;
 	}
 
-	if ( change ) {
+	if ( change ) 
+	{
 		*ry = oy;
 		*rm = om;
 		*rd = od;
@@ -1276,21 +1502,31 @@ bool changeDateTimeForRollover(int oy, int om, int od, int oh, int omin, int os,
 
 void debugQVariantMap(const QVariant& m, const QString& indent, const QString& key)
 {
+	#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	QMetaType t = m.metaType();
+	if (t == QMetaType(QMetaType::QVariantMap))
+	#else
 	QVariant::Type t = m.type();
 	if (t == QVariant::Map)
+	#endif
 	{
 		qDebug() << indent + key + "(map):";
 		QList<QString> keys = m.toMap().keys();
-		qSort(keys);
-		foreach(QString k, keys)
+		std::sort(keys.begin(), keys.end());
+		for (auto &k : keys)
 		{
 			debugQVariantMap(m.toMap()[k], indent + "    ", k);
 		}
 	}
+	#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	else if (t == QMetaType(QMetaType::QVariantList))
+	#else
 	else if (t == QVariant::List)
+	#endif
 	{
 		qDebug() << indent + key + "(list):";
-		foreach(QVariant item, m.toList())
+		const QList<QVariant> mList=m.toList();
+		for (const auto& item : mList)
 		{
 			debugQVariantMap(item, indent + "    ");
 		}
@@ -1320,22 +1556,23 @@ double getJulianDayFromISO8601String(const QString& iso8601Date, bool* ok)
 bool getDateTimeFromISO8601String(const QString& iso8601Date, int* y, int* m, int* d, int* h, int* min, float* s)
 {
 	// Represents an ISO8601 complete date string.
-	QRegExp finalRe("^([+\\-]?\\d+)[:\\-](\\d\\d)[:\\-](\\d\\d)T(\\d?\\d):(\\d\\d):(\\d\\d(?:\\.\\d*)?)$");
-	if (finalRe.exactMatch(iso8601Date) && finalRe.captureCount()==6)
+	static const QRegularExpression finalRe("^([+\\-]?\\d+)[:\\-](\\d\\d)[:\\-](\\d\\d)T(\\d?\\d):(\\d\\d):(\\d\\d(?:\\.\\d*)?)$");
+	QRegularExpressionMatch match=finalRe.match(iso8601Date);
+	if (match.hasMatch() && finalRe.captureCount()==6)
 	{
 		bool error = false;
 		bool ok;
-		*y = finalRe.capturedTexts().at(1).toInt(&ok);
+		*y = match.captured(1).toInt(&ok);
 		error = error || !ok;
-		*m = finalRe.capturedTexts().at(2).toInt(&ok);
+		*m = match.captured(2).toInt(&ok);
 		error = error || !ok;
-		*d = finalRe.capturedTexts().at(3).toInt(&ok);
+		*d = match.captured(3).toInt(&ok);
 		error = error || !ok;
-		*h = finalRe.capturedTexts().at(4).toInt(&ok);
+		*h = match.captured(4).toInt(&ok);
 		error = error || !ok;
-		*min = finalRe.capturedTexts().at(5).toInt(&ok);
+		*min = match.captured(5).toInt(&ok);
 		error = error || !ok;
-		*s = finalRe.capturedTexts().at(6).toFloat(&ok);
+		*s = match.captured(6).toFloat(&ok);
 		error = error || !ok;
 		if (!error)
 			return true;
@@ -1343,25 +1580,357 @@ bool getDateTimeFromISO8601String(const QString& iso8601Date, int* y, int* m, in
 	return false;
 }
 
-// Calculate and getting sidereal period in days from semi-major axis
-double calculateSiderealPeriod(const double SemiMajorAxis)
+QString getHoursMinutesFromJulianDay(const double julianDay)
 {
-	// Calculate semi-major axis in meters
-	double a = AU*1000*SemiMajorAxis;
-	// Calculate orbital period in seconds
-	// Here 1.32712440018e20 is heliocentric gravitational constant
-	double period = 2*M_PI*std::sqrt(a*a*a/1.32712440018e20);
-	return period/86400; // return period in days
+	int hr, min, sec, millis;
+	getTimeFromJulianDay(julianDay, &hr, &min, &sec, &millis);
+	int m = qRound(min + sec/60.);
+	if (m==60)
+	{
+		hr += 1;
+		m = 0;
+	}
+	if (hr>=24)
+	{
+		hr -= 24;
+	}
+	return QString("%1:%2").arg(hr, 2, 10, QChar('0')).arg(m, 2, 10, QChar('0'));
 }
 
-
-QString hoursToHmsStr(const double hours)
+QString hoursToHmsStr(const double hours, const bool minutesOnly, const bool colonFormat)
 {
-	int h = (int)hours;
-	int m = (int)((qAbs(hours)-qAbs(double(h)))*60);
-	float s = (((qAbs(hours)-qAbs(double(h)))*60)-m)*60;
+	// Round once at the shown precision and then split, so a carry always reaches the
+	// minutes and hours, and keep the sign of values between -1h and 0.
+	if (minutesOnly)
+	{
+		const qint64 minutes = std::llround(qAbs(hours)*60.);
+		const QString sign = (hours<0. && minutes>0) ? "-" : "";
+		QString format=colonFormat ? "%1%2:%3" : "%1%2h%3m";
+		return QString(format).arg(sign).arg(minutes/60).arg(minutes%60, 2, 10, QChar('0'));
+	}
+	else
+	{
+		const qint64 tenths = std::llround(qAbs(hours)*36000.);
+		const QString sign = (hours<0. && tenths>0) ? "-" : "";
+		QString format=colonFormat ? "%1%2:%3:%4" : "%1%2h%3m%4s";
+		return QString(format).arg(sign).arg(tenths/36000).arg(tenths/600%60, 2, 10, QChar('0')).arg(static_cast<double>(tenths%600)/10., 4, 'f', 1, QChar('0'));
+	}
+}
 
-	return QString("%1h%2m%3s").arg(h).arg(m).arg(QString::number(s, 'f', 1));
+QString hoursToHmsNarration(const double hours, const bool minutesOnly, const bool colonFormat)
+{
+	Q_UNUSED(colonFormat)
+	const QString sHours=qc_("hours", "object narration");
+	const QString sMinutes=qc_("minutes", "object narration");
+	const QString sAndStr=qc_("and", "object narration");
+	const QString sSeconds=qc_("seconds", "object narration");
+
+	int h = static_cast<int>(hours);
+	double minutes = (qAbs(hours)-qAbs(double(h)))*60.;
+	if (minutesOnly)
+	{
+		int m = qRound(minutes);
+		if (m==60)
+		{
+			h += 1;
+			m = 0;
+		}
+		return QString("%1 %2, %3 %4 %5").arg(QString::number(h), sHours, sAndStr, QString::number(m), sMinutes);
+	}
+	else
+	{
+		int m = static_cast<int>(minutes);
+		float s = static_cast<float>((((qAbs(hours)-qAbs(double(h)))*60.)-m)*60.);
+		if (s>59.9f)
+		{
+			m += 1;
+			s = 0.f;
+		}
+		if (m==60)
+		{
+			h += 1;
+			m = 0;
+		}
+		return QString("%1 %2, %3 %4, %5 %6 %7").arg(QString::number(h), sHours, QString::number(m), sMinutes, sAndStr, narrateDecimal(s, 1), sSeconds);
+	}
+}
+
+QString hoursToHmsStr(const float hours, const bool minutesOnly, const bool colonFormat)
+{
+	return hoursToHmsStr(static_cast<double>(hours), minutesOnly, colonFormat);
+}
+
+QString hoursToHmsNarration(const float hours, const bool minutesOnly, const bool colonFormat)
+{
+	return hoursToHmsNarration(static_cast<double>(hours), minutesOnly, colonFormat);
+}
+
+/*
+QString hoursToNarration(const double hours, const bool minutesOnly)
+{
+	QString format;
+	int h = static_cast<int>(hours);
+	double minutes = (qAbs(hours)-qAbs(double(h)))*60.;
+	if (minutesOnly)
+	{
+		int m = qRound(minutes);
+		if (m==60)
+		{
+			h += 1;
+			m = 0;
+		}
+		if (h>0)
+			format=qc_("%1 hours and %2 minutes", "object narration");
+		else
+			format=qc_("%2 minutes", "object narration");
+
+		return QString(format).arg(QString::number(h), QString::number(m));
+	}
+	else
+	{
+		int m = static_cast<int>(minutes);
+		float s = static_cast<float>((((qAbs(hours)-qAbs(double(h)))*60.)-m)*60.);
+		if (s>59.9f)
+		{
+			m += 1;
+			s = 0.f;
+		}
+		if (m==60)
+		{
+			h += 1;
+			m = 0;
+		}
+		if (h>0)
+		{
+			format=qc_("%1 hours, %2 minutes and %3 seconds", "object narration");
+			return QString(format).arg(QString::number(h), QString::number(int(m)), QString::number(s,'f', 1));
+		}
+		else if (m>0)
+		{
+			format=qc_("%1 minutes and %2 seconds", "object narration");
+			return QString(format).arg(QString::number(int(m)), QString::number(s,'f', 1));
+		}
+		else
+		{
+			format=qc_("%1 seconds", "object narration");
+			return QString(format).arg(QString::number(s,'f', 1));
+		}
+	}
+}
+
+QString hoursToNarration(const float hours, const bool minutesOnly)
+{
+	return hoursToHmsStr(static_cast<double>(hours), minutesOnly);
+}
+*/
+
+QString narrateDecimal(double num, int decimals)
+{
+	QString numStr=QString::number(fabs(num), 'f', decimals);
+	QString lang=StelApp::getInstance().getLocaleMgr().getAppLanguage();
+	if (lang=="de") // TODO: Which other languages use comma or other non-C-locale formulation when speaking?
+		numStr=numStr.replace('.', ',');
+	if (num<0.)
+		numStr.prepend(q_("minus") + " ");
+	return numStr;
+}
+
+namespace
+{
+//! Width of a single UTF-16 code unit in columns of half an em.
+//! CJK ideographs, kana, hangul and full-width forms are about twice as wide as Latin
+//! characters, so a 52-column line of CJK text is as wide as a 104-character Latin line.
+int glyphColumns(const QChar c)
+{
+	const ushort u = static_cast<ushort>(c.unicode());
+	if (u < 0x1100) // Latin, Greek, Cyrillic, Hebrew, Arabic, ...
+		return 1;
+	if ((u <= 0x115F) ||                // Hangul Jamo
+	    (u >= 0x2E80 && u <= 0xA4CF) || // CJK radicals, Kana, CJK ideographs, Yi
+	    (u >= 0xAC00 && u <= 0xD7A3) || // Hangul syllables
+	    (u >= 0xF900 && u <= 0xFAFF) || // CJK compatibility ideographs
+	    (u >= 0xFE30 && u <= 0xFE6F) || // CJK compatibility forms
+	    (u >= 0xFF00 && u <= 0xFF60) || // Full-width forms
+	    (u >= 0xFFE0 && u <= 0xFFE6))
+		return 2;
+	return 1;
+}
+
+//! @return the width of @p text in columns. For space-separated scripts this is identical
+//! to QString::length(), which keeps the line breaking of those scripts unchanged.
+int textColumns(const QString& text)
+{
+	int columns = 0;
+	for (const QChar c : text)
+		columns += glyphColumns(c);
+	return columns;
+}
+
+//! @return true if @p text contains characters of a script which is written without spaces.
+bool containsWideGlyphs(const QString& text)
+{
+	for (const QChar c : text)
+	{
+		if (glyphColumns(c) > 1)
+			return true;
+	}
+	return false;
+}
+
+//! @return true if @p c must not start a line (CJK line breaking rules).
+bool forbiddenAtLineStart(const QChar c)
+{
+	switch (c.unicode())
+	{
+		case 0x2014: case 0x201D: case 0x2026: case 0x3001: case 0x3002: case 0x3009: case 0x300B:
+		case 0x300D: case 0x300F: case 0x3011: case 0x3015: case 0x3019:
+		case 0x301B: case 0x301F: case 0xFF01: case 0xFF09: case 0xFF0C:
+		case 0xFF0E: case 0xFF1A: case 0xFF1B: case 0xFF1F:
+			return true;
+		default:
+			return false;
+	}
+}
+
+//! @return true if @p c must not end a line (CJK line breaking rules).
+bool forbiddenAtLineEnd(const QChar c)
+{
+	switch (c.unicode())
+	{
+		case 0x2018: case 0x201C: case 0x3008: case 0x300A: case 0x300C:
+		case 0x300E: case 0x3010: case 0x3014: case 0x3018: case 0x301A:
+		case 0x301D: case 0xFF08:
+			return true;
+		default:
+			return false;
+	}
+}
+
+//! @return true if @p c is a punctuation mark which is normally written twice in CJK typography
+//! (em dash, ellipsis, exclamation and question mark), so that the two marks must not be
+//! separated by a line break.
+bool writtenInPairs(const QChar c)
+{
+	switch (c.unicode())
+	{
+		case 0x2014: // em dash, doubled in CJK text
+		case 0x2026: // horizontal ellipsis, doubled in CJK text
+		case 0xFF01: // fullwidth exclamation mark
+		case 0xFF1F: // fullwidth question mark
+			return true;
+		default:
+			return false;
+	}
+}
+
+//! Insert line breaks into a token which is longer than @p limit and contains wide glyphs.
+//! HTML tags and entities are copied verbatim and are never split.
+//! @param lastLineColumns receives the width of the last, unterminated line.
+QString breakWideToken(const QString& token, const int limit, int& lastLineColumns)
+{
+	const QLatin1String br("<br />");
+	QString out;
+	out.reserve(token.size() + 16);
+	int columns = 0;
+	int previousPosition = -1; // position of the last visible character in @p out
+	int previousColumns = 0;
+	QChar previousChar; // last visible character, markup does not update it
+	bool previousIsOpening = false;
+
+	for (int i = 0; i < token.size(); ++i)
+	{
+		const QChar c = token.at(i);
+		if (c == QLatin1Char('<') || c == QLatin1Char('&'))
+		{
+			const QChar terminator = (c == QLatin1Char('<')) ? QLatin1Char('>') : QLatin1Char(';');
+			int end = i + 1;
+			while (end < token.size() && token.at(end) != terminator && end - i < 32)
+				++end;
+			if (end < token.size()) // complete markup: copy verbatim, it takes no columns
+			{
+				for (int k = i; k <= end; ++k)
+					out.append(token.at(k));
+				i = end;
+				continue;
+			}
+		}
+
+		const int w = glyphColumns(c);
+		// Do not split a pair of dashes or ellipsis dots between its two characters.
+		const bool splitsPair = (c == previousChar) && writtenInPairs(c);
+		// A surrogate pair encodes one character (emoji and other astral characters), so a line
+		// break must never fall between its two halves. Both halves count one column each, which
+		// matches the width such a character occupies on screen.
+		const bool splitsSurrogatePair = c.isLowSurrogate() && previousChar.isHighSurrogate();
+		if (columns > 0 && columns + w > limit && !forbiddenAtLineStart(c) && !splitsPair && !splitsSurrogatePair)
+		{
+			// Do not leave an opening bracket or quote at the end of a line.
+			if (previousIsOpening)
+			{
+				out.insert(previousPosition, br);
+				columns = previousColumns;
+			}
+			else
+			{
+				out.append(br);
+				columns = 0;
+			}
+		}
+
+		previousPosition = out.size();
+		previousColumns = w;
+		previousChar = c;
+		previousIsOpening = forbiddenAtLineEnd(c);
+		out.append(c);
+		columns += w;
+	}
+	lastLineColumns = columns;
+	return out;
+}
+} // namespace
+
+//! Insert explicit line breaks, see the description in StelUtils.hpp
+QString wrapText(const QString& s, const int limit)
+{
+	//static const QString LRM{"\u200e"}; // left-to-right mark: zero-width char
+	//static const QString RLM{"\u200f"}; // right-to-left mark: right to left zero-width non-Arabic char
+	static const QString ZWS{"\u200b"}; // zero-width space (we use them to combine cultural label groups)
+
+	QString result = "";
+	if (textColumns(s)<=limit)
+		result = s;
+	else
+	{
+		int lastLineColumns = 0; // columns already used on the current output line
+		const QStringList data = s.contains(ZWS) ? s.split(ZWS) : s.split(QLatin1Char(' '));
+		for (int i = 0; i<data.size(); i++)
+		{
+			const QString token = data.at(i);
+			const int columns = textColumns(token);
+			if (containsWideGlyphs(token) && columns>limit)
+			{
+				// Text in CJK scripts has no spaces to break at, so the token itself must be split.
+				// Note that the break positions below are computed on the visible text only, i.e.
+				// HTML markup does not consume any columns.
+				if (!result.isEmpty())
+					result.append(QLatin1String("<br />"));
+				result.append(breakWideToken(token, limit, lastLineColumns));
+				lastLineColumns += 1; // account for the implied separator
+			}
+			else if (lastLineColumns + 1 + columns >= limit)
+			{
+				result.append(QLatin1String("<br />")).append(token);
+				lastLineColumns = 0;
+			}
+			else
+			{
+				result.append(QLatin1Char(' ')).append(token);
+				lastLineColumns += 1 + columns;
+			}
+		}
+	}
+
+	return result;
 }
 
 /* /////////////////// DELTA T VARIANTS
@@ -1371,7 +1940,7 @@ QString hoursToHmsStr(const double hours)
 //  1820.0=1820-jan-0.5=2385800.0
 //  1810.0=1810-jan-0.5=2382148.0
 //  1800.0=1800-jan-0.5=2378496.0
-//  1735.0=1735-jan-0.5=2354755.0
+//  1735.0=1735-jan-0.5=2354756.0
 //  1625.0=1625-jan-0.5=2314579.0
 //
 // Up to V0.15.1, if the requested year was outside validity range, we returned zero or some useless value.
@@ -1384,7 +1953,7 @@ double getDeltaTwithoutCorrection(const double jDay)
 	return 0.;
 }
 
-// Implementation of algorithm by Espenak & Meeus (2006) for DeltaT computation
+// Implementation of algorithm by Espenak & Meeus (2006) and Espenak (2014) for DeltaT computation
 double getDeltaTByEspenakMeeus(const double jDay)
 {
 	int year, month, day;	
@@ -1393,9 +1962,12 @@ double getDeltaTByEspenakMeeus(const double jDay)
 	// Note: the method here is adapted from
 	// "Five Millennium Canon of Solar Eclipses" [Espenak and Meeus, 2006]
 	// A summary is described here:
-	// http://eclipse.gsfc.nasa.gov/SEhelp/deltatpoly2004.html
+	// https://eclipse.gsfc.nasa.gov/SEhelp/deltatpoly2004.html
+	// And updated version:
+	// "Thousand Year Canon of Solar Eclipses 1501 to 2500" [Espenak, 2014]
+	// https://eclipsewise.com/help/deltatpoly2014.html
 
-	double y = year+((month-1)*30.5+day/31.*30.5)/366;
+	double y = yearFraction(year, month, day);
 
 	// set the default value for Delta T
 	double u = (y-1820)/100.;
@@ -1477,19 +2049,148 @@ double getDeltaTByEspenakMeeus(const double jDay)
 		//r = (63.86 + 0.3345 * t - 0.060374 * std::pow(t,2) + 0.0017275 * std::pow(t,3) + 0.000651814 * std::pow(t,4) + 0.00002373599 * std::pow(t,5));
 		r = ((((0.00002373599*t + 0.000651814)*t + 0.0017275)*t - 0.060374)*t + 0.3345)*t +63.86;
 	}
-	else if (y < 2050)
+	else if (y < 2015)
 	{
-		double t = y - 2000;
-		//r = (62.92 + 0.32217 * t + 0.005589 * std::pow(t,2));
-		r = (0.005589*t +0.32217)*t + 62.92;
+		double t = y - 2005;
+		r = 0.2930*t +64.69;
 	}
-	else if (y < 2150)
+	else if (y < 3000)
 	{
-		//r = (-20 + 32 * std::pow((y-1820)/100,2) - 0.5628 * (2150 - y));
-		// r has been precomputed before, just add the term patching the discontinuity
-		r -= 0.5628*(2150.0-y);
+		double t = y - 2015;
+		r = (0.0039755*t + 0.3645)*t +67.62;
+		// r = 4283.78 at year 3000
+	}
+	else if (y < 3100)
+	{
+		// Default value for Delta T gives r = 4435.68 at year 3000
+		// and r = 5222.88 at year 3100
+		// We introduce a simple method to patch the discontinuity
+		r = 4283.78+(y-3000)*9.391;
 	}
 
+	return r;
+}
+
+// Values in second for interpolation table 2015..2033.
+static const double IERSDeltaTTable[] = { 67.64, 68.10, 68.59, 68.97, 69.22, 69.36, 69.36, 69.29, 69.20, // observed values for 2015-2023
+ 69.11, 69.04, 69.05, 69.14, 69.34, 69.63, 69.97, 70.32, 70.62, 70.98}; // predicted values for 2024-2033
+// Implementation of algorithm by Espenak & Meeus (2006, 2014) with interpolation and modified formula for 2015-2050
+double getDeltaTByEspenakMeeusModified(const double jDay)
+{
+	int year, month, day;	
+	getDateFromJulianDay(jDay, &year, &month, &day);
+
+	// Note: the method here is adapted from
+	// "Five Millennium Canon of Solar Eclipses" [Espenak and Meeus, 2006]
+	// A summary is described here:
+	// https://eclipse.gsfc.nasa.gov/SEhelp/deltatpoly2004.html
+	// And updated version:
+	// "Thousand Year Canon of Solar Eclipses 1501 to 2500" [Espenak, 2014]
+	// https://eclipsewise.com/help/deltatpoly2014.html
+
+	double y = yearFraction(year, month, day);
+
+	// set the default value for Delta T
+	double u = (y-1820)/100.;
+	double r = (-20 + 32 * u * u);
+
+	if (y < -500)
+	{
+		// values are equal to defaults!
+	}
+	else if (y < 500)
+	{
+		u = y/100;
+		r = (((((0.0090316521*u + 0.022174192)*u - 0.1798452)*u - 5.952053)*u + 33.78311)*u -1014.41)*u +10583.6;
+	}
+	else if (y < 1600)
+	{
+		u = (y-1000)/100;
+		r = (((((0.0083572073*u - 0.005050998)*u -0.8503463)*u +0.319781)*u + 71.23472)*u -556.01)*u + 1574.2;
+	}
+	else if (y < 1700)
+	{
+		double t = y - 1600;
+		r = ((t/7129.0 - 0.01532)*t - 0.9808)*t +120.0;
+	}
+	else if (y < 1800)
+	{
+		double t = y - 1700;
+		r = (((-t/1174000.0 + 0.00013336)*t - 0.0059285)*t + 0.1603)*t +8.83;
+	}
+	else if (y < 1860)
+	{
+		double t = y - 1800;
+		r = ((((((.000000000875*t -.0000001699)*t + 0.0000121272)*t - 0.00037436)*t + 0.0041116)*t + 0.0068612)*t - 0.332447)*t +13.72;
+	}
+	else if (y < 1900)
+	{
+		double t = y - 1860;
+		r = ((((t/233174.0 -0.0004473624)*t + 0.01680668)*t - 0.251754)*t + 0.5737)*t + 7.62;
+	}
+	else if (y < 1920)
+	{
+		double t = y - 1900;
+		r = (((-0.000197*t + 0.0061966)*t - 0.0598939)*t + 1.494119)*t -2.79;
+	}
+	else if (y < 1941)
+	{
+		double t = y - 1920;
+		r = ((0.0020936*t - 0.076100)*t+ 0.84493)*t +21.20;
+	}
+	else if (y < 1961)
+	{
+		double t = y - 1950;
+		r = ((t/2547.0 -1.0/233.0)*t + 0.407)*t +29.07;
+	}
+	else if (y < 1986)
+	{
+		double t = y - 1975;
+		r = ((-t/718.0 -1/260.0)*t + 1.067)*t +45.45;
+	}
+	else if (y < 2005)
+	{
+		double t = y - 2000;
+		r = ((((0.00002373599*t + 0.000651814)*t + 0.0017275)*t - 0.060374)*t + 0.3345)*t +63.86;
+	}
+	else if (y < 2015)
+	{
+		double t = y - 2005;
+		r = 0.2930*t +64.69;
+	}
+	// WB: Interpolation from IERS's DeltaT values between 2015-2023, including predicted values between 2024-2033
+	// Data: https://maia.usno.navy.mil/ser7/deltat.data & https://maia.usno.navy.mil/ser7/deltat.preds
+	else if (y < 2033)
+	{
+		double yeardec = yearFraction(year, month, day);
+		int pos = (year-2015);
+		r = IERSDeltaTTable[pos]+(yeardec-(pos+2015))*(IERSDeltaTTable[pos+1]-IERSDeltaTTable[pos]);
+	}
+	// WB: Formula to connect final predicted year and 2050
+	// 85 is the predicted deltaT for 2050 (Espenak)
+	// It looks more likely that this value is too high
+	// But we will follow it for now until we have a better model
+	// Last updated: 2023 Sep 9
+	else if (y < 2050)
+	{
+		double finalPredictedYear = 2033.0;
+		double finalPredictedDeltaT = 70.98;
+		double t = y - finalPredictedYear;
+		r = finalPredictedDeltaT + (85.-finalPredictedDeltaT) * t/(2050.-finalPredictedYear);
+	}
+	else if (y < 3000)
+	{
+		double t = y - 2015;
+		r = (0.0039755*t + 0.3645)*t +67.62;
+		// r = 4283.78 at year 3000
+	}
+	else if (y < 3100)
+	{
+		// Default value for Delta T gives r = 4435.68 at year 3000
+		// and r = 5222.88 at year 3100
+		// We introduce a simple method to patch the discontinuity
+		r = 4283.78+(y-3000)*9.391;
+	}
 	return r;
 }
 
@@ -1547,7 +2248,7 @@ double getDeltaTByStephenson1978(const double jDay)
 // Implementation of algorithm by Stephenson (1997) for DeltaT computation
 double getDeltaTByStephenson1997(const double jDay)
 {
-	double u=(jDay-2354755.0)/36525.0; // (1735-jan-0.5)
+	double u=(jDay-2354756.0)/36525.0; // (1735-jan-0.5)
 	return -20.0 + 35.0*u*u;
 }
 
@@ -1578,7 +2279,7 @@ double getDeltaTByStephensonMorrison1984(const double jDay)
 	// Limited years!
 	year=qBound(-391, year, 1600);
 
-	double u = (getDecYear(year, month, day)-1800)/100;
+	double u = (yearFraction(year, month, day)-1800)/100;
 
 	if (-391 < year && year <= 948)
 		deltaT = (44.3*u +320.0)*u +1360.0;
@@ -1598,31 +2299,27 @@ double getDeltaTByStephensonMorrison1995(const double jDay)
 // Implementation of algorithm by Stephenson & Houlden (1986) for DeltaT computation
 double getDeltaTByStephensonHoulden(const double jDay)
 {
-	// TODO FIXME: GZ 2016-12: WHAT IS THIS?? Stephenson-Houlden 1986 has a different Formula!!
-//	int year, month, day;
-//	double u;
-//	double deltaT = 0.;
-//	getDateFromJulianDay(jDay, &year, &month, &day);
+	int year, month, day;
+	double u, deltaT = 0.;
+	getDateFromJulianDay(jDay, &year, &month, &day);
 
-//	double yeardec=getDecYear(year, month, day);
-//	// Limited years!?
-//	year=qBound(-600, year, 1600);
+	if (year <= 948)
+	{
+		//u = (year-948)/100;
+		u = (yearFraction(year, month, day)-948)/100;
+		deltaT = (46.5*u -405.0)*u +1830.0;
+	}
+	if (948 < year && year <= 1600)
+	{
+		//u = (year-1850)/100;
+		u = (yearFraction(year, month, day)-1850)/100;
+		deltaT = 22.5*u*u;
+	}
 
-//	if (year <= 948)
-//	{
-//		u = (yeardec-948)/100;
-//		deltaT = (46.5*u -405.0)*u + 1830.0;
-//	}
-//	if (948 < year && year <= 1600)
-//	{
-//		u = (yeardec-1850)/100;
-//		deltaT = 22.5*u*u;
-//	}
-//	return deltaT;
-// This formula found in the cited book, page (ii), formula (1).
-	double T=(jDay-2415020.0)/36525; // centuries from J1900.0
-
-	return (36.79*T+35.06)*T+4.87;
+	return deltaT;
+	// This formula found in the cited book, page (ii), formula (1).
+	//double T=(jDay-2415020.0)/36525; // centuries from J1900.0
+	//return (36.79*T+35.06)*T+4.87;
 }
 
 // Implementation of algorithm by Espenak (1987, 1989) for DeltaT computation
@@ -1657,13 +2354,15 @@ double getDeltaTByChaprontTouze(const double jDay)
 	getDateFromJulianDay(jDay, &year, &month, &day);
 
 	// Limited years!
-	year=qBound(-391, year, 1600);
+	if (year < -391 || year > 1600)
+		return deltaT;
+	//year=qBound(-391, year, 1600);
 
 	double u=(jDay-2451545.0)/36525.0; // (2000-jan-1.5)
 
 	if (-391 < year && year <= 948)
 		deltaT = (42.4*u +495.0)*u + 2177.0;
-	if (948 < year && year <= 1600)
+	if (948 < year) // && year <= 1600)
 		deltaT = (23.6*u +100.0)*u + 102.0;
 
 	return deltaT;
@@ -1671,7 +2370,8 @@ double getDeltaTByChaprontTouze(const double jDay)
 
 // Implementation of algorithm by JPL Horizons for DeltaT computation
 double getDeltaTByJPLHorizons(const double jDay)
-{ // FIXME: It does not make sense to have zeros after 1620 in a JPL Horizons compatible implementation!
+{ 
+	// FIXME: It does not make sense to have zeros after 1620 in a JPL Horizons compatible implementation!
 	int year, month, day;
 	double u;
 	double deltaT = 0.;
@@ -1740,7 +2440,7 @@ double getDeltaTByChaprontMeeus(const double jDay)
 	//        deltaT= (((((((( 58353.42*u19 -232424.66)*u19 +372919.88)*u19 - 303191.19)*u19 + 124906.15)*u19 - 18756.33)*u19 - 2637.80)*u19 + 815.20)*u19 + 87.24)*u19 - 2.44;
 	else if (year <2000)
 	{
-		double yeardec=getDecYear(year, month, day);
+		double yeardec=yearFraction(year, month, day);
 		int pos=(year-1620)/2; // this is a deliberate integer division! 2->1, 3->1, 4->2, 5->2 etc.
 		deltaT= MeeusDeltaTTable[pos]+ (yeardec-(2*pos+1620))*0.5  *(MeeusDeltaTTable[pos+1]-MeeusDeltaTTable[pos]);
 		deltaT /= 10.0;
@@ -1759,31 +2459,48 @@ double getDeltaTByChaprontMeeus(const double jDay)
 double getDeltaTByMontenbruckPfleger(const double jDay)
 {
 	double deltaT = 0.;
-
-	const double T=(jDay-2451545)/36525;
+	const double T=(jDay-2451545.)/36525.;
 	double t;
-	if (jDay<2387627.5) // 1825-01-01 0:00 ...
+	if (jDay<2387627.5 || jDay >=2453736.5) // ...1825-01-01 0:00 or 2006-01-01 0:00...
 		deltaT=0.0;
-	else if (jDay < 2396758.5) { // 1850-01-01 0:00
+	else if (jDay < 2396758.5) // 1850-01-01 0:00
+	{
 		t=T+1.75;
 		deltaT=(( -572.3*t+413.9)*t  -80.8)*t +10.4;
-	} else if (jDay < 2405889.5) { // 1875-01-01 0:00
+	}
+	else if (jDay < 2405889.5) // 1875-01-01 0:00
+	{
 		t=T+1.50;
 		deltaT=((   18.8*t-358.4)*t  +46.3)*t + 6.6;
-	} else if (jDay < 2415020.5) { // 1900-01-01 0:00
+	}
+	else if (jDay < 2415020.5) // 1900-01-01 0:00
+	{
 		t=T+1.25;
 		deltaT=((  867.4*t-166.2)*t  -10.8)*t - 3.9;
-	} else if (jDay < 2424151.5) { // 1925-01-01 0:00
+	}
+	else if (jDay < 2424151.5) // 1925-01-01 0:00
+	{
 		t=T+1.00;
 		deltaT=((-1467.4*t+327.5)*t +114.1)*t - 2.6;
-	} else if (jDay < 2433282.5) { // 1950-01-01 0:00
+	}
+	else if (jDay < 2433282.5) // 1950-01-01 0:00
+	{
 		t=T+0.75;
 		deltaT=((  483.4*t - 8.2)*t  - 6.3)*t +24.2;
-	} else if (jDay < 2442413.5) { // 1975-01-01 0:00
+	}
+	else if (jDay < 2442413.5) // 1975-01-01 0:00
+	{
 		t=T+0.50;
 		deltaT=((  550.7*t - 3.8)*t  +32.5)*t +29.3;
-	} else if (jDay < 2453736.5) { // 2006-01-01 0:00
+	}
+	else if (jDay < 2451545.5) // 2000-01-01 0:00
+	{
 		t=T+0.25;
+		deltaT=(( 1516.7*t-570.5)*t +130.5)*t +45.3;
+	}
+	else if (jDay < 2453736.5) // 2006-01-01 0:00 [extrapolation from 2000]
+	{
+		t=T+0.5;
 		deltaT=(( 1516.7*t-570.5)*t +130.5)*t +45.3;
 	}
 
@@ -1796,15 +2513,12 @@ double getDeltaTByMeeusSimons(const double jDay)
 {
 	int year, month, day;
 	double u;	
-	double deltaT = 0.;
+	double deltaT = 0.0;
 	getDateFromJulianDay(jDay, &year, &month, &day);
-
-	//double yeardec=year+((month-1)*30.5+day/31*30.5)/366;
-	//double ub = (yeardec-2000)/100;
 	const double ub=(jDay-2451545.0)/36525.0; // (2000-jan-1.5)
 
-	if (year <1620)
-		deltaT=0.0;
+	if (year<1620)
+		deltaT = 0.0;
 	else if (year < 1690)
 	{
 		u = 3.45 + ub;
@@ -1849,9 +2563,10 @@ double getDeltaTByMeeusSimons(const double jDay)
 	return deltaT;
 }
 
-// Implementation of algorithm by Reingold & Dershowitz (Cal. Calc. 1997, 2001, 2007, Cal. Tab. 2002) for DeltaT computation.
+// Implementation of algorithm by Reingold & Dershowitz (Cal. Calc. 1997, 2001, 2007, 2018, Cal. Tab. 2002) for DeltaT computation.
 // Created as yet another multi-segment polynomial fit through the table in Meeus: Astronomical Algorithms (1991).
 // Note that only the Third edition (2007) adds the 1700-1799 term.
+// Note that only the ultimate edition (2018) adds the -500..1699 and 2006..2150 terms.
 // More efficient reimplementation with stricter adherence to the source.
 double getDeltaTByReingoldDershowitz(const double jDay)
 {
@@ -1859,44 +2574,70 @@ double getDeltaTByReingoldDershowitz(const double jDay)
 	getDateFromJulianDay(jDay, &year, &month, &day);
 	// R&D don't use a float-fraction year, but explicitly only the integer year! And R&D use a proleptic Gregorian year before 1582.
 	// We cannot do that, but the difference is negligible.
-	// FIXME: why are displayed values so far off the computed values? It seems currently broken!
 	double deltaT=0.0; // If it returns 0, there is a bug!
 
-	if ((year >= 2019) || (year < 1620))
+	if ((year>= 2051) && (year <= 2150))
 	{
-		double jdYear_0; getJDFromDate(&jdYear_0, year, 1, 1, 0, 0, 0);
-		double jd1810_0; getJDFromDate(&jd1810_0, 1810, 1, 1, 0, 0, 0);
-		double x = (jdYear_0-jd1810_0+0.5);
-		deltaT = x*x/41048480.0 - 15.0;
+		// [2051..2150]
+		const double x = (year-1820)/100.;
+		deltaT = -20 + 32*x*x + 0.5628*(2150-year);
 	}
-	else if (year >= 1988)
+	else if ((year >= 1987) && (year <= 2050))
 	{
-		deltaT = year-1933.0;
-	}
-	else if (year >= 1800)
-	{
-		double jd1900_0; getJDFromDate(&jd1900_0, 1900, 1, 1, 0, 0, 0);
-		double jdYear_5; getJDFromDate(&jdYear_5, year, 7, 1, 0, 0, 0);
-		double c = (jdYear_5-jd1900_0) * (1/36525.0);
-		if (year >= 1900)
+		const int y2000 = year-2000;
+		if (year>=2006) // [2006..2050]
 		{
-			deltaT = (((((((-0.212591*c +0.677066)*c -0.861938)*c +0.553040)*c -0.181133)*c +0.025184)*c +0.000297)*c -0.00002) * 86400.0;
+			deltaT = ((0.005589*y2000 + 0.32217)*y2000 + 62.92);
 		}
-		else //if (year >= 1800)
+		else  // [1987..2005]
 		{
-			deltaT = ((((((((((2.043794*c +11.636204)*c +28.316289)*c +38.291999)*c +31.332267)*c +15.845535)*c +4.867575)*c +0.865736)*c +0.083563)*c +0.003844)*c -0.000009) * 86400.0;
+			deltaT = (((((0.00002373599*y2000 + 0.000651814)*y2000 + 0.0017275)*y2000 - 0.060374)*y2000 + 0.3345)*y2000 + 63.86);
 		}
 	}
-	else if (year >= 1700)
-	{ // This term was added in the third edition (2007), its omission was a fault of the authors!
-		double yDiff1700 = year-1700.0;
-		deltaT = ((-0.0000266484*yDiff1700 +0.003336121)*yDiff1700 - 0.005092142)*yDiff1700 + 8.118780842;
-	}
-	else if (year >= 1620)
+	else if ((year >= 1800) && (year <= 1986))
 	{
-		double yDiff1600 = year-1600.0;
-		deltaT = (0.0219167*yDiff1600 -4.0675)*yDiff1600 +196.58333;
+		const double c = (getFixedFromGregorian(year, 7, 1)-getFixedFromGregorian(1900, 1, 1))/36525.;
+		if (year >= 1900) // [1900..1986]
+		{
+			deltaT = ((((((-0.212591*c + 0.677066)*c - 0.861938)*c + 0.553040)*c - 0.181133)*c + 0.025184)*c + 0.000297)*c - 0.00002;
+		}
+		else    // [1800..1899]
+		{
+			deltaT = (((((((((2.043794*c + 11.636204)*c + 28.316289)*c + 38.291999)*c + 31.332267)*c + 15.845535)*c + 4.867575)*c + 0.865736)*c + 0.083563)*c + 0.003844)*c - 0.000009;
+		}
+		deltaT *= 86400.; // convert to seconds
 	}
+	else if ((year>=1700) && (year<=1799))
+	{
+		// [1700..1799]
+		const int y1700 = year-1700;
+		deltaT = (((-0.0000266484*y1700 + 0.003336121)*y1700 - 0.005092142)*y1700 + 8.118780842);
+	}
+	else if ((year>=1600) && (year<=1699))
+	{
+		// [1600..1699]
+		const int y1600 = year-1600;
+		deltaT = (((0.000140272128*y1600 - 0.01532)*y1600 - 0.9808)*y1600 + 120.);
+	}
+	else if ((year>=500) && (year<=1599))
+	{
+		// [500..1599]
+		const double y1000 = (year-1000)/100.;
+		deltaT = ((((((0.0083572073*y1000 - 0.005050998)*y1000 - 0.8503463)*y1000 + 0.319781)*y1000 + 71.23472)*y1000 - 556.01)*y1000 + 1574.2);
+	}
+	else if ((year>-500) && (year<500))
+	{
+		// (-500..500)
+		const double y0 = year/100.;
+		deltaT = ((((((0.0090316521*y0 + 0.022174192)*y0 - 0.1798452)*y0 - 5.952053)*y0 + 33.78311)*y0 - 1014.41)*y0 + 10583.6);
+	}
+	else
+	{
+		// otherwise
+		const double x = (year-1820)/100.;
+		deltaT = (-20 + 32*x*x);
+	}
+
 	return deltaT;
 }
 
@@ -1905,7 +2646,6 @@ double getDeltaTByBanjevic(const double jDay)
 {
 	int year, month, day;
 	getDateFromJulianDay(jDay, &year, &month, &day);
-
 	double u, c;
 
 	// Limited years!
@@ -1931,11 +2671,22 @@ double getDeltaTByIslamSadiqQureshi(const double jDay)
 	int year, month, day;
 	getDateFromJulianDay(jDay, &year, &month, &day);
 	double deltaT; // Return deltaT for the edge year outside valid range.
-	double u;
-	const double ub=(jDay-2454101.0)/36525.0; // (2007-jan-0.5)
+	double u, ub;
 
-	// Limited years!
-	year=qBound(1620, year, 2007);
+	// Limited years: Apply border values!
+	//year=qBound(1620, year, 2007);
+	if (year<1620)
+	{
+		const double j1620=qDateTimeToJd(QDateTime(QDate(1620, 1, 1), QTime(0, 0, 0), QTimeZone(0)));
+		ub=(j1620-2454101.0)/36525.0;
+	}
+	else if (year>2007)
+	{
+		const double j2008=qDateTimeToJd(QDateTime(QDate(2008, 1, 1), QTime(0, 0, 0), QTimeZone(0)));
+		ub=(j2008-2454101.0)/36525.0;
+	}
+	else
+		ub=(jDay-2454101.0)/36525.0; // (2007-jan-0.5)
 
 	if (year <= 1698)
 	{
@@ -1973,18 +2724,18 @@ double getDeltaTByIslamSadiqQureshi(const double jDay)
 	return deltaT;
 }
 
-// Implementation of polinomial approximation of time period 1620-2013 for DeltaT by M. Khalid, Mariam Sultana and Faheem Zaidi (2014).
+// Implementation of polynomial approximation of time period 1620-2013 for DeltaT by M. Khalid, Mariam Sultana and Faheem Zaidi (2014).
 double getDeltaTByKhalidSultanaZaidi(const double jDay)
 {
 	int year, month, day;
 	getDateFromJulianDay(jDay, &year, &month, &day);
 	//double a0, a1, a2, a3, a4;
-	const float k[9] ={     3.670f,    3.120f,    2.495f,     1.925f,     1.525f,    1.220f,     0.880f,     0.455f,      0.115f};
-	const float a0[9]={    76.541f,   10.872f,   13.480f,    12.584f,     6.364f,   -5.058f,    13.392f,    30.782f,     55.281f};
-	const float a1[9]={  -253.532f,  -40.744f,   13.075f,     1.929f,    11.004f,   -1.701f,   128.592f,    34.348f,     91.248f};
-	const float a2[9]={   695.901f,  236.890f,    8.635f,    60.896f,   407.776f,  -46.403f,  -279.165f,    46.452f,     87.202f};
-	const float a3[9]={ -1256.982f, -351.537f,   -3.307f, -1432.216f, -4168.394f, -866.171f, -1282.050f,  1295.550f,  -3092.565f};
-	const float a4[9]={   627.152f,   36.612f, -128.294f,  3129.071f,  7561.686f, 5917.585f,  4039.490f, -3210.913f,   8255.422f};
+	const double k[9] ={     3.670,    3.120,    2.495,     1.925,     1.525,    1.220,     0.880,     0.455,      0.115};
+	const double a0[9]={    76.541,   10.872,   13.480,    12.584,     6.364,   -5.058,    13.392,    30.782,     55.281};
+	const double a1[9]={  -253.532,  -40.744,   13.075,     1.929,    11.004,   -1.701,   128.592,    34.348,     91.248};
+	const double a2[9]={   695.901,  236.890,    8.635,    60.896,   407.776,  -46.403,  -279.165,    46.452,     87.202};
+	const double a3[9]={ -1256.982, -351.537,   -3.307, -1432.216, -4168.394, -866.171, -1282.050,  1295.550,  -3092.565};
+	const double a4[9]={   627.152,   36.612, -128.294,  3129.071,  7561.686, 5917.585,  4039.490, -3210.913,   8255.422};
 	int i;
 	// Limited years! Deliver border values.
 	year=qBound(1620, year, 2013);
@@ -2008,100 +2759,104 @@ double getDeltaTByKhalidSultanaZaidi(const double jDay)
 	else // if (year<=2013)
 		i=8;
 
-	double u = k[i] + (year - 2000)/100;
+	double u = k[i] + (year - 2000.)/100.; // Avoid possible wrong calculations!
 
 	return (((a4[i]*u + a3[i])*u + a2[i])*u + a1[i])*u + a0[i];
 }
 
-static const double StephensonMorrisonHohenkerk2016DeltaTtableS15[54][6]={
+static const double StephensonMorrisonHohenkerk2016DeltaTtableS15[58][6]={
+// Table S15: The Polynomial Coefficients for DT -720.0 to 2019.0   v. 2020
+// Source: http://astro.ukho.gov.uk/nao/lvm/Table-S15.2020.txt
 //	Row         Years                  Polynomial Coefficients
-//	  i      K_i    K_{i+1}        a_0         a_1         a_2         a_3
+//	  i      K_i     K_{i+1}        a_0         a_1         a_2         a_3
 //	- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-/*	  1 */   -720.0,     400.0,   20550.593,  -21268.478,   11863.418,   -4541.129,
-/*	  2 */    400.0,    1000.0,    6604.404,   -5981.266,    -505.093,    1349.609,
-/*	  3 */   1000.0,    1500.0,    1467.654,   -2452.187,    2460.927,   -1183.759,
-/*	  4 */   1500.0,    1600.0,     292.635,    -216.322,     -43.614,      56.681,
-/*	  5 */   1600.0,    1650.0,      89.380,     -66.754,      31.607,     -10.497,
-/*	  6 */   1650.0,    1720.0,      43.736,     -49.043,       0.227,      15.811,
-/*	  7 */   1720.0,    1800.0,      10.730,      -1.321,      62.250,     -52.946,
-/*	  8 */   1800.0,    1810.0,      18.714,      -4.457,      -1.509,       2.507,
-/*	  9 */   1810.0,    1820.0,      15.255,       0.046,       6.012,      -4.634,
-/*	 10 */   1820.0,    1830.0,      16.679,      -1.831,      -7.889,       3.799,
-/*	 11 */   1830.0,    1840.0,      10.758,      -6.211,       3.509,      -0.388,
-/*	 12 */   1840.0,    1850.0,       7.668,      -0.357,       2.345,      -0.338,
-/*	 13 */   1850.0,    1855.0,       9.317,       1.659,       0.332,      -0.932,
-/*	 14 */   1855.0,    1860.0,      10.376,      -0.472,      -2.463,       1.596,
-/*	 15 */   1860.0,    1865.0,       9.038,      -0.610,       2.325,      -2.497,
-/*	 16 */   1865.0,    1870.0,       8.256,      -3.450,      -5.166,       2.729,
-/*	 17 */   1870.0,    1875.0,       2.369,      -5.596,       3.020,      -0.919,
-/*	 18 */   1875.0,    1880.0,      -1.126,      -2.312,       0.264,      -0.037,
-/*	 19 */   1880.0,    1885.0,      -3.211,      -1.894,       0.154,       0.562,
-/*	 20 */   1885.0,    1890.0,      -4.388,       0.101,       1.841,      -1.438,
-/*	 21 */   1890.0,    1895.0,      -3.884,      -0.531,      -2.473,       1.870,
-/*	 22 */   1895.0,    1900.0,      -5.017,       0.134,       3.138,      -0.232,
-/*	 23 */   1900.0,    1905.0,      -1.977,       5.715,       2.443,      -1.257,
-/*	 24 */   1905.0,    1910.0,       4.923,       6.828,      -1.329,       0.720,
-/*	 25 */   1910.0,    1915.0,      11.142,       6.330,       0.831,      -0.825,
-/*	 26 */   1915.0,    1920.0,      17.479,       5.518,      -1.643,       0.262,
-/*	 27 */   1920.0,    1925.0,      21.617,       3.020,      -0.856,       0.008,
-/*	 28 */   1925.0,    1930.0,      23.789,       1.333,      -0.831,       0.127,
-/*	 29 */   1930.0,    1935.0,      24.418,       0.052,      -0.449,       0.142,
-/*	 30 */   1935.0,    1940.0,      24.164,      -0.419,      -0.022,       0.702,
-/*	 31 */   1940.0,    1945.0,      24.426,       1.645,       2.086,      -1.106,
-/*	 32 */   1945.0,    1950.0,      27.050,       2.499,      -1.232,       0.614,
-/*	 33 */   1950.0,    1953.0,      28.932,       1.127,       0.220,      -0.277,
-/*	 34 */   1953.0,    1956.0,      30.002,       0.737,      -0.610,       0.631,
-/*	 35 */   1956.0,    1959.0,      30.760,       1.409,       1.282,      -0.799,
-/*	 36 */   1959.0,    1962.0,      32.652,       1.577,      -1.115,       0.507,
-/*	 37 */   1962.0,    1965.0,      33.621,       0.868,       0.406,       0.199,
-/*	 38 */   1965.0,    1968.0,      35.093,       2.275,       1.002,      -0.414,
-/*	 39 */   1968.0,    1971.0,      37.956,       3.035,      -0.242,       0.202,
-/*	 40 */   1971.0,    1974.0,      40.951,       3.157,       0.364,      -0.229,
-/*	 41 */   1974.0,    1977.0,      44.244,       3.198,      -0.323,       0.172,
-/*	 42 */   1977.0,    1980.0,      47.291,       3.069,       0.193,      -0.192,
-/*	 43 */   1980.0,    1983.0,      50.361,       2.878,      -0.384,       0.081,
-/*	 44 */   1983.0,    1986.0,      52.936,       2.354,      -0.140,      -0.166,
-/*	 45 */   1986.0,    1989.0,      54.984,       1.577,      -0.637,       0.448,
-/*	 46 */   1989.0,    1992.0,      56.373,       1.649,       0.709,      -0.277,
-/*	 47 */   1992.0,    1995.0,      58.453,       2.235,      -0.122,       0.111,
-/*	 48 */   1995.0,    1998.0,      60.677,       2.324,       0.212,      -0.315,
-/*	 49 */   1998.0,    2001.0,      62.899,       1.804,      -0.732,       0.112,
-/*	 50 */   2001.0,    2004.0,      64.082,       0.675,      -0.396,       0.193,
-/*	 51 */   2004.0,    2007.0,      64.555,       0.463,       0.184,      -0.008,
-/*	 52 */   2007.0,    2010.0,      65.194,       0.809,       0.161,      -0.101,
-/*	 53 */   2010.0,    2013.0,      66.063,       0.828,      -0.142,       0.168,
-/*	 54 */   2013.0,    2016.0,      66.917,       1.046,       0.360,      -0.282
+/*       1 */  { -720.0,    -100.0,   20371.848,   -9999.586,     776.247,     409.160 },
+/* 	 2 */  { -100.0,     400.0,   11557.668,   -5822.270,    1303.151,    -503.433 },
+/*	 3 */  {  400.0,    1000.0,    6535.116,   -5671.519,    -298.291,    1085.087 },
+/*	 4 */  { 1000.0,    1150.0,    1650.393,    -753.210,     184.811,     -25.346 },
+/*	 5 */  { 1150.0,    1300.0,    1056.647,    -459.628,     108.771,     -24.641 },
+/*	 6 */  { 1300.0,    1500.0,     681.149,    -421.345,      61.953,     -29.414 },
+/*	 7 */  { 1500.0,    1600.0,     292.343,    -192.841,      -6.572,      16.197 },
+/*	 8 */  { 1600.0,    1650.0,     109.127,     -78.697,      10.505,       3.018 },
+/*	 9 */  { 1650.0,    1720.0,      43.952,     -68.089,      38.333,      -2.127 },
+/*	10 */  { 1720.0,    1800.0,      12.068,       2.507,      41.731,     -37.939 },
+/*	11 */  { 1800.0,    1810.0,      18.367,      -3.481,      -1.126,       1.918 },
+/*	12 */  { 1810.0,    1820.0,      15.678,       0.021,       4.629,      -3.812 },
+/*	13 */  { 1820.0,    1830.0,      16.516,      -2.157,      -6.806,       3.250 },
+/*	14 */  { 1830.0,    1840.0,      10.804,      -6.018,       2.944,      -0.096 },
+/*	15 */  { 1840.0,    1850.0,       7.634,      -0.416,       2.658,      -0.539 },
+/*	16 */  { 1850.0,    1855.0,       9.338,       1.642,       0.261,      -0.883 },
+/*	17 */  { 1855.0,    1860.0,      10.357,      -0.486,      -2.389,       1.558 },
+/*	18 */  { 1860.0,    1865.0,       9.040,      -0.591,       2.284,      -2.477 },
+/*	19 */  { 1865.0,    1870.0,       8.255,      -3.456,      -5.148,       2.720 },
+/*	20 */  { 1870.0,    1875.0,       2.371,      -5.593,       3.011,      -0.914 },
+/*	21 */  { 1875.0,    1880.0,      -1.126,      -2.314,       0.269,      -0.039 },
+/*	22 */  { 1880.0,    1885.0,      -3.210,      -1.893,       0.152,       0.563 },
+/*	23 */  { 1885.0,    1890.0,      -4.388,       0.101,       1.842,      -1.438 },
+/*	24 */  { 1890.0,    1895.0,      -3.884,      -0.531,      -2.474,       1.871 },
+/*	25 */  { 1895.0,    1900.0,      -5.017,       0.134,       3.138,      -0.232 },
+/*	26 */  { 1900.0,    1905.0,      -1.977,       5.715,       2.443,      -1.257 },
+/*	27 */  { 1905.0,    1910.0,       4.923,       6.828,      -1.329,       0.720 },
+/*	28 */  { 1910.0,    1915.0,      11.142,       6.330,       0.831,      -0.825 },
+/*	29 */  { 1915.0,    1920.0,      17.479,       5.518,      -1.643,       0.262 },
+/*	30 */  { 1920.0,    1925.0,      21.617,       3.020,      -0.856,       0.008 },
+/*	31 */  { 1925.0,    1930.0,      23.789,       1.333,      -0.831,       0.127 },
+/*	32 */  { 1930.0,    1935.0,      24.418,       0.052,      -0.449,       0.142 },
+/*	33 */  { 1935.0,    1940.0,      24.164,      -0.419,      -0.022,       0.702 },
+/*	34 */  { 1940.0,    1945.0,      24.426,       1.645,       2.086,      -1.106 },
+/*	35 */  { 1945.0,    1950.0,      27.050,       2.499,      -1.232,       0.614 },
+/*	36 */  { 1950.0,    1953.0,      28.932,       1.127,       0.220,      -0.277 },
+/*	37 */  { 1953.0,    1956.0,      30.002,       0.737,      -0.610,       0.631 },
+/*	38 */  { 1956.0,    1959.0,      30.760,       1.409,       1.282,      -0.799 },
+/*	39 */  { 1959.0,    1962.0,      32.652,       1.577,      -1.115,       0.507 },
+/*	40 */  { 1962.0,    1965.0,      33.621,       0.868,       0.406,       0.199 },
+/*	41 */  { 1965.0,    1968.0,      35.093,       2.275,       1.002,      -0.414 },
+/*	42 */  { 1968.0,    1971.0,      37.956,       3.035,      -0.242,       0.202 },
+/*	43 */  { 1971.0,    1974.0,      40.951,       3.157,       0.364,      -0.229 },
+/*	44 */  { 1974.0,    1977.0,      44.244,       3.199,      -0.323,       0.172 },
+/*	45 */  { 1977.0,    1980.0,      47.291,       3.069,       0.193,      -0.192 },
+/*	46 */  { 1980.0,    1983.0,      50.361,       2.878,      -0.384,       0.081 },
+/*	47 */  { 1983.0,    1986.0,      52.936,       2.354,      -0.140,      -0.165 },
+/*	48 */  { 1986.0,    1989.0,      54.984,       1.577,      -0.637,       0.448 },
+/*	49 */  { 1989.0,    1992.0,      56.373,       1.648,       0.708,      -0.276 },
+/*	50 */  { 1992.0,    1995.0,      58.453,       2.235,      -0.121,       0.110 },
+/*	51 */  { 1995.0,    1998.0,      60.678,       2.324,       0.210,      -0.313 },
+/*	52 */  { 1998.0,    2001.0,      62.898,       1.804,      -0.729,       0.109 },
+/*	53 */  { 2001.0,    2004.0,      64.083,       0.674,      -0.402,       0.199 },
+/*	54 */  { 2004.0,    2007.0,      64.553,       0.466,       0.194,      -0.017 },
+/*	55 */  { 2007.0,    2010.0,      65.197,       0.804,       0.144,      -0.084 },
+/*	56 */  { 2010.0,    2013.0,      66.061,       0.839,      -0.109,       0.128 },
+/*	57 */  { 2013.0,    2016.0,      66.920,       1.007,       0.277,      -0.095 },
+/*	58 */  { 2016.0,    2019.0,      68.109,       1.277,      -0.007,      -0.139 }
 };
 double getDeltaTByStephensonMorrisonHohenkerk2016(const double jDay)
 {
 	int year, month, day;
 	getDateFromJulianDay(jDay, &year, &month, &day);
 	double y=yearFraction(year, month, day);
-	if ((y<-720.) || (y>2016.))
+	if ((y<-720.) || (y>2019.))
 	{
 		double fact=(y-1825.0)/100.;
-		return -320.0+32.5*fact*fact;
+		//return -320.0+32.5*fact*fact;
+		return -10+31.4*fact*fact;
 	}
 	int i=0;
 	while (StephensonMorrisonHohenkerk2016DeltaTtableS15[i][1]<y) i++;
-	Q_ASSERT(i<54);
+	Q_ASSERT(i<58);
 	double t=(y-StephensonMorrisonHohenkerk2016DeltaTtableS15[i][0]) / (StephensonMorrisonHohenkerk2016DeltaTtableS15[i][1]-StephensonMorrisonHohenkerk2016DeltaTtableS15[i][0]);
 	return ((StephensonMorrisonHohenkerk2016DeltaTtableS15[i][5]*t + StephensonMorrisonHohenkerk2016DeltaTtableS15[i][4])*t
 		+ StephensonMorrisonHohenkerk2016DeltaTtableS15[i][3])*t + StephensonMorrisonHohenkerk2016DeltaTtableS15[i][2];
 }
 
-double getMoonSecularAcceleration(const double jDay, const double nd, const bool useDE43x)
+double getMoonSecularAcceleration(const double jDay, const double nd, const bool useDE4xx)
 {
 	int year, month, day;
 	getDateFromJulianDay(jDay, &year, &month, &day);
 
-	double t = (getDecYear(year, month, day)-1955.5)/100.0;
+	const double t = (yearFraction(year, month, day)-1955.5)/100.0;
 	// n.dot for secular acceleration of the Moon in ELP2000-82B
-	// have value -23.8946 "/cy/cy (or -25.8 for DE43x usage)
-	double ephND = -23.8946;
-	if (useDE43x)
-		ephND = -25.8;
-
+	// has value -23.8946 "/cy/cy (or -25.8 for DE43x usage)
+	const double ephND = (useDE4xx ? -25.8 : -23.8946);
 	return -0.91072 * (ephND + qAbs(nd))*t*t;
 }
 
@@ -2313,12 +3068,12 @@ static const double MoonFluctuationTable[2555] = {
 double getMoonFluctuation(const double jDay)
 {
 	double f = 0.;
-	int year, month, day, index;
+	int year, month, day;
 	getDateFromJulianDay(jDay, &year, &month, &day);
 
-	double t = getDecYear(year, month, day);
+	double t = yearFraction(year, month, day);
 	if (t>=1681.0 && t<=1936.5) {
-		index = std::floor((t - 1681.0)*10);
+		int index = qRound(std::floor((t - 1681.0)*10));
 		f = MoonFluctuationTable[index]*0.07; // Get interpolated data and convert to seconds of time
 	}
 
@@ -2335,12 +3090,12 @@ static float cos_sin_theta[2*(MAX_SLICES+1)];
 //! Values are stored in the global static array cos_sin_theta.
 //! Used for the sin/cos values along a latitude circle, equator, etc. for a spherical mesh.
 //! @param slices number of partitions (elsewhere called "segments") for the circle
-float* ComputeCosSinTheta(const int slices)
+float* ComputeCosSinTheta(const unsigned int slices)
 {
 	Q_ASSERT(slices<=MAX_SLICES);
 	
 	// Difference angle between the stops. Always use 2*M_PI/slices!
-	const float dTheta = 2.f * M_PI / slices;
+	const float dTheta = 2.f * M_PIf / static_cast<float>(slices);
 	float *cos_sin = cos_sin_theta;
 	float *cos_sin_rev = cos_sin + 2*(slices+1);
 	const float c = std::cos(dTheta);
@@ -2369,16 +3124,16 @@ float* ComputeCosSinTheta(const int slices)
 //! Values are stored in the global static array cos_sin_rho.
 //! Used for the sin/cos values along a meridian for a spherical mesh.
 //! @param segments number of partitions (elsewhere called "stacks") for the half-circle
-float* ComputeCosSinRho(const int segments)
+float* ComputeCosSinRho(const unsigned int segments)
 {
 	Q_ASSERT(segments<=MAX_STACKS);
 	
 	// Difference angle between the stops. Always use M_PI/segments!
-	const float dRho = M_PI / segments;
+	const float dRho = M_PIf / static_cast<float>(segments);
 	float *cos_sin = cos_sin_rho;
 	float *cos_sin_rev = cos_sin + 2*(segments+1);
-	const float c = std::cos(dRho);
-	const float s = std::sin(dRho);
+	const float c = cosf(dRho);
+	const float s = sinf(dRho);
 	*cos_sin++ = 1.f;
 	*cos_sin++ = 0.f;
 	*--cos_sin_rev =  cos_sin[-1];
@@ -2407,14 +3162,16 @@ float* ComputeCosSinRho(const int segments)
 //! @param dRho a difference angle between the stops
 //! @param segments number of segments
 //! @param minAngle start angle inside the half-circle. maxAngle=minAngle+segments*phi
-float *ComputeCosSinRhoZone(const float dRho, const int segments, const float minAngle)
+float *ComputeCosSinRhoZone(const float dRho, const unsigned int segments, const float minAngle)
 {
+	Q_ASSERT(segments<=MAX_STACKS);
+
 	float *cos_sin = cos_sin_rho;
-	const float c = cos(dRho);
-	const float s = sin(dRho);
-	*cos_sin++ = cos(minAngle);
-	*cos_sin++ = sin(minAngle);
-	for (int i=0; i<segments; ++i) // we cannot mirror this, it may be unequal.
+	const float c = cosf(dRho);
+	const float s = sinf(dRho);
+	*cos_sin++ = cosf(minAngle);
+	*cos_sin++ = sinf(minAngle);
+	for (unsigned int i=0; i<segments; ++i) // we cannot mirror this, it may be unequal.
 	{   // efficient computation, avoid expensive trig functions by use of the addition theorem.
 		cos_sin[0] = cos_sin[-2]*c - cos_sin[-1]*s;
 		cos_sin[1] = cos_sin[-2]*s + cos_sin[-1]*c;
@@ -2423,27 +3180,48 @@ float *ComputeCosSinRhoZone(const float dRho, const int segments, const float mi
 	return cos_sin_rho;
 }
 
-double getDecYear(const int year, const int month, const int day)
+int getFixedFromGregorian(const int year, const int month, const int day)
 {
-	return year+((month-1)*30.5+day/31.*30.5)/366;
+	bool leap = false;
+	if (year % 100 == 0)
+		leap = (year % 400 == 0);
+	else
+		leap = (year % 4 == 0);
+	int y = year - 1;
+	int r = 365*y + intFloorDiv(y, 4) - intFloorDiv(y, 100) + intFloorDiv(y, 400) + (367*month-362)/12 + day;
+	if (month>2)
+		r += (leap ? -1 : -2);
+
+	return r;
 }
 
 int compareVersions(const QString v1, const QString v2)
 {
 	// result (-1: v1<v2; 0: v1==v2; 1: v1>v2)
-	int result = 0;
-	QStringList v1s = v1.split(".");
-	QStringList v2s = v2.split(".");
-	int ver1 = v1s.at(0).toInt()*1000 + v1s.at(1).toInt()*100 + v1s.at(2).toInt();
-	int ver2 = v2s.at(0).toInt()*1000 + v2s.at(1).toInt()*100 + v2s.at(2).toInt();
-	if (ver1<ver2)
-		result = -1;
-	else if (ver1 == ver2)
-		result = 0;
-	else if (ver1 > ver2)
-		result = 1;
+	// Compare the versions part by part, so that a part above 9 (e.g. "3.23") or above 99
+	// (the day of the year in snapshot versions like "26.2.349") cannot outweigh the part
+	// before it. A missing part counts as 0: "26.3" is equal to "26.3.0".
+	const QStringList v1s = v1.split(".");
+	const QStringList v2s = v2.split(".");
+	const int parts = static_cast<int>(qMax(v1s.count(), v2s.count()));
+	for (int i=0; i<parts; ++i)
+	{
+		const int p1 = v1s.value(i).toInt();
+		const int p2 = v2s.value(i).toInt();
+		if (p1!=p2)
+			return (p1<p2) ? -1 : 1;
+	}
+	return 0;
+}
 
-	return result;
+int gcd(int a, int b)
+{
+	return b ? gcd(b, a % b) : a;
+}
+
+int lcm(int a, int b)
+{
+	return (a*b/gcd(a, b));
 }
 
 //! Uncompress gzip or zlib compressed data.
@@ -2478,11 +3256,11 @@ QByteArray uncompress(QIODevice& device, qint64 maxBytes)
 
 	// zlib stream
 	z_stream strm;
-	strm.zalloc = Z_NULL;
-	strm.zfree = Z_NULL;
-	strm.opaque = Z_NULL;
+	strm.zalloc = Q_NULLPTR;
+	strm.zfree = Q_NULLPTR;
+	strm.opaque = Q_NULLPTR;
 	strm.avail_in = Z_NULL;
-	strm.next_in = Z_NULL;
+	strm.next_in = Q_NULLPTR;
 
 	// the amount of bytes already read from the device
 	qint64 bytesRead = 0;
@@ -2505,7 +3283,7 @@ QByteArray uncompress(QIODevice& device, qint64 maxBytes)
 		if(maxBytes>=0)
 		{
 			//check if we reach the desired limit with the next read
-			bytesToRead = qMin((qint64)CHUNK,maxBytes-bytesRead);
+			bytesToRead = qMin(static_cast<qint64>(CHUNK),maxBytes-bytesRead);
 		}
 
 		if(bytesToRead==0)
@@ -2522,7 +3300,7 @@ QByteArray uncompress(QIODevice& device, qint64 maxBytes)
 
 		bytesRead += read;
 		strm.next_in = reinterpret_cast<Bytef*>(readBuffer.data());
-		strm.avail_in = read;
+		strm.avail_in = static_cast<unsigned int>(read);
 
 		if(read==0)
 			break;
@@ -2544,11 +3322,9 @@ QByteArray uncompress(QIODevice& device, qint64 maxBytes)
 				return QByteArray();
 			}
 
-			out.append(inflateBuffer.constData(), CHUNK - strm.avail_out);
-
-		}while(strm.avail_out == 0); //if zlib has more data for us, repeat
-
-	}while(ret!=Z_STREAM_END);
+			out.append(inflateBuffer.constData(), CHUNK - static_cast<int>(strm.avail_out));
+		} while(strm.avail_out == 0); //if zlib has more data for us, repeat
+	} while(ret!=Z_STREAM_END);
 
 	// close zlib
 	inflateEnd(&strm);
@@ -2562,6 +3338,573 @@ QByteArray uncompress(QIODevice& device, qint64 maxBytes)
 	}
 
 	return out;
+}
+
+qint64 getLongLong(const QJsonValue& v)
+{
+	const auto reportError = [&v]{
+		qWarning().nospace() << "Cannot obtain an integer from JSON value "
+		                     << v << ". Please format it as a JSON string or"
+		                     " make sure it's an integer smaller than 2^53.";
+		return 0;
+	};
+
+	bool ok = false;
+	if(v.isString())
+	{
+		const auto integer = v.toString().toLongLong(&ok);
+		if(!ok) return reportError();
+		return integer;
+	}
+	const auto value = v.toDouble();
+	constexpr qint64 max = (1LL<<std::numeric_limits<double>::digits) - 1;
+
+	if(std::abs(value) > max) return reportError();
+
+	const auto integer = static_cast<qint64>(value);
+	if(value != integer) // fractional part must be zero
+		return reportError();
+	return integer;
+}
+
+// Convert otherwise unspeakable (usually) Greek characters from star labels (Bayer, Struve, ...) into speech compatible output.
+// When preparing speech output, just apply this as filter.
+QString narrateGreekChars(const QString &input)
+{
+	QHash<QChar,QString> greekLetters = {
+		{QChar(0x0391), q_("Alpha")   }, {QChar(0x03B1), q_("alpha")   },
+		{QChar(0x0392), q_("Beta")    }, {QChar(0x03B2), q_("beta")    },
+		{QChar(0x0393), q_("Gamma")   }, {QChar(0x03B3), q_("gamma")   },
+		{QChar(0x0394), q_("Delta")   }, {QChar(0x03B4), q_("delta")   },
+		{QChar(0x0395), q_("Epsilon") }, {QChar(0x03B5), q_("epsilon") },
+
+		{QChar(0x0396), q_("Zeta")    }, {QChar(0x03B6), q_("zeta")    },
+		{QChar(0x0397), q_("Eta")     }, {QChar(0x03B7), q_("eta")     },
+		{QChar(0x0398), q_("Theta")   }, {QChar(0x03B8), q_("theta")   },
+		{QChar(0x0399), q_("Iota")    }, {QChar(0x03B9), q_("iota")    },
+		{QChar(0x039A), q_("Kappa")   }, {QChar(0x03BA), q_("kappa")   },
+
+		{QChar(0x039B), q_("Lambda")  }, {QChar(0x03BB), q_("lambda")  },
+		{QChar(0x039C), q_("Mu")      }, {QChar(0x03BC), q_("mu")      },
+		{QChar(0x039D), q_("Nu")      }, {QChar(0x03BD), q_("nu")      },
+		{QChar(0x039E), q_("Xi")      }, {QChar(0x03BE), q_("xi")      },
+		{QChar(0x039F), q_("Omicron") }, {QChar(0x03BF), q_("omicron") },
+
+		{QChar(0x03A0), q_("Pi")      }, {QChar(0x03C0), q_("pi")      },
+		{QChar(0x03A1), q_("Rho")     }, {QChar(0x03C1), q_("rho")     },
+		{QChar(0x03A3), q_("Sigma")   }, {QChar(0x03C3), q_("sigma")   }, // second lower-case sigma shouldn't affect anything
+		{QChar(0x03A4), q_("Tau")     }, {QChar(0x03C4), q_("tau")     },
+		{QChar(0x03A5), q_("Upsilon") }, {QChar(0x03C5), q_("upsilon") },
+
+		{QChar(0x03A6), q_("Phi")     }, {QChar(0x03C6), q_("phi")     },
+		{QChar(0x03A7), q_("Chi")     }, {QChar(0x03C7), q_("chi")     },
+		{QChar(0x03A8), q_("Psi")     }, {QChar(0x03C8), q_("psi")     },
+		{QChar(0x03A9), q_("Omega")   }, {QChar(0x03C9), q_("omega")   }};
+
+	// This may still be inefficient. Any ideas to improve?
+	QString res=input;
+	QHashIterator<QChar, QString> i(greekLetters);
+	while (i.hasNext())
+	{
+	    i.next();
+	    res=res.replace(i.key(), i.value());
+	}
+	return res;
+}
+
+QString substituteGreek(const QString& keyString)
+{
+	if (!keyString.contains(' '))
+		return getGreekLetterByName(keyString);
+	else
+	{
+		#if (QT_VERSION>=QT_VERSION_CHECK(5, 14, 0))
+		QStringList nameComponents = keyString.split(" ", Qt::SkipEmptyParts);
+		#else
+		QStringList nameComponents = keyString.split(" ", QString::SkipEmptyParts);
+		#endif
+		if(!nameComponents.empty())
+			nameComponents[0] = getGreekLetterByName(nameComponents[0]);
+		return nameComponents.join(" ");
+	}
+}
+
+QString getGreekLetterByName(const QString& potentialGreekLetterName)
+{
+	if(StelUtils::greekLetters.contains(potentialGreekLetterName))
+		return StelUtils::greekLetters[potentialGreekLetterName];
+
+	// There can be indices (e.g. "α1 Cen" instead of "α Cen A"), so strip
+	// any trailing digit.
+	int lastCharacterIndex = potentialGreekLetterName.length()-1;
+	if(potentialGreekLetterName.at(lastCharacterIndex).isDigit())
+	{
+		QChar digit = potentialGreekLetterName.at(lastCharacterIndex);
+		QString name = potentialGreekLetterName.left(lastCharacterIndex);
+		if(StelUtils::greekLetters.contains(name))
+			return StelUtils::greekLetters[name] + digit;
+	}
+
+	return potentialGreekLetterName;
+}
+
+// Reverse of getGreekLetterByName: turn a Latin or abbreviated Bayer-letter name
+// (e.g. "alpha", "alf", "Beta", "bet") into the corresponding Greek character,
+// so that searches like "alf Lup" resolve to the built-in designation "α Lup".
+QString getGreekCharByName(const QString& potentialLatinLetterName)
+{
+	struct GreekLetterName
+	{
+		const char* name;
+		ushort codePoint;
+	};
+	// Full English names (lowercase Greek letters are contiguous except for the
+	// final sigma U+03C2, so the code points are spelled out).
+	static const GreekLetterName fullNames[] =
+	{
+		{"alpha", 0x03B1}, {"beta", 0x03B2}, {"gamma", 0x03B3}, {"delta", 0x03B4},
+		{"epsilon", 0x03B5}, {"zeta", 0x03B6}, {"eta", 0x03B7}, {"theta", 0x03B8},
+		{"iota", 0x03B9}, {"kappa", 0x03BA}, {"lambda", 0x03BB}, {"mu", 0x03BC},
+		{"nu", 0x03BD}, {"xi", 0x03BE}, {"omicron", 0x03BF}, {"pi", 0x03C0},
+		{"rho", 0x03C1}, {"sigma", 0x03C3}, {"tau", 0x03C4}, {"upsilon", 0x03C5},
+		{"phi", 0x03C6}, {"chi", 0x03C7}, {"psi", 0x03C8}, {"omega", 0x03C9}
+	};
+	// Abbreviations that are not a prefix of the full English name.
+	static const QHash<QString, QChar> aliases =
+	{
+		{"alf", QChar(0x03B1)}, // alpha
+		{"tet", QChar(0x03B8)}  // theta
+	};
+
+	const QString lower = potentialLatinLetterName.toLower();
+	QString core = lower;
+	QString suffix;
+	// Keep a possible trailing index, e.g. "alf1" -> "α1". Some catalogs zero-pad
+	// the index ("alf01 And"), so accept arbitrary digits and strip leading zeros
+	// to match the built-in designation "α1 And".
+	int digitStart = lower.size();
+	while (digitStart > 0 && lower.at(digitStart - 1).isDigit())
+		--digitStart;
+	if (digitStart > 0 && digitStart < lower.size())
+	{
+		core = lower.left(digitStart);
+		suffix = lower.mid(digitStart);
+		while (suffix.size() > 1 && suffix.startsWith(QLatin1Char('0')))
+			suffix.remove(0, 1);
+	}
+
+	for (const GreekLetterName& entry : fullNames)
+	{
+		if (core == QLatin1String(entry.name))
+			return QString(QChar(entry.codePoint)) + suffix;
+	}
+	if (aliases.contains(core))
+		return QString(aliases.value(core)) + suffix;
+
+	// Accept any prefix of at least 3 letters of a full English name as well as
+	// the explicit abbreviations ("omic" -> omicron, "alph" -> alpha). An
+	// ambiguous prefix stays unconverted.
+	if (core.size() >= 3)
+	{
+		int matchedCode = -1;
+		for (const GreekLetterName& entry : fullNames)
+		{
+			if (!QString::fromLatin1(entry.name).startsWith(core))
+				continue;
+			if (matchedCode >= 0)
+				return potentialLatinLetterName;
+			matchedCode = entry.codePoint;
+		}
+		if (matchedCode >= 0)
+			return QString(QChar(matchedCode)) + suffix;
+	}
+	return potentialLatinLetterName;
+}
+
+// Convert the leading Bayer-letter token of a designation from its Latin or
+// abbreviated spelling to the Greek character (e.g. "alf Lup" -> "α Lup").
+// A single-token input like "alf" is converted as well.
+QString substituteGreekReverse(const QString& keyString)
+{
+	if (!keyString.contains(' '))
+		return getGreekCharByName(keyString);
+
+	#if (QT_VERSION>=QT_VERSION_CHECK(5, 14, 0))
+	QStringList nameComponents = keyString.split(" ", Qt::SkipEmptyParts);
+	#else
+	QStringList nameComponents = keyString.split(" ", QString::SkipEmptyParts);
+	#endif
+	if (!nameComponents.isEmpty())
+		nameComponents[0] = getGreekCharByName(nameComponents[0]);
+	return nameComponents.join(" ");
+}
+
+// Some published catalogs zero-pad the star index ("alf01 And", "b04 Hya"),
+// while Stellarium's designations store it unpadded ("α1 And", "b4 Hya").
+// Strip the padding of the leading token so such input can match.
+QString unpadDesignationIndex(const QString& keyString)
+{
+	const QString trimmed = keyString.trimmed();
+	if (trimmed.isEmpty())
+		return keyString;
+
+	const int spacePos = trimmed.indexOf(' ');
+	const QString head = (spacePos >= 0) ? trimmed.left(spacePos) : trimmed;
+	const QString tail = (spacePos >= 0) ? trimmed.mid(spacePos) : QString();
+
+	int digitStart = head.size();
+	while (digitStart > 0 && head.at(digitStart-1).isDigit())
+		--digitStart;
+
+	// The token must keep a non-numeric part, otherwise it is a plain catalog
+	// number (e.g. "00323") which must not be modified.
+	if (digitStart == 0 || digitStart == head.size())
+		return keyString;
+
+	QString number = head.mid(digitStart);
+	if (number.size() < 2 || number.at(0) != '0')
+		return keyString;
+
+	while (number.size() > 1 && number.startsWith('0'))
+		number.remove(0, 1);
+
+	return head.left(digitStart) + number + tail;
+}
+
+
+bool isGreekLetterChar(QChar c)
+{
+	const ushort u = c.unicode();
+	return (u >= 0x0391 && u <= 0x03A9) || (u >= 0x03B1 && u <= 0x03C9);
+}
+
+namespace
+{
+bool isAsciiLetter(QChar c)
+{
+	const ushort u = c.unicode();
+	return (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z');
+}
+
+bool isAsciiDigit(QChar c)
+{
+	const ushort u = c.unicode();
+	return u >= '0' && u <= '9';
+}
+
+bool isDigitsOnly(const QString& text)
+{
+	for (const QChar c : text)
+	{
+		if (!isAsciiDigit(c))
+			return false;
+	}
+	return true;
+}
+
+bool isLatinDesignationToken(const QString& token)
+{
+	return !token.isEmpty() && isAsciiLetter(token.at(0)) && isDigitsOnly(token.mid(1));
+}
+
+bool isGreekDesignationToken(const QString& token)
+{
+	return !token.isEmpty() && isGreekLetterChar(token.at(0)) && isDigitsOnly(token.mid(1));
+}
+
+QString stripLeadingZeros(const QString& digits)
+{
+	int i = 0;
+	while (i + 1 < digits.size() && digits.at(i) == QLatin1Char('0'))
+		++i;
+	return digits.mid(i);
+}
+
+// An omitted index in the query matches every indexed variant ("θ Ori" matches
+// both "θ1 Ori" and "θ2 Ori"); an explicit one has to be equal, ignoring zero
+// padding the user may have typed ("alf01 And" == "α1 And").
+bool indexMatches(const QString& queryIndex, const QString& nameIndex)
+{
+	return queryIndex.isEmpty() || stripLeadingZeros(queryIndex) == stripLeadingZeros(nameIndex);
+}
+
+QStringList splitDesignationTokens(const QString& text)
+{
+	// Catalog files use '_' between the tokens; accept it in queries as well.
+	QString normalized = text;
+	normalized.replace(QLatin1Char('_'), QLatin1Char(' '));
+#if (QT_VERSION>=QT_VERSION_CHECK(5, 14, 0))
+	return normalized.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+#else
+	return normalized.simplified().split(QLatin1Char(' '), QString::SkipEmptyParts);
+#endif
+}
+
+// Index of the constellation abbreviation in a designation such as "α CMa",
+// "θ1 Ori" or "γ And B". Component designations carry one extra trailing token
+// after the constellation abbreviation.
+int constellationTokenIndex(const QStringList& tokens)
+{
+	if (tokens.size() < 2)
+		return -1;
+	int idx = tokens.size() - 1;
+	if (tokens.at(idx).size() == 1)
+		--idx;
+	if (idx < 1)
+		return -1;
+	const QString& constellation = tokens.at(idx);
+	if (constellation.size() != 3)
+		return -1;
+	for (const QChar c : constellation)
+	{
+		if (!isAsciiLetter(c))
+			return -1;
+	}
+	return idx;
+}
+
+bool designationTokenMatches(const QString& nameToken, const QString& queryToken, const QString& queryGreekForm)
+{
+	// Greek-letter Bayer designation with an optional index ("α", "θ1").
+	// The query may spell the letter as the Greek character itself, as its
+	// full English name, as a 3+ letter prefix or as a common abbreviation
+	// ("alpha", "alf", "omic", "omicron").
+	if (isGreekDesignationToken(nameToken))
+	{
+		if (!isGreekDesignationToken(queryGreekForm))
+			return false;
+		if (queryGreekForm.at(0).toLower() != nameToken.at(0).toLower())
+			return false;
+		return indexMatches(queryGreekForm.mid(1), nameToken.mid(1));
+	}
+
+	// Latin-letter Bayer designation with an optional index ("b", "b4").
+	if (isLatinDesignationToken(nameToken))
+	{
+		if (!isLatinDesignationToken(queryToken))
+			return false;
+		if (queryToken.at(0).toLower() != nameToken.at(0).toLower())
+			return false;
+		return indexMatches(queryToken.mid(1), nameToken.mid(1));
+	}
+
+	// Flamsteed number.
+	if (isDigitsOnly(nameToken))
+	{
+		return isDigitsOnly(queryToken)
+			&& stripLeadingZeros(queryToken) == stripLeadingZeros(nameToken);
+	}
+
+	// Any other designation token that may be added to name.fab later (for
+	// example a Gould designation "82G" or "G.") is matched literally and
+	// completely, so an incomplete token such as "82 G" cannot match it.
+	return nameToken.compare(queryToken, Qt::CaseInsensitive) == 0;
+}
+
+// Shared core of designationMatchScore() and designationExactMatchScore().
+// With exactOnly, the final token must be complete and the token counts must
+// agree, so a component suffix ("γ And B") is only matched when typed.
+int designationScore(const QString& name, const DesignationQuery& query, bool exactOnly)
+{
+	if (!query.hasDesignationAndConstellation())
+		return -1;
+
+	const QStringList nameTokens = splitDesignationTokens(name);
+	const int constellationIdx = constellationTokenIndex(nameTokens);
+	if (constellationIdx < 1)
+		return -1;
+
+	const int lastQueryIdx = query.tokens.size() - 1;
+	// Every designation token before the constellation has to be supplied.
+	if (lastQueryIdx < constellationIdx)
+		return -1;
+	if (exactOnly && query.tokens.size() != nameTokens.size())
+		return -1;
+
+	for (int i = 0; i < constellationIdx; ++i)
+	{
+		if (!designationTokenMatches(nameTokens.at(i), query.tokens.at(i), query.greekForms.at(i)))
+			return -1;
+	}
+
+	// Tokens between the designation and the last token have to be complete
+	// (e.g. the "G." of "82 G. Eri"): an incomplete designation must not match.
+	for (int i = constellationIdx; i < lastQueryIdx; ++i)
+	{
+		if (i >= nameTokens.size()
+		    || nameTokens.at(i).compare(query.tokens.at(i), Qt::CaseInsensitive) != 0)
+			return -1;
+	}
+
+	if (lastQueryIdx >= nameTokens.size())
+		return -1;
+	// The final token is a prefix of the constellation (or component) token,
+	// or the complete token for an exact match.
+	const bool finalTokenComplete = nameTokens.at(lastQueryIdx).compare(query.tokens.at(lastQueryIdx), Qt::CaseInsensitive) == 0;
+	if (exactOnly)
+	{
+		if (!finalTokenComplete)
+			return -1;
+	}
+	else if (!nameTokens.at(lastQueryIdx).startsWith(query.tokens.at(lastQueryIdx), Qt::CaseInsensitive))
+		return -1;
+
+	int score = (finalTokenComplete && query.tokens.size() == nameTokens.size()) ? 100 : 10;
+
+	// Latin Bayer letters are case sensitive ("a Car" and "A Car" are
+	// different stars), and so is the Greek letter as typed: prefer the
+	// designation whose letter case the user actually typed.
+	const QString& nameDesignation = nameTokens.at(0);
+	const QString& queryDesignation = isGreekDesignationToken(nameDesignation)
+		? query.greekForms.at(0) : query.tokens.at(0);
+	if (!queryDesignation.isEmpty() && queryDesignation.at(0) == nameDesignation.at(0))
+		score += 5;
+	// An explicitly given index that matches is more specific than an
+	// omitted one matching every indexed variant.
+	if (queryDesignation.size() > 1 && isDigitsOnly(queryDesignation.mid(1)))
+		score += 3;
+	if (name == query.queryText)
+		score += 2;
+	else if (name.compare(query.queryText, Qt::CaseInsensitive) == 0)
+		score += 1;
+	return score;
+}
+} // namespace
+
+DesignationQuery::DesignationQuery(const QString& query)
+	: queryText(query.trimmed())
+	, tokens(splitDesignationTokens(query))
+{
+	greekForms.reserve(tokens.size());
+	for (const QString& token : tokens)
+		greekForms.append(getGreekCharByName(token));
+}
+
+bool designationMatchesQuery(const QString& name, const DesignationQuery& query)
+{
+	return designationScore(name, query, false) >= 0;
+}
+
+int designationMatchScore(const QString& name, const DesignationQuery& query)
+{
+	return designationScore(name, query, false);
+}
+
+int designationExactMatchScore(const QString& name, const DesignationQuery& query)
+{
+	return designationScore(name, query, true);
+}
+
+QString designationConstellationKey(const QString& text)
+{
+	// The token which constellationTokenIndex() points at. Whether it is an
+	// abbreviation is left to the matcher: this is only a key.
+	const QStringList tokens = splitDesignationTokens(text);
+	int idx = tokens.size() - 1;
+	if (idx >= 1 && tokens.at(idx).size() == 1)
+		--idx;
+	return (idx >= 1) ? tokens.at(idx).toCaseFolded() : QString();
+}
+
+double circlesIntersectionArea(double R1, double R2, double d)
+{
+	using namespace std;
+	if(d+min(R1,R2)<max(R1,R2)) return M_PI*sqr(min(R1,R2));
+	if(d>=R1+R2) return 0;
+
+	// Return area of the lens with radii R1 and R2 and offset d
+	return sqr(R1)*acos(clamp( (sqr(d)+sqr(R1)-sqr(R2))/(2*d*R1) ,-1.,1.)) +
+	       sqr(R2)*acos(clamp( (sqr(d)+sqr(R2)-sqr(R1))/(2*d*R2) ,-1.,1.)) -
+	       0.5*sqrt(max( (-d+R1+R2)*(d+R1-R2)*(d-R1+R2)*(d+R1+R2) ,0.));
+}
+
+double visibleSolidAngleOfSun(const double sunAngularRadius, const double moonAngularRadius, const double angleBetweenSunAndMoon)
+{
+	const double Rs = sunAngularRadius;
+	const double Rm = moonAngularRadius;
+	double visibleSolidAngle = M_PI*sqr(Rs);
+
+	const double dSM = angleBetweenSunAndMoon;
+	if(dSM < Rs+Rm)
+	{
+		visibleSolidAngle -= circlesIntersectionArea(Rm,Rs,dSM);
+	}
+
+	return visibleSolidAngle;
+}
+
+double sunVisibilityDueToMoon(const double sunAngularRadius, const double moonAngularRadius, const double angleBetweenSunAndMoon)
+{
+	return visibleSolidAngleOfSun(sunAngularRadius, moonAngularRadius, angleBetweenSunAndMoon)/(M_PI*sqr(sunAngularRadius));
+}
+
+QList<double> findSameSkyPosition(const std::function<Vec3d(double)>& directionAt, const Vec3d& target,
+				  const double startJD, const double endJD, const double tolerance)
+{
+	QList<double> result;
+	if (endJD <= startJD)
+		return result;
+
+	auto wrapAngle = [](double a) { return std::remainder(a, 2.*M_PI); }; // to [-pi, pi]
+	// Angle between the hour circles of the object and of the target
+	const double targetPhase = std::atan2(target[1], target[0]);
+	auto phaseOffset = [&](const Vec3d& v) { return wrapAngle(std::atan2(v[1], v[0]) - targetPhase); };
+
+	// Rate of change of that angle (about -2pi per day on Earth; positive for planets with retrograde rotation)
+	// and the resulting length of the object's diurnal cycle
+	const double step = 0.01; // days
+	const double rate = wrapAngle(phaseOffset(directionAt(startJD + step)) - phaseOffset(directionAt(startJD))) / step; // rad/day
+	if (std::fabs(rate) < 1.e-6) // rad/day, i.e. less than one turn in ~17000 years
+		return result; // no diurnal motion
+	const double period = 2.*M_PI / std::fabs(rate);
+
+	// Each pass solves for the crossing nearest to t with Newton's method, then moves on by one cycle.
+	double t = startJD;
+	while (t < endJD + 0.5 * period)
+	{
+		double jd = t;
+		Vec3d v;
+		bool converged = false;
+		for (int i = 0; i < 10 && !converged; i++)
+		{
+			v = directionAt(jd);
+			const double dt = -phaseOffset(v) / rate;
+			jd += dt;
+			converged = std::fabs(dt) < 1.e-6; // days (~0.1 s)
+		}
+		if (!converged)
+		{
+			t += period; // e.g. object near the celestial pole: skip this cycle
+			continue;
+		}
+		const bool newCrossing = result.isEmpty() || jd - result.last() > 0.5 * period;
+		if (newCrossing && startJD <= jd && jd <= endJD && v.angle(target) <= tolerance)
+			result.append(jd);
+		t = jd + period; // the nearest crossing is at most half a cycle before t, so t always moves forward
+	}
+	return result;
+}
+
+QList<double> findSamplesAfterLocalMinima(const std::function<double(double)>& f, const double startJD, const double stopJD, const double step)
+{
+	QList<double> result;
+	if (step <= 0.)
+		return result;
+
+	// The step stays constant. A function like the distance of two objects is smallest at the very events
+	// searched for, and a longer step taken there can jump past the minimum (issue #5228).
+	double prevValue = f(startJD);
+	int prevSign = 0;
+	for (double jd = startJD + step; jd <= stopJD; jd += step)
+	{
+		const double value = f(jd);
+		const int valueSign = sign(value - prevValue);
+		if (prevSign == -1 && valueSign != -1)
+			result.append(jd);
+		prevValue = value;
+		prevSign = valueSign;
+	}
+	return result;
 }
 
 } // end of the StelUtils namespace

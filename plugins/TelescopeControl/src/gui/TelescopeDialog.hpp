@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
  
-#ifndef _TELESCOPEDIALOG_HPP_
-#define _TELESCOPEDIALOG_HPP_
+#ifndef TELESCOPEDIALOG_HPP
+#define TELESCOPEDIALOG_HPP
 
 #include <QObject>
 #include <QHash>
@@ -28,10 +28,8 @@
 #include <QStandardItemModel>
 
 #include "StelDialog.hpp"
-#include "TelescopeControlGlobals.hpp"
+#include "TelescopeControl.hpp"
 #include "TelescopeConfigurationDialog.hpp"
-
-using namespace TelescopeControlGlobals;
 
 class Ui_telescopeDialogForm;
 class TelescopeConfigurationDialog;
@@ -41,29 +39,19 @@ class TelescopeDialog : public StelDialog
 {
 	Q_OBJECT
 public:
-	TelescopeDialog();
-	virtual ~TelescopeDialog();
+	TelescopeDialog(const QString &dialogName=QString("TelescopeDialog"), QObject* parent=nullptr);
+	~TelescopeDialog() override;
 	void updateStyle();
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots
-	virtual void createDialogContent();
+	void createDialogContent() override;
 	Ui_telescopeDialogForm* ui;
 	
 private:
-	enum TelescopeStatus {
-		StatusNA = 0,
-		StatusStarting,
-		StatusConnecting,
-		StatusConnected,
-		StatusDisconnected,
-		StatusStopped,
-		StatusCount
-	};
-	
 	//! Update the text and the tooltip of the ChangeStatus button
 	void updateStatusButtonForSlot(int slot);
 	
@@ -76,9 +64,9 @@ private:
 	void setHeaderNames();
 	void updateWarningTexts();
 	
-	QString getTypeLabel(ConnectionType type);
-	void addModelRow(int slotNumber, ConnectionType type, TelescopeStatus status, const QString& name);
-	void updateModelRow(int rowNumber, ConnectionType type, TelescopeStatus status, const QString& name);
+	QString getTypeLabel(TelescopeControl::ConnectionType type);
+	void addModelRow(int slotNumber, TelescopeControl::ConnectionType type, TelescopeControl::TelescopeStatus status, const QString& name);
+	void updateModelRow(int rowNumber, TelescopeControl::ConnectionType type, TelescopeControl::TelescopeStatus status, const QString& name);
 	
 private slots:
 	void buttonChangeStatusPressed(void);
@@ -86,18 +74,19 @@ private slots:
 	void buttonAddPressed(void);
 	void buttonRemovePressed(void);
 	
-	void checkBoxUseExecutablesToggled(bool);
 	void buttonBrowseServerDirectoryPressed(void);
 	
 	//! Slot for receiving information from TelescopeConfigurationDialog
-	void saveChanges(QString name, ConnectionType type);
+	void saveChanges(QString name, TelescopeControl::ConnectionType type);
 	//! Slot for receiving information from TelescopeConfigurationDialog
 	void discardChanges(void);
 	
-	void selectTelecope(const QModelIndex &);
+	void selectTelescope(const QModelIndex &);
 	void configureTelescope(const QModelIndex &);
 	
-	//! Update the list of telescopes with their current states
+	//! Update the list of telescopes with their current states.
+	//! This is called every 200ms by a QTimer!
+	// FIXME! This should be triggered by signals from the telescopes!
 	void updateTelescopeStates(void);
 
 private:
@@ -111,19 +100,17 @@ private:
 		ColumnCount		//!< total number of columns
 	};
 	
-	QHash<int, QString> statusString;
-	TelescopeConfigurationDialog configurationDialog;
-	
-	QStandardItemModel * telescopeListModel;
-	
 	TelescopeControl * telescopeManager;
-	
-	TelescopeStatus telescopeStatus[SLOT_NUMBER_LIMIT];
-	ConnectionType telescopeType[SLOT_NUMBER_LIMIT];
+	QMap<int, QString> statusString;
+	TelescopeConfigurationDialog configurationDialog;
+	QStandardItemModel * telescopeListModel;
+
+	TelescopeControl::TelescopeStatus telescopeStatus[TelescopeControl::SLOT_NUMBER_LIMIT];
+	TelescopeControl::ConnectionType connectionTypes[TelescopeControl::SLOT_NUMBER_LIMIT];
 	
 	int telescopeCount;
 	int configuredSlot;
 	bool configuredTelescopeIsNew;
 };
 
-#endif // _TELESCOPEDIALOG_
+#endif // TELESCOPEDIALOG_HPP

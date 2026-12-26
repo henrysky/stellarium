@@ -21,6 +21,8 @@
 #include <QPluginLoader>
 #include <QSettings>
 #include <QDir>
+#include <QCoreApplication>
+#include <QRegularExpression>
 
 #include "StelModuleMgr.hpp"
 #include "StelApp.hpp"
@@ -29,8 +31,8 @@
 #include "StelPluginInterface.hpp"
 #include "StelPropertyMgr.hpp"
 #include "StelIniParser.hpp"
-
-
+#include "StelLocaleMgr.hpp"
+#include "StelUtils.hpp"
 
 StelModuleMgr::StelModuleMgr() : callingListsToRegenerate(true), pluginDescriptorListLoaded(false)
 {
@@ -100,7 +102,7 @@ void StelModuleMgr::unloadModule(const QString& moduleID, bool alsoDelete)
 /*************************************************************************
  Get the corresponding module or Q_NULLPTR if can't find it.
 *************************************************************************/
-StelModule* StelModuleMgr::getModule(const QString& moduleID, bool noWarning)
+StelModule* StelModuleMgr::getModule(const QString& moduleID, bool noWarning) const
 {
 	StelModule* module = modules.value(moduleID, Q_NULLPTR);
 	if (module == Q_NULLPTR)
@@ -117,13 +119,13 @@ StelModule* StelModuleMgr::getModule(const QString& moduleID, bool noWarning)
 *************************************************************************/
 StelModule* StelModuleMgr::loadPlugin(const QString& moduleID)
 {
-	foreach (const PluginDescriptor& desc, getPluginsList())
+	for (const auto& desc : getPluginsList())
 	{
 		if (desc.info.id==moduleID)
 		{
 			Q_ASSERT(desc.pluginInterface);
 			StelModule* sMod = desc.pluginInterface->getStelModule();
-			qDebug() << "Loaded plugin" << moduleID;
+			qInfo() << "Loaded plugin" << moduleID;
 			pluginDescriptorList[moduleID].loaded=true;
 			return sMod;
 		}
@@ -134,7 +136,7 @@ StelModule* StelModuleMgr::loadPlugin(const QString& moduleID)
 
 QObjectList StelModuleMgr::loadExtensions(const QString &moduleID)
 {
-	foreach (const PluginDescriptor& desc, getPluginsList())
+	for (const auto& desc : getPluginsList())
 	{
 		if (desc.info.id==moduleID)
 		{
@@ -156,7 +158,7 @@ QObjectList StelModuleMgr::loadExtensions(const QString &moduleID)
 
 struct StelModuleOrderComparator
 {
-	StelModuleOrderComparator(StelModule::StelModuleActionName aaction) : action(aaction) {;}
+	StelModuleOrderComparator(StelModule::StelModuleActionName aaction) : action(aaction) {}
 	bool operator()(StelModule* x, StelModule* y) {return x->getCallOrder(action)<y->getCallOrder(action);}
 private:
 	StelModule::StelModuleActionName action;
@@ -174,8 +176,7 @@ void StelModuleMgr::unloadAllPlugins()
 		if (d.loaded==false)
 			continue;
 		unloadModule(d.info.id, true);
-		qDebug() << "Unloaded plugin" << d.info.id;
-	
+		qInfo() << "Unloaded plugin" << d.info.id;
 	}
 	// Call update now to make sure that all references to the now deleted plugins modules
 	// are removed (fix crashes at application shutdown).
@@ -192,24 +193,31 @@ void StelModuleMgr::setPluginLoadAtStartup(const QString& key, bool b)
 	}
 }
 
+bool StelModuleMgr::isPluginLoaded(const QString &moduleID)
+{
+	if (pluginDescriptorList.contains(moduleID))
+		return pluginDescriptorList[moduleID].loaded;
+	else
+		return false;
+}
+
 /*************************************************************************
  Generate properly sorted calling lists for each action (e,g, draw, update)
  according to modules orders dependencies
 *************************************************************************/
 void StelModuleMgr::generateCallingLists()
 {
-	QMap<StelModule::StelModuleActionName, QList<StelModule*> >::iterator mc;
 	// For each actions (e.g. "draw", "update", etc..)
-	for(mc=callOrders.begin();mc!=callOrders.end();++mc)
+	for (auto mc = callOrders.begin(); mc != callOrders.end(); ++mc)
 	{
 		// Flush previous call orders
 		mc.value().clear();
 		// and init them with modules in creation order
-		foreach (StelModule* m, getAllModules())
+		for (auto& m : getAllModules())
 		{
 			mc.value().push_back(m);
 		}
-		qSort(mc.value().begin(), mc.value().end(), StelModuleOrderComparator(mc.key()));
+		std::sort(mc.value().begin(), mc.value().end(), StelModuleOrderComparator(mc.key()));
 	}
 }
 
@@ -225,7 +233,7 @@ QList<StelModuleMgr::PluginDescriptor> StelModuleMgr::getPluginsList()
 
 	// First list all static plugins.
 	// If a dynamic plugin with the same ID exists, it will take precedence on the static one.
-	foreach (QObject *plugin, QPluginLoader::staticInstances())
+	for (auto& plugin : QPluginLoader::staticInstances())
 	{
 		StelPluginInterface* pluginInterface = qobject_cast<StelPluginInterface*>(plugin);
 		if (pluginInterface)
@@ -237,22 +245,34 @@ QList<StelModuleMgr::PluginDescriptor> StelModuleMgr::getPluginsList()
 		}
 	}
 
-	// Then list dynamic libraries from the modules/ directory
-	QSet<QString> moduleDirs;
-	moduleDirs = StelFileMgr::listContents("modules",StelFileMgr::Directory);
+	QStringList modules;
 
-	foreach (QString dir, moduleDirs)
+	// Then list dynamic libraries from the modules/ directory
+	const QSet<QString> moduleDirs = StelFileMgr::listContents("modules",StelFileMgr::Directory);
+
+	for (auto &dir : moduleDirs)
 	{
 		QString moduleFullPath = QString("modules/") + dir + "/lib" + dir;
 #ifdef Q_OS_WIN
 		moduleFullPath += ".dll";
-#else
-#ifdef Q_OS_MAC
+#elif defined(Q_OS_MACOS)
 		moduleFullPath += ".dylib";
 #else
 		moduleFullPath += ".so";
 #endif
+
+		modules += moduleFullPath;
+	}
+
+#if defined(Q_OS_ANDROID)
+	for( QFileInfo& info : QDir(QCoreApplication::applicationDirPath()).entryInfoList( QStringList() << "libmodule_*.so" , QDir::Files ) )
+	{
+		modules += info.absoluteFilePath();
+	}
 #endif
+
+	foreach (QString moduleFullPath, modules)
+	{
 		moduleFullPath = StelFileMgr::findFile(moduleFullPath, StelFileMgr::File);
 		if (moduleFullPath.isEmpty())
 			continue;
@@ -261,7 +281,7 @@ QList<StelModuleMgr::PluginDescriptor> StelModuleMgr::getPluginsList()
 		if (!loader.load())
 		{
 			qWarning() << "Couldn't load the dynamic library:" << QDir::toNativeSeparators(moduleFullPath) << ": " << loader.errorString();
-			qWarning() << "Plugin" << dir << "will not be loaded.";
+			qWarning() << "Plugin" << moduleFullPath << "will not be loaded.";
 			continue;
 		}
 
@@ -269,7 +289,7 @@ QList<StelModuleMgr::PluginDescriptor> StelModuleMgr::getPluginsList()
 		if (!obj)
 		{
 			qWarning() << "Couldn't open the dynamic library:" << QDir::toNativeSeparators(moduleFullPath) << ": " << loader.errorString();
-			qWarning() << "Plugin" << dir << "will not be open.";
+			qWarning() << "Plugin" << moduleFullPath << "will not be open.";
 			continue;
 		}
 
@@ -287,7 +307,7 @@ QList<StelModuleMgr::PluginDescriptor> StelModuleMgr::getPluginsList()
 	QSettings* conf = StelApp::getInstance().getSettings();
 	Q_ASSERT(conf);
 	conf->beginGroup("plugins_load_at_startup");
-	for (QMap<QString, StelModuleMgr::PluginDescriptor>::Iterator iter=pluginDescriptorList.begin();iter!=pluginDescriptorList.end();++iter)
+	for (auto iter = pluginDescriptorList.begin(); iter != pluginDescriptorList.end(); ++iter)
 	{
 		bool startByDefault = iter.value().info.startByDefault;
 		iter->loadAtStartup = conf->value(iter.key(), startByDefault).toBool();
@@ -298,4 +318,27 @@ QList<StelModuleMgr::PluginDescriptor> StelModuleMgr::getPluginsList()
 
 	pluginDescriptorListLoaded = true;
 	return pluginDescriptorList.values();
+}
+
+QString StelModuleMgr::getStandardSupportLinksInfo(QString moduleName, bool furtherInfo)
+{
+	// Regexp to replace {text} with an HTML link.
+	static const QRegularExpression a_rx("[{]([^{]*)[}]");
+	QString html;
+	html += "<h3>" + q_("Links") + "</h3>";
+	html += "<p>" + QString(q_("Support is provided via the Github website.  Be sure to put \"%1\" in the subject when posting.")).arg(moduleName) + "</p>";
+	html += "<p><ul>";
+	// TRANSLATORS: The text between braces is the text of an HTML link.
+	html += "<li>" + q_("If you have a question, you can {get an answer here}.").toHtmlEscaped().replace(a_rx, "<a href=\"https://groups.google.com/forum/#!forum/stellarium\">\\1</a>") + "</li>";
+	// TRANSLATORS: The text between braces is the text of an HTML link.
+	html += "<li>" + q_("Bug reports and feature requests can be made {here}.").toHtmlEscaped().replace(a_rx, "<a href=\"https://github.com/Stellarium/stellarium/issues\">\\1</a>") + "</li>";
+	html += "</ul></p>";
+	if (furtherInfo)
+	{
+		QString URL = QString("<a href=\"http://stellarium.org/doc/%1/\">\\1</a>").arg(StelUtils::getApplicationSeries());
+		// TRANSLATORS: The text between braces is the text of an HTML link.
+		html += "<p>" + q_("Further information can be found in the {developer documentation}.").toHtmlEscaped().replace(a_rx, URL) + "</p>";
+	}
+
+	return html;
 }

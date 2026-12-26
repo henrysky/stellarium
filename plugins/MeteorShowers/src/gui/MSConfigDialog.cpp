@@ -21,18 +21,28 @@
 
 #include "MSConfigDialog.hpp"
 #include "StelApp.hpp"
+#include "StelVersion.hpp"
 #include "StelGui.hpp"
+#include "StelModuleMgr.hpp"
+#include "StelTranslator.hpp"
 #include "ui_MSConfigDialog.h"
 
 MSConfigDialog::MSConfigDialog(MeteorShowersMgr* mgr)
 	: StelDialog("MeteorShowers")
 	, m_mgr(mgr)
 	, m_ui(new Ui_MSConfigDialog)
+	, m_updateTimer(Q_NULLPTR)
 {
 }
 
 MSConfigDialog::~MSConfigDialog()
 {
+	if (m_updateTimer)
+	{
+		m_updateTimer->stop();
+		delete m_updateTimer;
+		m_updateTimer = Q_NULLPTR;
+	}
 	delete m_ui;
 }
 
@@ -50,52 +60,68 @@ void MSConfigDialog::createDialogContent()
 	m_ui->setupUi(dialog);
 	m_ui->tabs->setCurrentIndex(0);
 
-#ifdef Q_OS_WIN
-	// Kinetic scrolling for tablet pc and pc
-	QList<QWidget *> addscroll;
-	addscroll << m_ui->about;
-	installKineticScrolling(addscroll);
-#endif
+	// Kinetic scrolling
+	kineticScrollingList << m_ui->about;
+	StelGui* gui= dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
+	if (gui)
+	{
+		enableKineticScrolling(gui->getFlagUseKineticScrolling());
+		connect(gui, &StelGui::flagUseKineticScrollingChanged, this, &MSConfigDialog::enableKineticScrolling);
+	}
 
-	connect(&StelApp::getInstance(), SIGNAL(languageChanged()), this, SLOT(retranslate()));
-	connect(m_ui->closeStelWindow, SIGNAL(clicked()), this, SLOT(close()));
-	connect(m_ui->TitleBar, SIGNAL(movedTo(QPoint)), this, SLOT(handleMovedTo(QPoint)));
-	connect(m_ui->bRestoreDefaults, SIGNAL(clicked()), m_mgr, SLOT(restoreDefaultSettings()));
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &MSConfigDialog::retranslate);
+	connect(m_ui->titleBar, &TitleBar::closeClicked, this, &StelDialog::close);
+	connect(m_ui->titleBar, &TitleBar::movedTo, this, &StelDialog::handleMovedTo);
+	connect(m_ui->bRestoreDefaults, &QPushButton::clicked, this, &MSConfigDialog::restoreDefaults);
 
 	// General tab
-	connect(m_ui->enableAtStartUp, SIGNAL(clicked(bool)), m_mgr, SLOT(setEnableAtStartup(bool)));
-	connect(m_ui->showEnableButton, SIGNAL(clicked(bool)), m_mgr, SLOT(setShowEnableButton(bool)));
-	connect(m_ui->showSearchButton, SIGNAL(clicked(bool)), m_mgr, SLOT(setShowSearchButton(bool)));
+	connect(m_ui->enableAtStartUp, &QCheckBox::clicked, m_mgr, &MeteorShowersMgr::setEnableAtStartup);
+	connect(m_ui->showEnableButton, &QCheckBox::clicked, m_mgr, &MeteorShowersMgr::setShowEnableButton);
+	connect(m_ui->showSearchButton, &QCheckBox::clicked, m_mgr, &MeteorShowersMgr::setShowSearchButton);
 
 	// Radiant tab
-	connect(m_ui->enableMarker, SIGNAL(clicked(bool)), m_mgr, SLOT(setEnableMarker(bool)));
-	connect(m_ui->activeRadiantsOnly, SIGNAL(clicked(bool)), m_mgr, SLOT(setActiveRadiantOnly(bool)));
-	connect(m_ui->enableLabels, SIGNAL(clicked(bool)), m_mgr, SLOT(setEnableLabels(bool)));
-	connect(m_ui->fontSize, SIGNAL(valueChanged(int)), m_mgr, SLOT(setFontSize(int)));
+	connect(m_ui->enableMarker, &QGroupBox::clicked, m_mgr, &MeteorShowersMgr::setEnableMarker);
+	connect(m_ui->activeRadiantsOnly, &QCheckBox::clicked, m_mgr, &MeteorShowersMgr::setActiveRadiantOnly);
+	connect(m_ui->enableLabels, &QCheckBox::clicked, m_mgr, &MeteorShowersMgr::setEnableLabels);
+	connect(m_ui->fontSize, qOverload<int>(&QSpinBox::valueChanged), m_mgr, &MeteorShowersMgr::setFontSize);
 
-	connect(m_ui->setColorARG, SIGNAL(clicked()), this, SLOT(setColorARG()));
-	connect(m_ui->setColorARC, SIGNAL(clicked()), this, SLOT(setColorARC()));
-	connect(m_ui->setColorIR, SIGNAL(clicked()), this, SLOT(setColorIR()));
+	m_ui->setColorARG->setup("MeteorShowers.colorARG", "MeteorShowers/colorARG");
+	m_ui->setColorARC->setup("MeteorShowers.colorARC", "MeteorShowers/colorARC");
+	m_ui->setColorIR ->setup("MeteorShowers.colorIR",  "MeteorShowers/colorIR");
 
 	// Update tab
-	connect(m_ui->enableUpdates, SIGNAL(clicked(bool)), m_mgr, SLOT(setEnableAutoUpdates(bool)));
-	connect(m_ui->updateFrequency, SIGNAL(valueChanged(int)), m_mgr, SLOT(setUpdateFrequencyHours(int)));
-	connect(m_ui->bUpdate, SIGNAL(clicked()), m_mgr, SLOT(updateCatalog()));
+	connect(m_ui->enableUpdates, &QGroupBox::clicked, m_mgr, &MeteorShowersMgr::setEnableAutoUpdates);
+	connect(m_ui->updateFrequency, qOverload<int>(&QSpinBox::valueChanged), m_mgr, &MeteorShowersMgr::setUpdateFrequencyHours);
+	connect(m_ui->bUpdate, &QPushButton::clicked, m_mgr, &MeteorShowersMgr::updateCatalog);
 
-	connect(m_ui->enableUpdates, SIGNAL(clicked()), this, SLOT(refreshUpdateTab()));
-	connect(m_ui->updateFrequency, SIGNAL(valueChanged(int)), this, SLOT(refreshUpdateTab()));
-	connect(m_ui->bUpdate, SIGNAL(clicked()), this, SLOT(refreshUpdateTab()));
-	connect(m_mgr, SIGNAL(downloadStatusChanged(DownloadStatus)), this, SLOT(refreshUpdateTab()));
+	connect(m_ui->enableUpdates, &QGroupBox::clicked, this, &MSConfigDialog::refreshUpdateTab);
+	connect(m_ui->updateFrequency, qOverload<int>(&QSpinBox::valueChanged), this, &MSConfigDialog::refreshUpdateTab);
+	connect(m_ui->bUpdate, &QPushButton::clicked, this, &MSConfigDialog::refreshUpdateTab);
+	connect(m_mgr, &MeteorShowersMgr::updateStateChanged, this, &MSConfigDialog::updateStateReceiver);
+	connect(m_mgr, &MeteorShowersMgr::jsonUpdateComplete, this, &MSConfigDialog::updateCompleteReceiver);	
+	m_updateTimer = new QTimer(this);
+	connect(m_updateTimer, &QTimer::timeout, this, &MSConfigDialog::refreshUpdateTab);
+	m_updateTimer->start(7000); // Duration of time to display changing status in update tab
 
 	// About tab
 	setAboutHtml();
-	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
 	if (gui)
 	{
 		m_ui->about->document()->setDefaultStyleSheet(QString(gui->getStelStyle().htmlStyleSheet));
 	}
-
+	updateGuiFromSettings();
 	init();
+}
+
+void MSConfigDialog::restoreDefaults()
+{
+	if (askConfirmation())
+	{
+		qDebug() << "[MeteorShower] restore defaults...";
+		m_mgr->restoreDefaultSettings();
+	}
+	else
+		qDebug() << "[MeteorShower] restore defaults is canceled...";
 }
 
 void MSConfigDialog::init()
@@ -110,7 +136,6 @@ void MSConfigDialog::init()
 	m_ui->activeRadiantsOnly->setChecked(m_mgr->getActiveRadiantOnly());
 	m_ui->enableLabels->setChecked(m_mgr->getEnableLabels());
 	m_ui->fontSize->setValue(m_mgr->getFontSize());
-	refreshMarkersColor();
 
 	// Update tab
 	refreshUpdateTab();
@@ -125,96 +150,57 @@ void MSConfigDialog::refreshUpdateTab()
 	m_ui->lastUpdate->setDateTime(m_mgr->getLastUpdate());
 	m_ui->bUpdate->setEnabled(true);
 
-	QString msg;
-	MeteorShowersMgr::DownloadStatus s = m_mgr->getStatusOfLastUpdate();
-	if (s == MeteorShowersMgr::UPDATING)
-	{
-		msg = q_("Updating...");
-		m_ui->bUpdate->setEnabled(false);
-	}
-	else if (s == MeteorShowersMgr::UPDATED)
-	{
-		msg = q_("Successfully updated!");
-	}
-	else if (s == MeteorShowersMgr::FAILED)
-	{
-		msg = q_("Failed!");
-	}
+	QString nextUpdate = q_("Next update");
+	if (!m_mgr->getEnableAutoUpdates())
+		m_ui->status->setText(q_("Internet updates disabled"));
+	else if (m_mgr->getUpdateState() == MeteorShowersMgr::Updating)
+		m_ui->status->setText(q_("Updating..."));
 	else
 	{
-		msg = q_("Outdated!");
+		m_ui->status->setText("-");
 	}
-	m_ui->status->setText(msg);
 }
 
-void MSConfigDialog::refreshMarkersColor()
+void MSConfigDialog::updateStateReceiver(MeteorShowersMgr::UpdateState state)
 {
-	Vec3f c = m_mgr->getColorARG();
-	QColor color(c[0], c[1], c[2]);
-	m_ui->setColorARG->setStyleSheet("background-color:" + color.name() + ";");
-
-	c = m_mgr->getColorARC();
-	color = QColor(c[0], c[1], c[2]);
-	m_ui->setColorARC->setStyleSheet("background-color:" + color.name() + ";");
-
-	c = m_mgr->getColorIR();
-	color = QColor(c[0], c[1], c[2]);
-	m_ui->setColorIR->setStyleSheet("background-color:" + color.name() + ";");
-}
-
-void MSConfigDialog::setColorARG()
-{
-	Vec3f c = m_mgr->getColorARG();
-	QColor color(c[0], c[1], c[2]);
-	color = QColorDialog::getColor(color);
-	if (color.isValid())
+	if (state==MeteorShowersMgr::Updating)
+		m_ui->status->setText(q_("Updating now..."));
+	else if (state==MeteorShowersMgr::DownloadError || state==MeteorShowersMgr::OtherError)
 	{
-		m_ui->setColorARG->setStyleSheet("background-color:" + color.name() + ";");
-		m_mgr->setColorARG(Vec3f(color.red(), color.green(), color.blue()));
+		m_ui->status->setText(q_("Update error"));
+		m_updateTimer->start();  // make sure message is displayed for a while...
 	}
 }
 
-void MSConfigDialog::setColorARC()
+void MSConfigDialog::updateCompleteReceiver(void)
 {
-	Vec3f c = m_mgr->getColorARC();
-	QColor color(c[0], c[1], c[2]);
-	color = QColorDialog::getColor(color);
-	if (color.isValid())
-	{
-		m_ui->setColorARC->setStyleSheet("background-color:" + color.name() + ";");
-		m_mgr->setColorARC(Vec3f(color.red(), color.green(), color.blue()));
-	}
+	m_ui->status->setText(QString(q_("Successfully updated")));
+	m_updateTimer->start();
+	QTimer *timer = new QTimer(this);
+	connect(timer, &QTimer::timeout, this, &MSConfigDialog::refreshUpdateTab);
+	setAboutHtml();
 }
 
-void MSConfigDialog::setColorIR()
+void MSConfigDialog::updateGuiFromSettings(void)
 {
-	Vec3f c = m_mgr->getColorIR();
-	QColor color(c[0], c[1], c[2]);
-	color = QColorDialog::getColor(color);
-	if (color.isValid())
-	{
-		m_ui->setColorIR->setStyleSheet("background-color:" + color.name() + ";");
-		m_mgr->setColorIR(Vec3f(color.red(), color.green(), color.blue()));
-	}
+	m_ui->enableUpdates->setChecked(m_mgr->getEnableAutoUpdates());
+	refreshUpdateTab();
 }
 
 void MSConfigDialog::setAboutHtml()
 {
 	QString html = "<html><head></head><body>"
 	"<h2>" + q_("Meteor Showers Plug-in") + "</h2>"
-	"<table width=\"90%\">"
-		"<tr width=\"30%\">"
-			"<td><strong>" + q_("Version") + ":</strong></td>"
-			"<td>" + METEORSHOWERS_PLUGIN_VERSION + "</td>"
-		"</tr>"
-		"<tr>"
-			"<td><strong>" + q_("Author") + ":</strong></td>"
-			"<td>Marcos Cardinot &lt;mcardinot@gmail.com&gt;</td>"
-		"</tr>"
+	"<table class='layout' width=\"90%\">"
+		"<tr width=\"30%\"><td><strong>" + q_("Version") + ":</strong></td><td>" + PACKAGE_VERSION + "</td></tr>"
+		"<tr><td><strong>" + q_("License") + ":</strong></td><td>" + METEORSHOWERS_PLUGIN_LICENSE + "</td></tr>"
+		"<tr><td><strong>" + q_("Author") + ":</strong></td><td>Marcos Cardinot &lt;mcardinot@gmail.com&gt;</td></tr>"
+		"<tr><td rowspan='2'><strong>" + q_("Contributors") + ":</strong></td><td>Alexander Wolf</td></tr>"
+		"<tr><td>Worachate Boonplod</td></tr>"
 	"</table>"
 	"<p>"
 	+ q_(
-		"This plugin enables you to simulate periodic meteor showers and "
+		"This plugin enables you to simulate and predict periodic meteor showers and "
 		"to display a marker for each active and inactive radiant."
 	) +
 	"</p>"
@@ -222,36 +208,38 @@ void MSConfigDialog::setAboutHtml()
 	+ q_(
 		"By a single click on the radiant's marker, you can see all the "
 		"details about its position and activity. Most data used on this "
-		"plugin comes from the official <a href=\"http://imo.net\">International "
-		"Meteor Organization</a> catalog."
+		"plugin comes from the official <a href=\"https://imo.net\">International "
+		"Meteor Organization</a> catalog and <a href=\"https://www.ta3.sk/IAUC22DB/MDC2007/\">IAU Meteor Data Center</a>."
 	) +
 	"</p>"
 	+ q_(
 	"<p>"
 		"It has three types of markers:"
-		"<ul>"
-			"<li>"
-				"<b>Confirmed:</b> "
-				"the radiant is active and its data was confirmed."
+		"<dl>"
+			"<dt><strong>Confirmed</strong></dt><dd>"
+				"The radiant is active and its data was confirmed."
 				" Thus, this is a historical (really occurred in the past) or predicted"
 				" meteor shower."
-			"</li>"
-			"<li>"
-				"<b>Generic:</b> "
-				"the radiant is active, but its data was not confirmed."
+			"</dd>"
+			"<dt><strong>Generic</strong></dt><dd>"
+				"The radiant is active, but its data was not confirmed."
 				" It means that this can occur in real life, but that we do not have proper"
 				" data about its activity for the current year."
-			"</li>"
-			"<li>"
-				"<b>Inactive:</b> "
-				"the radiant is inactive for the current sky date."
-			"</li>"
-		"</ul>"
+			"</dd>"
+			"<dt><strong>Inactive</strong></dt><dd>"
+				"The radiant is inactive for the current sky date."
+			"</dt>"
+		"</dl>"
 	"</p>"
-	) +
+	)
+	+ "<p>"
+	+ q_("This plugin uses two models to calculate ZHR, assuming that the activity profile of meteor "
+		"shower follows the double exponential shape. To predict the local hourly rate, altitude of "
+		"radiant and limiting magnitude of the sky are taken into account. "
+		"Moonlight can also reduce the hourly rate, but it doesn't take into account.") +
+	"</p>" +
 	"<h3>" + q_("Terms") + "</h3>"
-	"<p><b>" + q_("Meteor shower") + "</b>"
-		"<br />" +
+	"<dl><dt><strong>" + q_("Meteor shower") + "</strong></dt><dd>" +
 		q_("A meteor shower is a celestial event in which a number of meteors are observed to "
 		"radiate, or originate, from one point in the night sky. These meteors are caused by "
 		"streams of cosmic debris called meteoroids entering Earth's atmosphere at extremely "
@@ -259,14 +247,12 @@ void MSConfigDialog::setAboutHtml()
 		"so almost all of them disintegrate and never hit the Earth's surface. Intense or "
 		"unusual meteor showers are known as meteor outbursts and meteor storms, which may "
 		"produce greater than 1,000 meteors an hour.") +
-	"</p>"
-	"<p><b>" + q_("Radiant") + "</b>"
-		"<br />" +
+	"<br/></dd>"
+	"<dt><strong>" + q_("Radiant") + "</strong></dt><dd>" +
 		q_("The radiant or apparent radiant of a meteor shower is the point in the sky, from "
 		   "which (to a planetary observer) meteors appear to originate. The Perseids, for "
 		   "example, are meteors which appear to come from a point within the constellation "
-		   "of Perseus.") +
-	"</p>"
+		   "of Perseus.") +	
 	"<p>" +
 		q_("An observer might see such a meteor anywhere in the sky but the direction of motion, "
 		   "when traced back, will point to the radiant. A meteor that does not point back to the "
@@ -274,46 +260,58 @@ void MSConfigDialog::setAboutHtml()
 		   "that shower.") +
 	"</p>"
 	"<p>" + q_("Many showers have a radiant point that changes position during the interval when it "
-		   "appears. For example, the radiant point for the Delta Aurigids drifts by more than a "
+		   "appears. For example, the radiant point for the October Delta Aurigids drifts by more than a "
 		   "degree per night.") +
-	"</p>"
-	"<p><b>" + q_("Zenithal Hourly Rate (ZHR)") + "</b>"
-		"<br />" +
+	"</p></dd>"
+	"<dt><strong>" + q_("Zenithal Hourly Rate (ZHR)") + "</strong></dt><dd>" +
 		q_("In astronomy, the Zenithal Hourly Rate (ZHR) of a meteor shower is the number of meteors "
 		   "a single observer would see in one hour under a clear, dark sky (limiting apparent "
 		   "magnitude of 6.5) if the radiant of the shower were at the zenith. The rate that can "
 		   "effectively be seen is nearly always lower and decreases the closer the radiant is to "
 		   "the horizon.") +
-	"</p>"
-	"<p><b>" + q_("Population index") + "</b>"
-		"<br />" +
+	"<br/></dd>"
+	"<dt><strong>ZHR<sub>max</sub></strong></dt><dd>" +
+		q_("The maximum ZHR of a meteor shower at peak date and time when Earth passes through the "
+		   "densest region of meteoroid stream.") +
+	"<br/></dd>" +
+	"<dt><strong>" + q_("Current ZHR") + "</strong></dt><dd>" +
+		q_("The ZHR at given time, assuming that the activity profile of meteor shower follows the double exponential shape.") +
+	"<br/></dd>" +
+	"<dt><strong>" + q_("Local Hourly Rate") + "</strong></dt><dd>" +
+		q_("The number of meteors in one hour for current location, it is the actual expected rate, calculated by "
+		   "taking altitude of radiant (hourly rate decreases the closer the radiant is to the horizon) and "
+		   "limiting magnitude of the sky into account. It is nearly always lower than <i>current ZHR</i>. "
+		   "Moonlight can also reduce the hourly rate, but it doesn't take into account..") +
+	"<br/></dd>" +
+	"<dt><strong>" + q_("Population index") + "</strong></dt><dd>" +
 		q_("The population index indicates the magnitude distribution of the meteor showers. The "
 		   "values below 2.5 correspond to distributions where bright meteors are more frequent "
 		   "than average, while values above 3.0 mean that the share of faint meteors is larger "
 		   "than usual.") +
-	"</p>"
+	"<br/></dd>"
+	"<dt><strong>" + q_("Solar longitude") + "</strong></dt><dd>" +
+		q_("Solar longitude (equinox J2000) gives the position of the Earth on its orbit. "
+		   "It is a more appropriate information on a meteor shower than the date.") +
+	"</dd></dl>" +
 	"<h3>" + q_("Notes") + "</h3>"
 	"<p>" + q_("This plugin was initially created as a project of the ESA Summer of Code in Space 2013.") + "</p>"
 	"<h3>" + q_("Info") + "</h3>"
 	"<p>" + q_("Info about meteor showers you can get here:") + "</p>"
 	"<ul>"
 	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	"<li>" + QString(q_("%1Meteor shower%2 - article in Wikipedia").arg("<a href=\"https://en.wikipedia.org/wiki/Meteor_Showers\">")).arg("</a>") + "</li>"
+	"<li>" + QString(q_("%1Meteor shower%2 - article in Wikipedia")).arg("<a href=\"https://en.wikipedia.org/wiki/Meteor_Showers\">", "</a>") + "</li>"
 	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	"<li>" + QString(q_("%1International Meteor Organization%2").arg("<a href=\"http://www.imo.net/\">")).arg("</a>") + "</li>"
-	"</ul>"
-	"<h3>" + q_("Links") + "</h3>"
-	"<p>" + QString(q_("Support is provided via the Launchpad website. Be sure to put \"%1\" in the subject when posting.")).arg("Meteor Showers Plugin") + "</p>"
-	"<ul>"
+	"<li>" + QString(q_("%1International Meteor Organization%2")).arg("<a href=\"https://www.imo.net/\">", "</a>") + "</li>"
 	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	"<li>" + QString(q_("If you have a question, you can %1get an answer here%2").arg("<a href=\"https://answers.launchpad.net/stellarium\">")).arg("</a>") + "</li>"
+	"<li>" + QString(q_("%1IAU Meteor Data Center%2")).arg("<a href=\"https://www.ta3.sk/IAUC22DB/MDC2007/\">", "</a>") + "</li>"
 	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	"<li>" + QString(q_("Bug reports can be made %1here%2.")).arg("<a href=\"https://bugs.launchpad.net/stellarium\">").arg("</a>") + "</li>"
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	"<li>" + q_("If you would like to make a feature request, you can create a bug report, and set the severity to \"wishlist\".") + "</li>"
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	"<li>" + q_("If you want to read full information about the plugin, its history and format of the catalog you can %1get info here%2.").arg("<a href=\"http://stellarium.org/wiki/index.php/Meteor_Showers_plugin\">").arg("</a>") + "</li>"
-	"</ul></body></html>";
+	"<li>" + QString(q_("%1Major Showers Observations%2")).arg("<a href=\"https://www.imo.net/observations/methods/visual-observation/major/\">", "</a>") + "</li>"
+	"</ul>";
+
+	html += StelApp::getInstance().getModuleMgr().getStandardSupportLinksInfo("Meteor Showers plugin");
+	html += "</body></html>";
 
 	m_ui->about->setHtml(html);
+	// TRANSLATORS: duration
+	m_ui->updateFrequency->setSuffix(qc_(" h","time unit"));
 }

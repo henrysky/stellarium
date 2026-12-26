@@ -16,16 +16,18 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
  
-#ifndef _DUMMYDIALOG_HPP_
-#define _DUMMYDIALOG_HPP_ 1
+#ifndef DUMMYDIALOG_HPP
+#define DUMMYDIALOG_HPP
 
 #include "StelModule.hpp"
 #include <QObject>
 #include <QString>
 
+class QDialog;
+
 //! The TextUserInterface wants to intercept all key presses including those which
-//! are assigned to glocal key bindings in the main GUI definition (i.e. keys
-//! used for actions which are associated with toolbar buttons.
+//! are assigned to global key bindings in the main GUI definition (i.e. keys
+//! used for actions which are associated with toolbar buttons).
 //!
 //! This DummyDialog class allows the plugin to put the QT focus on the dialog
 //! and thus prevent global action key bindings from being handled by the main GUI
@@ -36,7 +38,7 @@ class DummyDialog : public QObject
 	Q_OBJECT
 public:
 	DummyDialog(StelModule* eventHandler);
-	~DummyDialog();
+	~DummyDialog() override;
 
 public slots:
 	void setVisible(bool);
@@ -46,12 +48,12 @@ signals:
         void visibleChanged(bool);
 
 protected:
-	bool eventFilter(QObject *obj, QEvent *event);
+	bool eventFilter(QObject *obj, QEvent *event) override;
 	void createDialogContent();
-	class CustomProxy* proxy;
-	QWidget* dialog;
+	class DummyCustomProxy* proxy;
+	QDialog* dialog;
 	StelModule* evtHandler;
 };
 
-#endif /* _DUMMYDIALOG_HPP_ */
+#endif /* DUMMYDIALOG_HPP */
 

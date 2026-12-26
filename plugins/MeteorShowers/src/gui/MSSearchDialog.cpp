@@ -21,9 +21,13 @@
 
 #include "MSSearchDialog.hpp"
 #include "StelApp.hpp"
+#include "StelGui.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelMovementMgr.hpp"
+#include "StelObjectMgr.hpp"
+#include "StelLocaleMgr.hpp"
 #include "StelUtils.hpp"
+#include "StelMainView.hpp"
 #include "ui_MSSearchDialog.h"
 
 MSSearchDialog::MSSearchDialog(MeteorShowersMgr* mgr)
@@ -53,32 +57,32 @@ void MSSearchDialog::createDialogContent()
 {
 	m_ui->setupUi(dialog);
 
-#ifdef Q_OS_WIN
-	// Kinetic scrolling for tablet pc and pc
-	QList<QWidget *> addscroll;
-	addscroll << m_ui->listEvents;
-	installKineticScrolling(addscroll);
-#endif
+	// Kinetic scrolling
+	kineticScrollingList << m_ui->listEvents;
+	StelGui* gui= dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
+	if (gui)
+	{
+		enableKineticScrolling(gui->getFlagUseKineticScrolling());
+		connect(gui, &StelGui::flagUseKineticScrollingChanged, this, &MSSearchDialog::enableKineticScrolling);
+	}
 
-	connect(this, SIGNAL(visibleChanged(bool)), this, SLOT(refreshRangeDates()));
+	connect(this, &MSSearchDialog::visibleChanged, this, &MSSearchDialog::refreshRangeDates);
 
-	connect(&StelApp::getInstance(), SIGNAL(languageChanged()), this, SLOT(retranslate()));
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &MSSearchDialog::retranslate);
 
-	connect(m_ui->closeStelWindow, SIGNAL(clicked()), this, SLOT(close()));
-	connect(m_ui->TitleBar, SIGNAL(movedTo(QPoint)), this, SLOT(handleMovedTo(QPoint)));
+	connect(m_ui->titleBar, &TitleBar::closeClicked, this, &StelDialog::close);
+	connect(m_ui->titleBar, &TitleBar::movedTo, this, &StelDialog::handleMovedTo);
 
-	connect(m_ui->searchButton, SIGNAL(clicked()), this, SLOT(checkDates()));
+	connect(m_ui->searchButton, &QPushButton::clicked, this, &MSSearchDialog::searchEvents);
 
-	connect(m_ui->listEvents, SIGNAL(doubleClicked(QModelIndex)), this, SLOT(selectEvent(QModelIndex)));
+	connect(m_ui->listEvents, &QTreeWidget::doubleClicked, this, &MSSearchDialog::selectEvent);
 
 	// bug #1350669 (https://bugs.launchpad.net/stellarium/+bug/1350669)
-	connect(m_ui->listEvents, SIGNAL(currentItemChanged(QTreeWidgetItem*,QTreeWidgetItem*)),
-		m_ui->listEvents, SLOT(repaint()));
+	connect(m_ui->listEvents, &QTreeWidget::currentItemChanged, m_ui->listEvents, qOverload<>(&QTreeWidget::repaint));
 
-	// TODO: Switch a QDateTimeEdit to StelDateTimeEdit widget to apply wide range of dates
-	QDate min = QDate(100,1,1);
-	m_ui->dateFrom->setMinimumDate(min);
-	m_ui->dateTo->setMinimumDate(min);
+	int year = QDate::fromJulianDay(StelApp::getInstance().getCore()->getJD()).year();
+	m_ui->fromYearSpinBox->setValue(year);
+	m_ui->fromYearSpinBox->setToolTip(QString("%1 %2..%3").arg(q_("Valid range years:"), QString::number(m_ui->fromYearSpinBox->minimum()), QString::number(m_ui->fromYearSpinBox->maximum())));
 
 	refreshRangeDates();
 	initListEvents();
@@ -93,39 +97,38 @@ void MSSearchDialog::initListEvents()
 	m_ui->listEvents->header()->setStretchLastSection(true);
 }
 
-void MSSearchDialog::checkDates()
-{
-	double jdFrom = m_ui->dateFrom->date().toJulianDay();
-	double jdTo = m_ui->dateTo->date().toJulianDay();
-
-	if (jdFrom > jdTo)
-	{
-		QMessageBox::warning(0, "Stellarium", q_("Start date greater than end date!"));
-	}
-	else if (jdTo-jdFrom > 365)
-	{
-		QMessageBox::warning(0, "Stellarium", q_("Time interval must be less than one year!"));
-	}
-	else
-	{
-		searchEvents();
-	}
-}
-
 void MSSearchDialog::searchEvents()
 {
 	QList<MeteorShowers::SearchResult> searchResult;
-	searchResult = m_mgr->getMeteorShowers()->searchEvents(m_ui->dateFrom->date(), m_ui->dateTo->date());
+	searchResult = m_mgr->getMeteorShowers()->searchEvents(m_ui->fromYearSpinBox->value());
 
 	//Fill list of events
 	initListEvents();
-	foreach (const MeteorShowers::SearchResult& r, searchResult)
+	for (const auto& r : std::as_const(searchResult))
 	{
-		MSTreeWidgetItem *treeItem = new MSTreeWidgetItem(m_ui->listEvents);
+		MSTreeWidgetItem* treeItem = new MSTreeWidgetItem(m_ui->listEvents);
+		treeItem->setText(ColumnCode, r.code);
 		treeItem->setText(ColumnName, r.name);
-		treeItem->setText(ColumnZHR, r.zhr);
 		treeItem->setText(ColumnDataType, r.type);
-		treeItem->setText(ColumnPeak, r.peak.toString("d MMMM yyyy"));
+		// peak JD from solar longitude
+		double peakJD = MeteorShower::JDfromSolarLongitude(r.peak, r.peakyear);
+		StelCore* core = StelApp::getInstance().getCore();
+		const double utcShift = core->getUTCOffset(core->getJD()) / 24.;
+		int Year, Month, Day;
+		StelUtils::getDateFromJulianDay(peakJD+utcShift, &Year, &Month, &Day);
+		treeItem->setText(ColumnPeak, QString("%1 %2").arg(Day).arg(StelLocaleMgr::longGenitiveMonthName(Month)));
+		if (r.zhrMin != r.zhrMax)
+			treeItem->setText(ColumnZHR, QString("%1-%2").arg(r.zhrMin).arg(r.zhrMax));
+		else
+			treeItem->setText(ColumnZHR, QString::number(r.zhrMax));
+
+		// let's store the stuff in the UserRole to allow easier sorting
+		// check MSTreeWidgetItem::operator <()
+		treeItem->setData(ColumnCode, Qt::UserRole, r.code);
+		treeItem->setData(ColumnName, Qt::UserRole, r.name);
+		treeItem->setData(ColumnDataType, Qt::UserRole, r.type);
+		treeItem->setData(ColumnPeak, Qt::UserRole, peakJD);
+		treeItem->setData(ColumnZHR, Qt::UserRole, r.zhrMax);
 	}
 
 	// adjust the column width
@@ -142,42 +145,40 @@ void MSSearchDialog::selectEvent(const QModelIndex &modelIndex)
 {
 	// plugin is disabled ? enable it automatically
 	if (!m_mgr->getEnablePlugin())
-	{
 		m_mgr->setEnablePlugin(true);
-	}
 
 	// Change date
-	QString peak = modelIndex.sibling(modelIndex.row(), ColumnPeak).data().toString();
-	StelApp::getInstance().getCore()->setJD(QDate::fromString(peak, "d MMMM yyyy").toJulianDay());
-	m_mgr->repaint();
+	StelCore *core = StelApp::getInstance().getCore();	
+	double JD = modelIndex.sibling(modelIndex.row(), ColumnPeak).data(Qt::UserRole).toDouble();
+	core->setJD(JD - core->getUTCOffset(JD)/24.);
 
 	// Find the object
 	QString nameI18n = modelIndex.sibling(modelIndex.row(), ColumnName).data().toString();
 	StelObjectP obj = m_mgr->getMeteorShowers()->searchByNameI18n(nameI18n);
 	if (!obj)
-	{
 		obj = m_mgr->getMeteorShowers()->searchByName(nameI18n);
+
+	if (obj) // Set time near transit...
+	{
+		Vec4d rts = obj->getRTSTime(core);
+		core->setJD(rts[1]);
 	}
 
-	//Move to object
-	if (obj)
-	{
-		StelMovementMgr* mvmgr = GETSTELMODULE(StelMovementMgr);
-		mvmgr->moveToObject(obj, mvmgr->getAutoMoveDuration());
-		mvmgr->setFlagTracking(true);
-	}
+	// Move to object
+	if (GETSTELMODULE(StelObjectMgr)->findAndSelectI18n(nameI18n))
+		GETSTELMODULE(StelMovementMgr)->setFlagTracking(true);
 }
 
 void MSSearchDialog::refreshRangeDates()
 {
 	int year = QDate::fromJulianDay(StelApp::getInstance().getCore()->getJD()).year();
-	m_ui->dateFrom->setDate(QDate(year, 1, 1));
-	m_ui->dateTo->setDate(QDate(year, 12, 31));
+	m_ui->fromYearSpinBox->setValue(year);
 }
 
 void MSSearchDialog::setHeaderNames()
 {
 	QStringList headerStrings;
+	headerStrings << q_("Code");
 	headerStrings << q_("Name");
 	headerStrings << q_("ZHR");
 	headerStrings << q_("Data Type");

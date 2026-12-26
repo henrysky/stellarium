@@ -1,7 +1,7 @@
 /*
  * Stellarium Quasars Plug-in GUI
  *
- * Copyright (C) 2012 Alexander Wolf
+ * Copyright (C) 2012, 2018 Alexander Wolf
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -23,18 +23,16 @@
 #include <QDateTime>
 #include <QUrl>
 #include <QFileDialog>
+#include <QColorDialog>
 
 #include "StelApp.hpp"
+#include "StelVersion.hpp"
 #include "ui_quasarsDialog.h"
 #include "QuasarsDialog.hpp"
 #include "Quasars.hpp"
 #include "StelModuleMgr.hpp"
-#include "StelObjectMgr.hpp"
-#include "StelMovementMgr.hpp"
 #include "StelStyle.hpp"
 #include "StelGui.hpp"
-#include "StelMainView.hpp"
-#include "StelFileMgr.hpp"
 #include "StelTranslator.hpp"
 
 QuasarsDialog::QuasarsDialog()
@@ -72,35 +70,37 @@ void QuasarsDialog::createDialogContent()
 	qsr = GETSTELMODULE(Quasars);
 	ui->setupUi(dialog);
 	ui->tabs->setCurrentIndex(0);	
-	connect(&StelApp::getInstance(), SIGNAL(languageChanged()),
-		this, SLOT(retranslate()));
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &QuasarsDialog::retranslate);
 
 	// Settings tab / updates group
 	ui->displayModeCheckBox->setChecked(qsr->getDisplayMode());
-	connect(ui->displayModeCheckBox, SIGNAL(stateChanged(int)), this, SLOT(setDistributionEnabled(int)));
+	connect(ui->displayModeCheckBox, &QCheckBox::stateChanged, this, &QuasarsDialog::setDistributionEnabled);
 	ui->displayAtStartupCheckBox->setChecked(qsr->getEnableAtStartup());
-	connect(ui->displayAtStartupCheckBox, SIGNAL(stateChanged(int)), this, SLOT(setDisplayAtStartupEnabled(int)));
+	connect(ui->displayAtStartupCheckBox, &QCheckBox::stateChanged, this, &QuasarsDialog::setDisplayAtStartupEnabled);
 	ui->displayShowQuasarsButton->setChecked(qsr->getFlagShowQuasarsButton());
-	connect(ui->displayShowQuasarsButton, SIGNAL(stateChanged(int)), this, SLOT(setDisplayShowQuasarsButton(int)));
-	connect(ui->internetUpdatesCheckbox, SIGNAL(stateChanged(int)), this, SLOT(setUpdatesEnabled(int)));
-	connect(ui->updateButton, SIGNAL(clicked()), this, SLOT(updateJSON()));
-	connect(qsr, SIGNAL(updateStateChanged(Quasars::UpdateState)), this, SLOT(updateStateReceiver(Quasars::UpdateState)));
-	connect(qsr, SIGNAL(jsonUpdateComplete(void)), this, SLOT(updateCompleteReceiver(void)));
-	connect(qsr, SIGNAL(jsonUpdateComplete(void)), qsr, SLOT(reloadCatalog()));
-	connect(ui->updateFrequencySpinBox, SIGNAL(valueChanged(int)), this, SLOT(setUpdateValues(int)));
+	connect(ui->displayShowQuasarsButton, &QCheckBox::stateChanged, this, &QuasarsDialog::setDisplayShowQuasarsButton);
+	ui->displayUseQuasarMarkersButton->setChecked(qsr->getFlagUseQuasarMarkers());
+	connect(ui->displayUseQuasarMarkersButton, &QCheckBox::stateChanged, this, &QuasarsDialog::setDisplayUseQuasarMarkersButton);
+	connect(ui->internetUpdatesCheckbox, &QCheckBox::stateChanged, this, &QuasarsDialog::setUpdatesEnabled);
+	connect(ui->updateButton, &QPushButton::clicked, this, &QuasarsDialog::updateJSON);
+	connect(qsr, &Quasars::updateStateChanged, this, &QuasarsDialog::updateStateReceiver);
+	connect(qsr, &Quasars::jsonUpdateComplete, this, &QuasarsDialog::updateCompleteReceiver);
+	connect(ui->updateFrequencySpinBox, qOverload<int>(&QSpinBox::valueChanged), this, &QuasarsDialog::setUpdateValues);
 	refreshUpdateValues(); // fetch values for last updated and so on
 	// if the state didn't change, setUpdatesEnabled will not be called, so we force it
 	setUpdatesEnabled(ui->internetUpdatesCheckbox->checkState());
 
+	ui->quasarMarkerColor->setup("Quasars.quasarsColor", "Quasars/marker_color");
+
 	updateTimer = new QTimer(this);
-	connect(updateTimer, SIGNAL(timeout()), this, SLOT(refreshUpdateValues()));
+	connect(updateTimer, &QTimer::timeout, this, &QuasarsDialog::refreshUpdateValues);
 	updateTimer->start(7000);
 
-	connect(ui->closeStelWindow, SIGNAL(clicked()), this, SLOT(close()));
-	connect(ui->TitleBar, SIGNAL(movedTo(QPoint)), this, SLOT(handleMovedTo(QPoint)));
+	connect(ui->titleBar, &TitleBar::closeClicked, this, &StelDialog::close);
+	connect(ui->titleBar, &TitleBar::movedTo, this, &StelDialog::handleMovedTo);
 
-	connect(ui->restoreDefaultsButton, SIGNAL(clicked()), this, SLOT(restoreDefaults()));
-	connect(ui->saveSettingsButton, SIGNAL(clicked()), this, SLOT(saveSettings()));
+	connect(ui->restoreDefaultsButton, &QPushButton::clicked, this, &QuasarsDialog::restoreDefaults);
+	connect(ui->saveSettingsButton, &QPushButton::clicked, this, &QuasarsDialog::saveSettings);
 
 	// About tab
 	setAboutHtml();
@@ -109,35 +109,25 @@ void QuasarsDialog::createDialogContent()
 		ui->aboutTextBrowser->document()->setDefaultStyleSheet(QString(gui->getStelStyle().htmlStyleSheet));
 
 	updateGuiFromSettings();
-
 }
 
 void QuasarsDialog::setAboutHtml(void)
 {
 	QString html = "<html><head></head><body>";
-	html += "<h2>" + q_("Quasars Plug-in") + "</h2><table width=\"90%\">";
-	html += "<tr width=\"30%\"><td><strong>" + q_("Version") + ":</strong></td><td>" + QUASARS_PLUGIN_VERSION + "</td></tr>";
-	html += "<tr><td><strong>" + q_("Author") + ":</strong></td><td>Alexander Wolf &lt;alex.v.wolf@gmail.com&gt;</td></tr>";
+	html += "<h2>" + q_("Quasars Plug-in") + "</h2><table class='layout' width=\"90%\">";
+	html += "<tr width=\"30%\"><td><strong>" + q_("Version") + ":</strong></td><td>" + PACKAGE_VERSION + "</td></tr>";
+	html += "<tr><td><strong>" + q_("License") + ":</strong></td><td>" + QUASARS_PLUGIN_LICENSE + "</td></tr>";
+	html += "<tr><td><strong>" + q_("Author") + ":</strong></td><td>Alexander Wolf</td></tr>";
 	html += "</table>";
 
-	html += QString("<p>%1 (<a href=\"%2\">%3</a>)</p>")
-			.arg(q_("The Quasars plugin provides visualization of some quasars brighter than visual magnitude 16. The catalogue of quasars was compiled from \"Quasars and Active Galactic Nuclei\" (13th Ed.)"))
-			.arg("http://adsabs.harvard.edu/abs/2010A%26A...518A..10V")
-			.arg(q_("Veron+ 2010"));
+	html += QString("<p>%1 (<a href=\"%2\">%3</a>)</p>").arg(
+			q_("The Quasars plugin provides visualization of some quasars brighter than visual magnitude 18. The catalogue of quasars was compiled from \"Quasars and Active Galactic Nuclei\" (13th Ed.)"),
+			"http://adsabs.harvard.edu/abs/2010A%26A...518A..10V",
+			q_("Veron+ 2010"));
 
 	html += "</ul><p>" + q_("The current catalog contains info about %1 quasars.").arg(qsr->getCountQuasars()) + "</p>";
-	html += "<h3>" + q_("Links") + "</h3>";
-	html += "<p>" + QString(q_("Support is provided via the Launchpad website.  Be sure to put \"%1\" in the subject when posting.")).arg("Quasars plugin") + "</p>";
-	html += "<p><ul>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + QString(q_("If you have a question, you can %1get an answer here%2").arg("<a href=\"https://answers.launchpad.net/stellarium\">")).arg("</a>") + "</li>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + QString(q_("Bug reports can be made %1here%2.")).arg("<a href=\"https://bugs.launchpad.net/stellarium\">").arg("</a>") + "</li>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + q_("If you would like to make a feature request, you can create a bug report, and set the severity to \"wishlist\".") + "</li>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + q_("If you want to read full information about this plugin, its history and format of the catalog, you can %1get info here%2.").arg("<a href=\"http://stellarium.org/wiki/index.php/Quasars_plugin\">").arg("</a>") + "</li>";
-	html += "</ul></p></body></html>";
+	html += StelApp::getInstance().getModuleMgr().getStandardSupportLinksInfo("Quasars plugin");
+	html += "</body></html>";
 
 	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
 	if(gui!=Q_NULLPTR)
@@ -151,6 +141,7 @@ void QuasarsDialog::setAboutHtml(void)
 
 void QuasarsDialog::refreshUpdateValues(void)
 {
+	QString nextUpdate = q_("Next update");
 	ui->lastUpdateDateTimeEdit->setDateTime(qsr->getLastUpdate());
 	ui->updateFrequencySpinBox->setValue(qsr->getUpdateFrequencyDays());
 	int secondsToUpdate = qsr->getSecondsToUpdate();
@@ -160,13 +151,25 @@ void QuasarsDialog::refreshUpdateValues(void)
 	else if (qsr->getUpdateState() == Quasars::Updating)
 		ui->nextUpdateLabel->setText(q_("Updating now..."));
 	else if (secondsToUpdate <= 60)
-		ui->nextUpdateLabel->setText(q_("Next update: < 1 minute"));
+		ui->nextUpdateLabel->setText(QString("%1: %2").arg(nextUpdate, q_("< 1 minute")));
 	else if (secondsToUpdate < 3600)
-		ui->nextUpdateLabel->setText(QString(q_("Next update: %1 minutes")).arg((secondsToUpdate/60)+1));
+	{
+		int n = (secondsToUpdate/60)+1;
+		// TRANSLATORS: minutes.
+		ui->nextUpdateLabel->setText(QString("%1: %2 %3").arg(nextUpdate, QString::number(n), qc_("m", "time")));
+	}
 	else if (secondsToUpdate < 86400)
-		ui->nextUpdateLabel->setText(QString(q_("Next update: %1 hours")).arg((secondsToUpdate/3600)+1));
+	{
+		int n = (secondsToUpdate/3600)+1;
+		// TRANSLATORS: hours.
+		ui->nextUpdateLabel->setText(QString("%1: %2 %3").arg(nextUpdate, QString::number(n), qc_("h", "time")));
+	}
 	else
-		ui->nextUpdateLabel->setText(QString(q_("Next update: %1 days")).arg((secondsToUpdate/86400)+1));
+	{
+		int n = (secondsToUpdate/86400)+1;
+		// TRANSLATORS: days.
+		ui->nextUpdateLabel->setText(QString("%1: %2 %3").arg(nextUpdate, QString::number(n), qc_("d", "time")));
+	}
 }
 
 void QuasarsDialog::setUpdateValues(int days)
@@ -206,6 +209,12 @@ void QuasarsDialog::setDisplayShowQuasarsButton(int checkState)
 	qsr->setFlagShowQuasarsButton(b);
 }
 
+void QuasarsDialog::setDisplayUseQuasarMarkersButton(int checkState)
+{
+	bool b = checkState != Qt::Unchecked;
+	qsr->setFlagUseQuasarMarkers(b);
+}
+
 void QuasarsDialog::updateStateReceiver(Quasars::UpdateState state)
 {
 	//qDebug() << "QuasarsDialog::updateStateReceiver got a signal";
@@ -225,15 +234,21 @@ void QuasarsDialog::updateCompleteReceiver(void)
 	updateTimer->start();
 	ui->lastUpdateDateTimeEdit->setDateTime(qsr->getLastUpdate());
 	QTimer *timer = new QTimer(this);
-	connect(timer, SIGNAL(timeout()), this, SLOT(refreshUpdateValues()));
+	connect(timer, &QTimer::timeout, this, &QuasarsDialog::refreshUpdateValues);
+	setAboutHtml();
 }
 
 void QuasarsDialog::restoreDefaults(void)
 {
-	qDebug() << "[Quasars] Restore defaults...";
-	qsr->restoreDefaults();
-	qsr->readSettingsFromConfig();
-	updateGuiFromSettings();
+	if (askConfirmation())
+	{
+		qDebug() << "[Quasars] restore defaults...";
+		qsr->restoreDefaults();
+		qsr->readSettingsFromConfig();
+		updateGuiFromSettings();
+	}
+	else
+		qDebug() << "[Quasars] restore defaults is canceled...";
 }
 
 void QuasarsDialog::updateGuiFromSettings(void)

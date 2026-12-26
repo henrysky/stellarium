@@ -17,7 +17,6 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#include "StelUtils.hpp"
 
 #include <cstdlib>
 #include <QCoreApplication>
@@ -26,13 +25,15 @@
 #include <QString>
 #include <QDebug>
 #include <QStandardPaths>
+#include <QProcessEnvironment>
+#include <QtGlobal>
 
-#include <stdio.h>
+#include <cstdio>
 
 #ifdef Q_OS_WIN
-#include <windows.h>
+#include <Windows.h>
 #ifndef _SHOBJ_H
-	#include <shlobj.h>
+	#include <ShlObj.h>
 	#include <QLibrary>
 #endif
 #endif
@@ -43,6 +44,7 @@
 QStringList StelFileMgr::fileLocations;
 QString StelFileMgr::userDir;
 QString StelFileMgr::screenshotDir;
+QString StelFileMgr::obsListDir;
 QString StelFileMgr::installDir;
 
 void StelFileMgr::init()
@@ -54,10 +56,26 @@ void StelFileMgr::init()
 	{
 		userDir = winApiPath + "\\Stellarium";
 	}
-#elif defined(Q_OS_MAC)
+#elif (defined(Q_OS_MACOS) && !defined(PKGSRC))
 	userDir = QDir::homePath() + "/Library/Application Support/Stellarium";
+#elif defined(Q_OS_HAIKU)
+	// Use system settings dir
+	userDir = QDir::homePath() + "/config/settings/Stellarium";
 #else
 	userDir = QDir::homePath() + "/.stellarium";
+#endif
+
+#if QT_VERSION >= 0x050A00
+	if (qEnvironmentVariableIsSet("STEL_USERDIR"))
+	{
+		userDir=qEnvironmentVariable("STEL_USERDIR");
+	}
+#else
+	QByteArray userDirCand=qgetenv("STEL_USERDIR");
+	if (!userDirCand.isEmpty())
+	{
+		userDir=QString::fromLocal8Bit(userDirCand);
+	}
 #endif
 
 	if (!QFile(userDir).exists())
@@ -73,73 +91,90 @@ void StelFileMgr::init()
 		qFatal("Error: cannot create user config directory: %s", e.what());
 	}
 
+	// There is still a chance that userDir is just a relative path!
+	QFileInfo fi(userDir);
+	if (fi.isRelative() && fi.isDir())
+	{
+		qDebug() << userDir << "looks like a relative path";
+		userDir=fi.absoluteFilePath();
+		qDebug() << "userDir now " << userDir ;
+	}
+
 	// OK, now we have the userDir set, add it to the search path
 	fileLocations.append(userDir);
 
-	
 	// Determine install data directory location
+	QStringList searchPaths;
 
-	// If we are running from the build tree, we use the files from the current directory
-	if (QFileInfo(CHECK_FILE).exists())
+	searchPaths += QProcessEnvironment::systemEnvironment().value("STELLARIUM_DATA_ROOT", ".");
+
+#if defined(Q_OS_ANDROID)
+	searchPaths += "assets:";
+	for (QFileInfo info : QDir("/storage").entryInfoList(QDir::Dirs|QDir::NoDotDot))
 	{
-		installDir = ".";
+		searchPaths += info.absoluteFilePath() + "/stellarium";
+		searchPaths += info.absoluteFilePath() + "/0/stellarium";
 	}
-	else
+	searchPaths += "/sdcard/stellarium";
+#elif (defined(Q_OS_MACOS) && !defined(PKGSRC))
+	QString relativePath = "/../Resources";
+	if (QCoreApplication::applicationDirPath().contains("src")) {
+		relativePath = "/../..";
+	}
+	QFileInfo MacOSdir(QCoreApplication::applicationDirPath() + relativePath);
+	// These two lines are used to see if the Qt bug still exists.
+	// The output from C: should simply be the parent of what is show for B:
+	// qDebug() << "B: " << MacOSdir.absolutePath();
+	// qDebug() << "C: " << MacOSdir.dir().absolutePath();
+
+	QDir ResourcesDir(MacOSdir.absolutePath());
+	if (!QCoreApplication::applicationDirPath().contains("src")) {
+		ResourcesDir.cd(QString("Resources"));
+	}
+	searchPaths += ResourcesDir.absolutePath();
+#elif defined(Q_OS_WIN)
+	searchPaths += QCoreApplication::applicationDirPath();
+#else
+	// Linux, BSD, Solaris etc.
+	// We use the value from the config.h filesystem
+	searchPaths += QFile::decodeName(INSTALL_DATADIR);
+#endif
+
+#if !defined(NDEBUG) && defined(INSTALL_DATADIR_FOR_DEBUG)
+	searchPaths += INSTALL_DATADIR_FOR_DEBUG;
+#endif
+
+#if !defined(Q_OS_ANDROID)
+	searchPaths += QCoreApplication::applicationDirPath() + QString("/../share/stellarium");
+	searchPaths += STELLARIUM_SOURCE_DIR;
+#endif
+
+	for (auto & path : searchPaths)
 	{
-	#if defined(Q_OS_MAC)
-		QString relativePath = "/../Resources";
-		if (QCoreApplication::applicationDirPath().contains("src")) {
-			relativePath = "/../..";
-		}
-		QFileInfo MacOSdir(QCoreApplication::applicationDirPath() + relativePath);
-		// These two lines are used to see if the Qt bug still exists.
-		// The output from C: should simply be the parent of what is show for B:
-		qDebug() << "B: " << MacOSdir.absolutePath();
-		qDebug() << "C: " << MacOSdir.dir().absolutePath();
-
-		QDir ResourcesDir(MacOSdir.absolutePath());
-		if (!QCoreApplication::applicationDirPath().contains("src")) {
-			ResourcesDir.cd(QString("Resources"));
-		}
-		QFileInfo installLocation(ResourcesDir.absolutePath());
-		QFileInfo checkFile(installLocation.filePath() + QString("/") + QString(CHECK_FILE));
-	#elif defined(Q_OS_WIN)		
-		QFileInfo installLocation(QCoreApplication::applicationDirPath());
-		QFileInfo checkFile(installLocation.filePath() + QDir::separator() + QString(CHECK_FILE));
-	#else
-		// Linux, BSD, Solaris etc.
-		// We use the value from the config.h filesystem
-		QFileInfo installLocation(QFile::decodeName(INSTALL_DATADIR));
-		QFileInfo checkFile(QFile::decodeName(INSTALL_DATADIR "/" CHECK_FILE));
-	#endif
-
-	#ifndef NDEBUG
-		if (!checkFile.exists())
-		{	// for DEBUG use sources location 
-			QString debugDataPath = INSTALL_DATADIR_FOR_DEBUG;
-			checkFile = QFileInfo(debugDataPath + QDir::separator() + CHECK_FILE);
-			installLocation = QFileInfo(debugDataPath);
-		}
-	#endif
-
+		QFileInfo checkFile(path + QDir::separator() + CHECK_FILE);
 		if (checkFile.exists())
 		{
-			installDir = installLocation.filePath();
+			qInfo() << "StelFileMgr found install location" << path;
+			installDir = path;
+			break;
 		}
-		else
+	}
+
+	if (installDir.isEmpty())
+	{
+#ifndef UNIT_TEST
+		for (auto & path : searchPaths)
 		{
-			qWarning() << "WARNING StelFileMgr::StelFileMgr: could not find install location:" << 
-				QDir::toNativeSeparators(installLocation.filePath()) << " (we checked for " << 
-				QDir::toNativeSeparators(checkFile.filePath()) << ").";
-			#ifndef UNIT_TEST
-			// NOTE: Hook for buildbots (using within testEphemeris)
-			qFatal("Couldn't find install directory location.");
-			#endif
+			qWarning() << "WARNING StelFileMgr::StelFileMgr: could not find install location:"
+			           << QDir::toNativeSeparators(path) << " (we checked for " << CHECK_FILE << ").";
 		}
+		// NOTE: Hook for buildbots (using within testEphemeris)
+		qFatal("Couldn't find install directory location.");
+#endif
 	}
 
 	// Then add the installation directory to the search path
-	fileLocations.append(installDir);	
+	fileLocations.append(installDir);
 }
 
 
@@ -159,7 +194,7 @@ QString StelFileMgr::findFile(const QString& path, Flags flags)
 	// explicitly specified relative paths
 	if (path[0] == '.')
 	{
-		if (fileFlagsCheck(path, flags))
+		if (fileFlagsCheck(QFileInfo(path), flags))
 			return path;
 		else
 		{
@@ -171,7 +206,7 @@ QString StelFileMgr::findFile(const QString& path, Flags flags)
 	// explicitly specified absolute paths
 	if (isAbsolute(path))
 	{
-		if (fileFlagsCheck(path, flags))
+		if (fileFlagsCheck(QFileInfo(path), flags))
 			return path;
 		else
 		{
@@ -180,7 +215,7 @@ QString StelFileMgr::findFile(const QString& path, Flags flags)
 		}
 	}
 	
-	foreach (const QString& i, fileLocations)
+	for (const auto& i : std::as_const(fileLocations))
 	{
 		const QFileInfo finfo(i + "/" + path);
 		if (fileFlagsCheck(finfo, flags))
@@ -209,7 +244,7 @@ QStringList StelFileMgr::findFileInAllPaths(const QString &path, const Flags &fl
 	// explicitly specified relative paths
 	if (path[0] == '.')
 	{
-		if (fileFlagsCheck(path, flags))
+		if (fileFlagsCheck(QFileInfo(path), flags))
 			filePaths.append(path);
 		return filePaths;
 	}
@@ -217,12 +252,12 @@ QStringList StelFileMgr::findFileInAllPaths(const QString &path, const Flags &fl
 	// explicitly specified absolute paths
 	if ( isAbsolute(path) )
 	{
-		if (fileFlagsCheck(path, flags))
+		if (fileFlagsCheck(QFileInfo(path), flags))
 			filePaths.append(path);
 		return filePaths;
 	}
 
-	foreach (const QString& locationPath, fileLocations)
+	for (const auto& locationPath : std::as_const(fileLocations))
 	{
 		const QFileInfo finfo(locationPath + "/" + path);
 		if (fileFlagsCheck(finfo, flags))
@@ -241,10 +276,10 @@ QSet<QString> StelFileMgr::listContents(const QString& path, const StelFileMgr::
 		QSet<QString> dirs = listContents(path, Directory, false);
 		result = listContents(path, flags, false); // root
 		// add results for each sub-directory
-		foreach (const QString& d, dirs)
+		for (const auto& d : std::as_const(dirs))
 		{
 			QSet<QString> subDirResult = listContents(path + "/" + d, flags, true);
-			foreach (const QString& r, subDirResult)
+			for (const auto& r : std::as_const(subDirResult))
 			{
 				result.insert(d + "/" + r);
 			}
@@ -256,14 +291,14 @@ QSet<QString> StelFileMgr::listContents(const QString& path, const StelFileMgr::
 	// we append relative paths to the search paths maintained by this class.
 	QStringList listPaths = QFileInfo(path).isAbsolute() ? QStringList("/") : fileLocations;
 
-	foreach (const QString& li, listPaths)
+	for (const auto& li : std::as_const(listPaths))
 	{
 		QFileInfo thisPath(QDir(li).filePath(path));
 		if (!thisPath.isDir())
 			continue;
 
-		QDir thisDir(thisPath.absoluteFilePath());
-		foreach (const QString& fileIt, thisDir.entryList())
+		const QDir thisDir(thisPath.absoluteFilePath());
+		for (const auto& fileIt : thisDir.entryList())
 		{
 			if (fileIt == ".." || fileIt == ".")
 				continue;
@@ -283,7 +318,7 @@ void StelFileMgr::setSearchPaths(const QStringList& paths)
 
 bool StelFileMgr::exists(const QString& path)
 {
-	return QFileInfo(path).exists();
+    return QFileInfo::exists(path);
 }
 
 bool StelFileMgr::isAbsolute(const QString& path)
@@ -369,11 +404,10 @@ bool StelFileMgr::fileFlagsCheck(const QFileInfo& thePath, const Flags& flags)
 
 QString StelFileMgr::getDesktopDir()
 {
-
 	if (QStandardPaths::standardLocations(QStandardPaths::DesktopLocation).isEmpty())
 		return "";
 
-	QString result = QStandardPaths::standardLocations(QStandardPaths::DesktopLocation)[0];
+	QString result = QStandardPaths::standardLocations(QStandardPaths::DesktopLocation).constFirst();
 	if (!QFileInfo(result).isDir())
 		return "";
 	
@@ -410,28 +444,36 @@ void StelFileMgr::setScreenshotDir(const QString& newDir)
 	screenshotDir = userDirFI.filePath();
 }
 
+QString StelFileMgr::getObsListDir()
+{
+	return obsListDir;
+}
+
+void StelFileMgr::setObsListDir(const QString& newDir)
+{
+	makeSureDirExistsAndIsWritable(newDir);
+	QFileInfo userDirFI(newDir);
+	obsListDir = userDirFI.filePath();
+}
+
 QString StelFileMgr::getLocaleDir()
 {
 #ifdef ENABLE_NLS
+	// (SS) 2025-10-19: allow Vsual Studio builds to find the translations path directory
+	// while keeping the original logic for other platforms/build systems.
 	QFileInfo localePath = QFileInfo(getInstallationDir() + "/translations");
-	if (localePath.exists())
-	{
-		return localePath.filePath();
-	}
-	else
-	{
-		// If not found, try to look in the standard build directory (useful for developer)
-		localePath = QCoreApplication::applicationDirPath() + "/../translations";
-		if (localePath.exists())
-		{
-			return localePath.filePath();
-		}
-		else
-		{
-			qWarning() << "WARNING StelFileMgr::getLocaleDir() - could not determine locale directory";
-			return "";
-		}
-	}
+	if (localePath.exists()) return localePath.filePath();
+
+	// Try ../translations (Qt Creator layout)
+	localePath = QFileInfo(QCoreApplication::applicationDirPath() + QString("/../translations"));
+	if (localePath.exists()) return localePath.filePath();
+
+	// Try ../../translations (Visual Studio layout)
+	localePath = QFileInfo(QCoreApplication::applicationDirPath() + QString("/../../translations"));
+	if (localePath.exists()) return localePath.filePath();
+
+	qWarning() << "Could not determine locale directory";
+	return "";
 #else
 	return QString();
 #endif
@@ -452,7 +494,7 @@ void StelFileMgr::makeSureDirExistsAndIsWritable(const QString& dirFullPath)
 	{
 		// The modules directory doesn't exist, lets create it.
 		qDebug() << "Creating directory " << QDir::toNativeSeparators(uDir.filePath());
-		if (!QDir("/").mkpath(uDir.filePath()))
+		if (!QDir("/").mkpath(uDir.absoluteFilePath()))
 		{
 			throw std::runtime_error(QString("Could not create directory: " +uDir.filePath()).toStdString());
 		}
@@ -462,6 +504,8 @@ void StelFileMgr::makeSureDirExistsAndIsWritable(const QString& dirFullPath)
 			throw std::runtime_error(QString("Directory is not writable: " +uDir2.filePath()).toStdString());
 		}
 	}
+	else if (!uDir.isDir())
+		throw std::runtime_error(QString("File given instead of directory name: " +uDir.filePath()).toStdString());
 	else if (!uDir.isWritable())
 	{
 		throw std::runtime_error(QString("Directory is not writable: " +uDir.filePath()).toStdString());
@@ -478,12 +522,12 @@ QString StelFileMgr::getWin32SpecialDirPath(int csidlId)
 	// therefore it's using only the wide-char version of the code. --BM
 	QLibrary library(QLatin1String("shell32"));
 	typedef BOOL (WINAPI*GetSpecialFolderPath)(HWND, LPTSTR, int, BOOL);
-	GetSpecialFolderPath SHGetSpecialFolderPath = (GetSpecialFolderPath)library.resolve("SHGetSpecialFolderPathW");
+	GetSpecialFolderPath SHGetSpecialFolderPath = reinterpret_cast<GetSpecialFolderPath>(library.resolve("SHGetSpecialFolderPathW"));
 	if (SHGetSpecialFolderPath)
 	{
 		TCHAR tpath[MAX_PATH];
-		SHGetSpecialFolderPath(0, tpath, csidlId, FALSE);
-		return QString::fromUtf16((ushort*)tpath);
+		SHGetSpecialFolderPath(Q_NULLPTR, tpath, csidlId, FALSE);
+		return QString::fromUtf16(reinterpret_cast<ushort*>(tpath));
 	}
 
 	return QString();

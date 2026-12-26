@@ -16,8 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
  
-#ifndef _TUINODEBOOL_HPP_
-#define _TUINODEBOOL_HPP_ 1
+#ifndef TUINODEBOOL_HPP
+#define TUINODEBOOL_HPP
 
 #include "TuiNodeEditable.hpp"
 #include <QObject>
@@ -32,15 +32,22 @@ public:
 	//! @param text the text to be displayed for this node
 	//! @param receiver a QObject which will receive a signal when the value 
 	//! is changed
-	//! @param method the method in the receiver which will be called when
-	//! the value is changed.  Note that this should be passed using the 
-	//! SLOT() macro.
+	//! @param method the method that will be called when the value is changed.
+	//! @param defValue the default value for the node
 	//! @param parent the node for the parent menu item
 	//! @param prev the previous node in the current menu (typically 
 	//! shares the same parent)
-	TuiNodeBool(const QString& text, QObject* receiver, const char* method, bool defValue, TuiNode* parent=Q_NULLPTR, TuiNode* prev=Q_NULLPTR);
-	virtual TuiNodeResponse handleEditingKey(int key);
-	virtual QString getDisplayText() const;
+	template<typename PointerToMethod, typename Receiver>
+	TuiNodeBool(const QString& text, Receiver* receiver, PointerToMethod method,
+	            bool defValue, TuiNode* parent=nullptr, TuiNode* prev=nullptr)
+		: TuiNodeEditable(text, parent, prev)
+		, state(defValue)
+	{
+		this->connect(this, &TuiNodeBool::setValue, receiver, method);
+	}
+
+	TuiNodeResponse handleEditingKey(int key) override;
+	QString getDisplayText() const override;
 
 signals:
 	void setValue(bool b);
@@ -49,5 +56,5 @@ private:
 	bool state;
 };
 
-#endif /*_TUINODEBOOL_HPP_*/
+#endif /* TUINODEBOOL_HPP */
 

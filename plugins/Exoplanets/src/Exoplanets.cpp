@@ -23,20 +23,21 @@
 #include "StelCore.hpp"
 #include "StelGui.hpp"
 #include "StelGuiItems.hpp"
-#include "StelLocaleMgr.hpp"
+//#include "StelLocaleMgr.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelObjectMgr.hpp"
 #include "StelTextureMgr.hpp"
 #include "StelJsonParser.hpp"
 #include "StelFileMgr.hpp"
 #include "StelUtils.hpp"
+#include "StelVersion.hpp"
 #include "StelTranslator.hpp"
 #include "StarMgr.hpp"
 #include "LabelMgr.hpp"
 #include "Exoplanets.hpp"
 #include "Exoplanet.hpp"
 #include "ExoplanetsDialog.hpp"
-#include "StelActionMgr.hpp"
+//#include "StelActionMgr.hpp"
 #include "StelProgressController.hpp"
 
 #include <QNetworkAccessManager>
@@ -45,6 +46,7 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QFile>
+#include <QFont>
 #include <QTimer>
 #include <QVariantMap>
 #include <QVariant>
@@ -54,6 +56,7 @@
 #include <QPixmap>
 #include <QDir>
 #include <QSettings>
+#include <stdexcept>
 
 #define CATALOG_FORMAT_VERSION 1 /* Version of format of catalog */
 
@@ -74,9 +77,10 @@ StelPluginInfo ExoplanetsStelPluginInterface::getPluginInfo() const
 	info.id = "Exoplanets";
 	info.displayedName = N_("Exoplanets");
 	info.authors = "Alexander Wolf";
-	info.contact = "alex.v.wolf@gmail.com";
+	info.contact = STELLARIUM_DEV_URL;
 	info.description = N_("This plugin plots the position of stars with exoplanets. Exoplanets data is derived from the 'Extrasolar Planets Encyclopaedia' at exoplanet.eu");
-	info.version = EXOPLANETS_PLUGIN_VERSION;
+	info.version = PACKAGE_VERSION;
+	info.license = EXOPLANETS_PLUGIN_LICENSE;
 	return info;
 }
 
@@ -88,21 +92,24 @@ Exoplanets::Exoplanets()
 	, EPCountAll(0)
 	, EPCountPH(0)
 	, updateState(CompleteNoUpdates)
-	, downloadMgr(Q_NULLPTR)
+	, networkManager(Q_NULLPTR)
+	, downloadReply(Q_NULLPTR)
 	, updateTimer(Q_NULLPTR)
-	, messageTimer(Q_NULLPTR)
 	, updatesEnabled(false)
 	, updateFrequencyHours(0)
 	, enableAtStartup(false)
 	, flagShowExoplanets(false)
 	, flagShowExoplanetsButton(false)
-	, toolbarButton(Q_NULLPTR)
+	#ifndef NO_GUI
+	, exoplanetsConfigDialog(new ExoplanetsDialog)
 	, progressBar(Q_NULLPTR)
+	, toolbarButton(Q_NULLPTR)
+	#endif
 {
 	setObjectName("Exoplanets");
-	exoplanetsConfigDialog = new ExoplanetsDialog();
 	conf = StelApp::getInstance().getSettings();
-	font.setPixelSize(StelApp::getInstance().getBaseFontSize());	
+	setFontSize(StelApp::getInstance().getScreenFontSize());
+	connect(&StelApp::getInstance(), &StelApp::screenFontSizeChanged, this, &Exoplanets::setFontSize);
 }
 
 /*
@@ -112,7 +119,9 @@ Exoplanets::~Exoplanets()
 {
 	StelApp::getInstance().getStelObjectMgr().unSelect();
 
+#ifndef NO_GUI
 	delete exoplanetsConfigDialog;
+#endif
 }
 
 void Exoplanets::deinit()
@@ -152,14 +161,14 @@ void Exoplanets::init()
 		// If no settings in the main config file, create with defaults
 		if (!conf->childGroups().contains("Exoplanets"))
 		{
-			qDebug() << "[Exoplanets] No Exoplanets section exists in main config file - creating with defaults";
+			qInfo() << "[Exoplanets] No Exoplanets section exists in main config file - creating with defaults";
 			resetConfiguration();
 		}
 
 		// populate settings from main config file.
 		loadConfiguration();
 
-		jsonCatalogPath = StelFileMgr::findFile("modules/Exoplanets", (StelFileMgr::Flags)(StelFileMgr::Directory|StelFileMgr::Writable)) + "/exoplanets.json";
+		jsonCatalogPath = StelFileMgr::findFile("modules/Exoplanets", static_cast<StelFileMgr::Flags>(StelFileMgr::Directory|StelFileMgr::Writable)) + "/exoplanets.json";
 		if (jsonCatalogPath.isEmpty())
 			return;
 
@@ -167,27 +176,29 @@ void Exoplanets::init()
 		Exoplanet::markerTexture = StelApp::getInstance().getTextureManager().createTexture(":/Exoplanets/exoplanet.png");
 
 		// key bindings and other actions
-		addAction("actionShow_Exoplanets", N_("Exoplanets"), N_("Show exoplanets"), "showExoplanets", "Ctrl+Alt+E");
-		addAction("actionShow_Exoplanets_ConfigDialog", N_("Exoplanets"), N_("Exoplanets configuration window"), exoplanetsConfigDialog, "visible", "Alt+E");
+		QString section = N_("Exoplanets");
+		addAction("actionShow_Exoplanets", section, N_("Show exoplanets"), "showExoplanets", "Ctrl+Alt+E");
+#ifndef NO_GUI
+		addAction("actionShow_Exoplanets_ConfigDialog", section, N_("Show settings dialog"), exoplanetsConfigDialog, "visible", "Alt+E");
+#endif
+		// no default hotkeys
+		addAction("actionShow_Exoplanets_Distribution", section, N_("Enable display of distribution for exoplanets"), "flagDisplayMode");
+		addAction("actionShow_Exoplanets_Timeline", section, N_("Enable timeline discovery of exoplanets"), "flagTimelineMode");
+		addAction("actionShow_Exoplanets_Habitable", section, N_("Enable display of the potential habitable exoplanets only"), "flagHabitableMode");
+		addAction("actionShow_Exoplanets_Designations", section, N_("Enable display of designations for exoplanets"), "flagShowExoplanetsDesignations");
+		addAction("actionShow_Exoplanets_Numbers", section, N_("Enable display number of exoplanets in the system"), "flagShowExoplanetsNumbers");
 
 		setFlagShowExoplanets(getEnableAtStartup());
 		setFlagShowExoplanetsButton(flagShowExoplanetsButton);
 	}
 	catch (std::runtime_error &e)
 	{
-		qWarning() << "[Exoplanets] init error: " << e.what();
+		qWarning() << "[Exoplanets] init error:" << e.what();
 		return;
 	}
 
-	// A timer for hiding alert messages
-	messageTimer = new QTimer(this);
-	messageTimer->setSingleShot(true);   // recurring check for update
-	messageTimer->setInterval(9000);      // 6 seconds should be enough time
-	messageTimer->stop();
-	connect(messageTimer, SIGNAL(timeout()), this, SLOT(messageTimeout()));
-
 	// If the json file does not already exist, create it from the resource in the Qt resource
-	if(QFileInfo(jsonCatalogPath).exists())
+	if(QFileInfo::exists(jsonCatalogPath))
 	{
 		if (!checkJsonFileFormat() || getJsonFileFormatVersion()<CATALOG_FORMAT_VERSION)
 		{
@@ -196,37 +207,47 @@ void Exoplanets::init()
 	}
 	else
 	{
-		qDebug() << "[Exoplanets] exoplanets.json does not exist - copying default catalog to " << QDir::toNativeSeparators(jsonCatalogPath);
+		qInfo().noquote() << "[Exoplanets] exoplanets.json does not exist - copying default catalog to" << QDir::toNativeSeparators(jsonCatalogPath);
 		restoreDefaultJsonFile();
 	}
 
-	qDebug() << "[Exoplanets] loading catalog file:" << QDir::toNativeSeparators(jsonCatalogPath);
+	qInfo().noquote() << "[Exoplanets] loading catalog file:" << QDir::toNativeSeparators(jsonCatalogPath);
 
 	readJsonFile();
 
 	// Set up download manager and the update schedule
-	downloadMgr = new QNetworkAccessManager(this);
-	connect(downloadMgr, SIGNAL(finished(QNetworkReply*)), this, SLOT(updateDownloadComplete(QNetworkReply*)));
+	//networkManager = StelApp::getInstance().getNetworkAccessManager();
+	networkManager = new QNetworkAccessManager(this);
 	updateState = CompleteNoUpdates;
 	updateTimer = new QTimer(this);
 	updateTimer->setSingleShot(false);   // recurring check for update
 	updateTimer->setInterval(13000);     // check once every 13 seconds to see if it is time for an update
-	connect(updateTimer, SIGNAL(timeout()), this, SLOT(checkForUpdate()));
+	connect(updateTimer, &QTimer::timeout, this, &Exoplanets::checkForUpdate);
 	updateTimer->start();
+
+	connect(this, &Exoplanets::jsonUpdateComplete, this, &Exoplanets::reloadCatalog);
+	connect(StelApp::getInstance().getCore(), &StelCore::configurationDataSaved, this, &Exoplanets::saveSettings);
+	StarMgr* smgr = GETSTELMODULE(StarMgr);
+	connect(smgr, &StarMgr::starLabelsDisplayedChanged, this, &Exoplanets::setFlagSyncShowLabels);
 
 	GETSTELMODULE(StelObjectMgr)->registerStelObjectMgr(this);
 }
 
 void Exoplanets::draw(StelCore* core)
 {
+	if (!core->getFlagClearSky())
+		return;
+
 	if (!flagShowExoplanets)
 		return;
 
 	StelProjectorP prj = core->getProjection(StelCore::FrameJ2000);
 	StelPainter painter(prj);
+	QFont font=QGuiApplication::font();
+	font.setPixelSize(fontSize);
 	painter.setFont(font);
 	
-	foreach (const ExoplanetP& eps, ep)
+	for (const auto& eps : std::as_const(ep))
 	{
 		if (eps && eps->initialized)
 			eps->draw(core, &painter);
@@ -234,7 +255,6 @@ void Exoplanets::draw(StelCore* core)
 
 	if (GETSTELMODULE(StelObjectMgr)->getFlagSelectedObjectPointer())
 		drawPointer(core, painter);
-
 }
 
 void Exoplanets::drawPointer(StelCore* core, StelPainter& painter)
@@ -250,11 +270,10 @@ void Exoplanets::drawPointer(StelCore* core, StelPainter& painter)
 		if (!painter.getProjector()->project(pos, screenpos))
 			return;
 
-		const Vec3f& c(obj->getInfoColor());
-		painter.setColor(c[0],c[1],c[2]);
+		painter.setColor(obj->getInfoColor());
 		texPointer->bind();
 		painter.setBlending(true);
-		painter.drawSprite2dMode(screenpos[0], screenpos[1], 13.f, StelApp::getInstance().getTotalRunTime()*40.);
+		painter.drawSprite2dMode(static_cast<float>(screenpos[0]), static_cast<float>(screenpos[1]), 13.f, static_cast<float>(StelApp::getInstance().getTotalRunTime())*40.f);
 	}
 }
 
@@ -267,16 +286,16 @@ QList<StelObjectP> Exoplanets::searchAround(const Vec3d& av, double limitFov, co
 
 	Vec3d v(av);
 	v.normalize();
-	double cosLimFov = cos(limitFov * M_PI/180.);
+	const double cosLimFov = cos(limitFov * M_PI/180.);
 	Vec3d equPos;
 
-	foreach(const ExoplanetP& eps, ep)
+	for (const auto& eps : ep)
 	{
 		if (eps->initialized)
 		{
 			equPos = eps->XYZ;
 			equPos.normalize();
-			if (equPos[0]*v[0] + equPos[1]*v[1] + equPos[2]*v[2]>=cosLimFov)
+			if (equPos.dot(v) >= cosLimFov)
 			{
 				result.append(qSharedPointerCast<StelObject>(eps));
 			}
@@ -291,31 +310,22 @@ StelObjectP Exoplanets::searchByName(const QString& englishName) const
 	if (!flagShowExoplanets)
 		return Q_NULLPTR;
 
-	foreach(const ExoplanetP& eps, ep)
+	for (const auto& eps : ep)
 	{
 		if (eps->getEnglishName().toUpper() == englishName.toUpper() || eps->getDesignation().toUpper() == englishName.toUpper())
 			return qSharedPointerCast<StelObject>(eps);
 
 		QStringList ppn = eps->getExoplanetsEnglishNames();
+		ppn << eps->getDesignations();
+		ppn << eps->getExoplanetsDesignations();
 		if (!ppn.isEmpty())
 		{
-			foreach (const QString &str, ppn)
+			for (const auto& str : std::as_const(ppn))
 			{
 				if (str.toUpper() == englishName.toUpper())
 					return qSharedPointerCast<StelObject>(eps);
 			}
 		}
-
-		ppn = eps->getExoplanetsDesignations();
-		if (!ppn.isEmpty())
-		{
-			foreach (const QString &str, ppn)
-			{
-				if (str.toUpper() == englishName.toUpper())
-					return qSharedPointerCast<StelObject>(eps);
-			}
-		}
-
 	}
 
 	return Q_NULLPTR;
@@ -323,7 +333,7 @@ StelObjectP Exoplanets::searchByName(const QString& englishName) const
 
 StelObjectP Exoplanets::searchByID(const QString &id) const
 {
-	foreach(const ExoplanetP& eps, ep)
+	for (const auto& eps : ep)
 	{
 		if(eps->getID() == id)
 			return qSharedPointerCast<StelObject>(eps);
@@ -336,7 +346,7 @@ StelObjectP Exoplanets::searchByNameI18n(const QString& nameI18n) const
 	if (!flagShowExoplanets)
 		return Q_NULLPTR;
 
-	foreach(const ExoplanetP& eps, ep)
+	for (const auto& eps : ep)
 	{
 		if (eps->getNameI18n().toUpper() == nameI18n.toUpper() || eps->getDesignation().toUpper() == nameI18n.toUpper())
 			return qSharedPointerCast<StelObject>(eps);
@@ -344,7 +354,7 @@ StelObjectP Exoplanets::searchByNameI18n(const QString& nameI18n) const
 		QStringList ppn = eps->getExoplanetsNamesI18n();
 		if (!ppn.isEmpty())
 		{
-			foreach (const QString &str, ppn)
+			for (const auto& str : ppn)
 			{
 				if (str.toUpper() == nameI18n.toUpper())
 					return qSharedPointerCast<StelObject>(eps);
@@ -355,66 +365,70 @@ StelObjectP Exoplanets::searchByNameI18n(const QString& nameI18n) const
 	return Q_NULLPTR;
 }
 
-QStringList Exoplanets::listMatchingObjects(const QString& objPrefix, int maxNbItem, bool useStartOfWords, bool inEnglish) const
+QVector<QPair<QString,StelObjectP>> Exoplanets::listMatchingObjects(const QString& objPrefix, int maxNbItem, bool useStartOfWords) const
 {
-	QStringList result;
+	QVector<QPair<QString,StelObjectP>> result;
 	if (!flagShowExoplanets || maxNbItem <= 0)
 	{
 		return result;
 	}
 
-	foreach(const ExoplanetP& eps, ep)
+	QVector<QPair<QString,StelObjectP>> names;
+	for (const auto& eps : ep)
 	{
-		QStringList names;
-		if (inEnglish)
-		{
-			names.append(eps->getEnglishName());
-			names.append(eps->getExoplanetsEnglishNames());
-		}
-		else
-		{
-			names.append(eps->getNameI18n());
-			names.append(eps->getExoplanetsNamesI18n());
-		}
-
-		foreach (const QString& name, names)
-		{
-			if (!matchObjectName(name, objPrefix, useStartOfWords))
-			{
-				continue;
-			}
-
-			result.append(name);
-			if (result.size() >= maxNbItem)
-			{
-				result.sort();
-				return result;
-			}
-		}
+		for(const auto& name : eps->getNameI18n())               names.append({name, StelObjectP(eps)});
+		for(const auto& name : eps->getExoplanetsNamesI18n())    names.append({name, StelObjectP(eps)});
+		for(const auto& name : eps->getEnglishName())            names.append({name, StelObjectP(eps)});
+		for(const auto& name : eps->getExoplanetsEnglishNames()) names.append({name, StelObjectP(eps)});
+		for(const auto& name : eps->getDesignations())           names.append({name, StelObjectP(eps)});
 	}
 
-	result.sort();
+	QString fullMatchName;
+	StelObjectP fullMatchP;
+	for (const auto& [name,obj] : names)
+	{
+		if (!matchObjectName(name, objPrefix, useStartOfWords))
+			continue;
+
+		if (name==objPrefix)
+		{
+			fullMatchName = name;
+			fullMatchP = obj;
+		}
+		else
+			result.append({name, obj});
+
+		if (result.size() >= maxNbItem)
+			break;
+	}
+
+	std::sort(result.begin(), result.end(), [](auto& a, auto& b){ return a.first < b.first; });
+	if (!fullMatchName.isEmpty())
+		result.prepend({fullMatchName, fullMatchP});
 	return result;
 }
 
-QStringList Exoplanets::listAllObjects(bool inEnglish) const
+QVector<QPair<QString,StelObjectP>> Exoplanets::listAllObjects(bool inEnglish) const
 {
-	QStringList result;
+	QVector<QPair<QString,StelObjectP>> result;
 	if (!flagShowExoplanets)
 		return result;
 
-	foreach (const ExoplanetP& planet, ep)
-		result << planet->getExoplanetsDesignations();
+	for (const auto& planet : ep)
+		for(const auto& name : planet->getExoplanetsDesignations())
+			result.append({name, StelObjectP(planet)});
 
 	if (inEnglish)
 	{
-		foreach (const ExoplanetP& planet, ep)
-			result << planet->getExoplanetsEnglishNames();
+		for (const auto& planet : ep)
+			for(const auto& name : planet->getExoplanetsEnglishNames())
+				result.append({name, StelObjectP(planet)});
 	}
 	else
 	{
-		foreach (const ExoplanetP& planet, ep)
-			result << planet->getExoplanetsNamesI18n();
+		for (const auto& planet : ep)
+			for(const auto& name : planet->getExoplanetsNamesI18n())
+				result.append({name, StelObjectP(planet)});
 	}
 	return result;
 }
@@ -424,17 +438,17 @@ QStringList Exoplanets::listAllObjects(bool inEnglish) const
 */
 void Exoplanets::restoreDefaultJsonFile(void)
 {
-	if (QFileInfo(jsonCatalogPath).exists())
+    if (QFileInfo::exists(jsonCatalogPath))
 		backupJsonFile(true);
 
 	QFile src(":/Exoplanets/exoplanets.json");
 	if (!src.copy(jsonCatalogPath))
 	{
-		qWarning() << "[Exoplanets] Cannot copy JSON resource to " + QDir::toNativeSeparators(jsonCatalogPath);
+		qWarning().noquote() << "[Exoplanets] Cannot copy JSON resource to" + QDir::toNativeSeparators(jsonCatalogPath);
 	}
 	else
 	{
-		qDebug() << "[Exoplanets] Default exoplanets.json to " << QDir::toNativeSeparators(jsonCatalogPath);
+		qDebug().noquote() << "[Exoplanets] Default exoplanets.json to" << QDir::toNativeSeparators(jsonCatalogPath);
 		// The resource is read only, and the new file inherits this...  make sure the new file
 		// is writable by the Stellarium process so that updates can be done.
 		QFile dest(jsonCatalogPath);
@@ -461,7 +475,7 @@ bool Exoplanets::backupJsonFile(bool deleteOriginal) const
 	}
 
 	QString backupPath = jsonCatalogPath + ".old";
-	if (QFileInfo(backupPath).exists())
+	if (QFileInfo::exists(backupPath))
 		QFile(backupPath).remove();
 
 	if (old.copy(backupPath))
@@ -470,14 +484,14 @@ bool Exoplanets::backupJsonFile(bool deleteOriginal) const
 		{
 			if (!old.remove())
 			{
-				qWarning() << "[Exoplanets] WARNING - could not remove old exoplanets.json file";
+				qWarning() << "[Exoplanets] Could not remove old exoplanets.json file";
 				return false;
 			}
 		}
 	}
 	else
 	{
-		qWarning() << "[Exoplanets] WARNING - failed to copy exoplanets.json to exoplanets.json.old";
+		qWarning() << "[Exoplanets] Failed to copy exoplanets.json to exoplanets.json.old";
 		return false;
 	}
 
@@ -510,7 +524,8 @@ void Exoplanets::reloadCatalog(void)
 	if (hasSelection)
 	{
 		// Restore selection...
-		objMgr->setSelectedObject(selectedObject);
+		StelObjectP obj = selectedObject[0];
+		objMgr->findAndSelect(obj->getEnglishName(), obj->getType());
 	}
 }
 
@@ -525,11 +540,19 @@ QVariantMap Exoplanets::loadEPMap(QString path)
 	QVariantMap map;
 	QFile jsonFile(path);
 	if (!jsonFile.open(QIODevice::ReadOnly))
-		qWarning() << "[Exoplanets] Cannot open " << QDir::toNativeSeparators(path);
+		qWarning().noquote() << "[Exoplanets] Cannot open" << QDir::toNativeSeparators(path);
 	else
 	{
-		map = StelJsonParser::parse(jsonFile.readAll()).toMap();
-		jsonFile.close();
+		try
+		{
+			map = StelJsonParser::parse(jsonFile.readAll()).toMap();
+			jsonFile.close();
+		}
+		catch (std::runtime_error &e)
+		{
+			qDebug() << "[Exoplanets] File format is wrong! Error:" << e.what();
+			return QVariantMap();
+		}
 	}
 	return map;
 }
@@ -541,6 +564,8 @@ void Exoplanets::setEPMap(const QVariantMap& map)
 {
 	StelCore* core = StelApp::getInstance().getCore();
 	StarMgr* smgr = GETSTELMODULE(StarMgr);
+	bool aberration = core->getUseAberration();
+	core->setUseAberration(false); // to avoid using the twice aberrated positions for the stars!
 	double ra, dec;
 	StelObjectP star;
 	ep.clear();
@@ -552,7 +577,7 @@ void Exoplanets::setEPMap(const QVariantMap& map)
 	EPPeriodAll.clear();
 	EPAngleDistanceAll.clear();
 	QVariantMap epsMap = map.value("stars").toMap();
-	foreach(QString epsKey, epsMap.keys())
+	for (auto &epsKey : epsMap.keys())
 	{
 		QVariantMap epsData = epsMap.value(epsKey).toMap();
 		epsData["designation"] = epsKey;
@@ -561,6 +586,25 @@ void Exoplanets::setEPMap(const QVariantMap& map)
 
 		// Let's check existence the star (by designation) in our catalog...
 		star = smgr->searchByName(epsKey.trimmed());
+		if (star.isNull() && epsData.contains("starAltNames"))
+		{
+			QStringList designations = epsData.value("starAltNames").toString().split(", ");
+			QString hip;
+			for (int i = 0; i < designations.size(); i++)
+			{
+				QString trimmedDesignation = designations.at(i).trimmed();
+				if (trimmedDesignation.startsWith("HIP") || 
+					trimmedDesignation.startsWith("GAIA DR3") || 
+					trimmedDesignation.startsWith("SAO") || 
+					trimmedDesignation.startsWith("HD") || 
+					trimmedDesignation.startsWith("HR"))
+				{
+					hip = trimmedDesignation;
+				}
+			}
+			if (!hip.isEmpty())
+				star = smgr->searchByName(hip);
+		}
 		if (!star.isNull())
 		{
 			// ...if exists, let's use our coordinates of star instead exoplanets.eu website data
@@ -591,8 +635,8 @@ void Exoplanets::setEPMap(const QVariantMap& map)
 			EPCountAll += eps->getCountExoplanets();
 			EPCountPH += eps->getCountHabitableExoplanets();
 		}
-
 	}
+	core->setUseAberration(aberration);
 }
 
 int Exoplanets::getJsonFileFormatVersion(void) const
@@ -601,19 +645,27 @@ int Exoplanets::getJsonFileFormatVersion(void) const
 	QFile jsonEPCatalogFile(jsonCatalogPath);
 	if (!jsonEPCatalogFile.open(QIODevice::ReadOnly))
 	{
-		qWarning() << "[Exoplanets] Cannot open " << QDir::toNativeSeparators(jsonCatalogPath);
+		qWarning().noquote() << "[Exoplanets] Cannot open" << QDir::toNativeSeparators(jsonCatalogPath);
 		return jsonVersion;
 	}
 
 	QVariantMap map;
-	map = StelJsonParser::parse(&jsonEPCatalogFile).toMap();
-	jsonEPCatalogFile.close();
+	try
+	{
+		map = StelJsonParser::parse(&jsonEPCatalogFile).toMap();
+		jsonEPCatalogFile.close();
+	}
+	catch (std::runtime_error &e)
+	{
+		qDebug() << "[Exoplanets] File format is wrong! Error:" << e.what();
+		return jsonVersion;
+	}
 	if (map.contains("version"))
 	{
 		jsonVersion = map.value("version").toInt();
 	}
 
-	qDebug() << "[Exoplanets] Version of the format of the catalog:" << jsonVersion;
+	qInfo().noquote() << "[Exoplanets] Version of the format of the catalog:" << jsonVersion;
 	return jsonVersion;
 }
 
@@ -622,7 +674,7 @@ bool Exoplanets::checkJsonFileFormat() const
 	QFile jsonEPCatalogFile(jsonCatalogPath);
 	if (!jsonEPCatalogFile.open(QIODevice::ReadOnly))
 	{
-		qWarning() << "[Exoplanets] Cannot open " << QDir::toNativeSeparators(jsonCatalogPath);
+		qWarning().noquote() << "[Exoplanets] Cannot open" << QDir::toNativeSeparators(jsonCatalogPath);
 		return false;
 	}
 
@@ -641,9 +693,9 @@ bool Exoplanets::checkJsonFileFormat() const
 	return true;
 }
 
-ExoplanetP Exoplanets::getByID(const QString& id)
+ExoplanetP Exoplanets::getByID(const QString& id) const
 {
-	foreach(const ExoplanetP& eps, ep)
+	for (const auto& eps : ep)
 	{
 		if (eps->initialized && eps->designation == id)
 			return eps;
@@ -653,9 +705,13 @@ ExoplanetP Exoplanets::getByID(const QString& id)
 
 bool Exoplanets::configureGui(bool show)
 {
+#ifdef NO_GUI
+	return false;
+#else
 	if (show)
 		exoplanetsConfigDialog->setVisible(true);
 	return true;
+#endif
 }
 
 void Exoplanets::restoreDefaults(void)
@@ -683,7 +739,7 @@ void Exoplanets::loadConfiguration(void)
 {
 	conf->beginGroup("Exoplanets");
 
-	updateUrl = conf->value("url", "http://stellarium.org/json/exoplanets.json").toString();
+	updateUrl = conf->value("url", "https://www.stellarium.org/json/exoplanets.json").toString();
 	updateFrequencyHours = conf->value("update_frequency_hours", 72).toInt();
 	lastUpdate = QDateTime::fromString(conf->value("last_update", "2012-05-24T12:00:00").toString(), Qt::ISODate);
 	updatesEnabled = conf->value("updates_enabled", true).toBool();
@@ -693,8 +749,10 @@ void Exoplanets::loadConfiguration(void)
 	enableAtStartup = conf->value("enable_at_startup", false).toBool();
 	flagShowExoplanetsButton = conf->value("flag_show_exoplanets_button", true).toBool();
 	setFlagShowExoplanetsDesignations(conf->value("flag_show_designations", true).toBool());
-	setMarkerColor(StelUtils::strToVec3f(conf->value("exoplanet_marker_color", "0.4,0.9,0.5").toString()), false);
-	setMarkerColor(StelUtils::strToVec3f(conf->value("habitable_exoplanet_marker_color", "1.0,0.5,0.0").toString()), true);
+	setFlagShowExoplanetsNumbers(conf->value("flag_show_numbers", false).toBool());
+	setMarkerColor(Vec3f(conf->value("exoplanet_marker_color", "0.4,0.9,0.5").toString()));
+	setHabitableColor(Vec3f(conf->value("habitable_exoplanet_marker_color", "1.0,0.5,0.0").toString()));
+	setCurrentTemperatureScaleKey(conf->value("temperature_scale", "Celsius").toString());
 
 	conf->endGroup();
 }
@@ -712,8 +770,9 @@ void Exoplanets::saveConfiguration(void)
 	conf->setValue("enable_at_startup", enableAtStartup);
 	conf->setValue("flag_show_exoplanets_button", flagShowExoplanetsButton);
 	conf->setValue("flag_show_designations", getFlagShowExoplanetsDesignations());
-	conf->setValue("habitable_exoplanet_marker_color", StelUtils::vec3fToStr(getMarkerColor(true)));
-	conf->setValue("exoplanet_marker_color", StelUtils::vec3fToStr(getMarkerColor(false)));
+	conf->setValue("habitable_exoplanet_marker_color", getHabitableColor().toStr());
+	conf->setValue("exoplanet_marker_color", getMarkerColor().toStr());
+	conf->setValue("temperature_scale", getCurrentTemperatureScaleKey());
 
 	conf->endGroup();
 }
@@ -721,12 +780,16 @@ void Exoplanets::saveConfiguration(void)
 int Exoplanets::getSecondsToUpdate(void)
 {
 	QDateTime nextUpdate = lastUpdate.addSecs(updateFrequencyHours * 3600);
-	return QDateTime::currentDateTime().secsTo(nextUpdate);
+	return static_cast<int>(QDateTime::currentDateTime().secsTo(nextUpdate));
 }
 
 void Exoplanets::checkForUpdate(void)
 {
-	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyHours * 3600) <= QDateTime::currentDateTime() && downloadMgr->networkAccessible()==QNetworkAccessManager::Accessible)
+#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0))
+	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyHours * 3600) <= QDateTime::currentDateTime())
+#else
+	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyHours * 3600) <= QDateTime::currentDateTime() && networkManager->networkAccessible()==QNetworkAccessManager::Accessible)
+#endif
 		updateJSON();
 }
 
@@ -734,89 +797,16 @@ void Exoplanets::updateJSON(void)
 {
 	if (updateState==Exoplanets::Updating)
 	{
-		qWarning() << "[Exoplanets] Already updating...  will not start again current update is complete.";
+		qWarning() << "[Exoplanets] Already updating...  will not start again until current update is complete.";
 		return;
 	}
-	else
-	{
-		qDebug() << "[Exoplanets] Starting update...";
-	}
-
-	lastUpdate = QDateTime::currentDateTime();
-	conf->setValue("Exoplanets/last_update", lastUpdate.toString(Qt::ISODate));
-
-	updateState = Exoplanets::Updating;
-	emit(updateStateChanged(updateState));
-
-	if (progressBar==Q_NULLPTR)
-		progressBar = StelApp::getInstance().addProgressBar();
-
-	progressBar->setValue(0);
-	progressBar->setRange(0, 100);
-	progressBar->setFormat("Update exoplanets");
-
-	QNetworkRequest request;
-	request.setUrl(QUrl(updateUrl));
-	request.setRawHeader("User-Agent", QString("Mozilla/5.0 (Stellarium Exoplanets Plugin %1; http://stellarium.org/)").arg(EXOPLANETS_PLUGIN_VERSION).toUtf8());
-	downloadMgr->get(request);
-
-	updateState = Exoplanets::CompleteUpdates;
-	emit(updateStateChanged(updateState));
-	emit(jsonUpdateComplete());
+	qDebug() << "[Exoplanets] Updating exoplanets catalog ...";
+	startDownload(updateUrl);
 }
 
-void Exoplanets::updateDownloadComplete(QNetworkReply* reply)
+void Exoplanets::displayMessage(const QString& message, const QString &hexColor)
 {
-	// check the download worked, and save the data to file if this is the case.
-	if (reply->error() != QNetworkReply::NoError)
-	{
-		qWarning() << "[Exoplanets] FAILED to download" << reply->url() << " Error: " << reply->errorString();
-	}
-	else
-	{
-		// download completed successfully.
-		try
-		{
-			QString jsonFilePath = StelFileMgr::findFile("modules/Exoplanets", StelFileMgr::Flags(StelFileMgr::Writable|StelFileMgr::Directory)) + "/exoplanets.json";
-			QFile jsonFile(jsonFilePath);
-			if (jsonFile.exists())
-				jsonFile.remove();
-
-			if (jsonFile.open(QIODevice::WriteOnly | QIODevice::Text))
-			{
-				jsonFile.write(reply->readAll());
-				jsonFile.close();
-			}
-		}
-		catch (std::runtime_error &e)
-		{
-			qWarning() << "[Exoplanets] Cannot write JSON data to file:" << e.what();
-		}
-
-	}
-
-	if (progressBar)
-	{
-		progressBar->setValue(100);
-		StelApp::getInstance().removeProgressBar(progressBar);
-		progressBar = Q_NULLPTR;
-	}
-
-	readJsonFile();
-}
-
-void Exoplanets::displayMessage(const QString& message, const QString hexColor)
-{
-	messageIDs << GETSTELMODULE(LabelMgr)->labelScreen(message, 30, 30 + (20*messageIDs.count()), true, 16, hexColor);
-	messageTimer->start();
-}
-
-void Exoplanets::messageTimeout(void)
-{
-	foreach(int i, messageIDs)
-	{
-		GETSTELMODULE(LabelMgr)->deleteLabel(i);
-	}
+	GETSTELMODULE(LabelMgr)->labelScreen(message, 30, 30, true, 16, hexColor, false, 9000);
 }
 
 void Exoplanets::upgradeConfigIni(void)
@@ -834,6 +824,7 @@ void Exoplanets::upgradeConfigIni(void)
 // Define whether the button toggling exoplanets should be visible
 void Exoplanets::setFlagShowExoplanetsButton(bool b)
 {
+#ifndef NO_GUI
 	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
 	if (gui!=Q_NULLPTR)
 	{
@@ -844,14 +835,17 @@ void Exoplanets::setFlagShowExoplanetsButton(bool b)
 				toolbarButton = new StelButton(Q_NULLPTR,
 							       QPixmap(":/Exoplanets/btExoplanets-on.png"),
 							       QPixmap(":/Exoplanets/btExoplanets-off.png"),
-							       QPixmap(":/graphicGui/glow32x32.png"),
-							       "actionShow_Exoplanets");
+							       QPixmap(":/graphicGui/miscGlow32x32.png"),
+							       "actionShow_Exoplanets",
+							       false,
+							       "actionShow_Exoplanets_ConfigDialog");
 			}
 			gui->getButtonBar()->addButton(toolbarButton, "065-pluginsGroup");
 		} else {
 			gui->getButtonBar()->hideButton("actionShow_Exoplanets");
 		}
 	}
+#endif
 	flagShowExoplanetsButton = b;
 }
 
@@ -863,6 +857,7 @@ bool Exoplanets::getDisplayMode() const
 void Exoplanets::setDisplayMode(bool b)
 {
 	Exoplanet::distributionMode=b;
+	emit displayModeChanged(b);
 }
 
 bool Exoplanets::getFlagShowExoplanetsDesignations() const
@@ -873,6 +868,18 @@ bool Exoplanets::getFlagShowExoplanetsDesignations() const
 void Exoplanets::setFlagShowExoplanetsDesignations(bool b)
 {
 	Exoplanet::showDesignations=b;
+	emit flagShowExoplanetsDesignationsChanged(b);
+}
+
+bool Exoplanets::getFlagShowExoplanetsNumbers() const
+{
+	return Exoplanet::showNumbers;
+}
+
+void Exoplanets::setFlagShowExoplanetsNumbers(bool b)
+{
+	Exoplanet::showNumbers=b;
+	emit flagShowExoplanetsNumbersChanged(b);
 }
 
 bool Exoplanets::getTimelineMode() const
@@ -883,6 +890,7 @@ bool Exoplanets::getTimelineMode() const
 void Exoplanets::setTimelineMode(bool b)
 {
 	Exoplanet::timelineMode=b;
+	emit timelineModeChanged(b);
 }
 
 bool Exoplanets::getHabitableMode() const
@@ -893,24 +901,29 @@ bool Exoplanets::getHabitableMode() const
 void Exoplanets::setHabitableMode(bool b)
 {
 	Exoplanet::habitableMode=b;
+	emit habitableModeChanged(b);
 }
 
-Vec3f Exoplanets::getMarkerColor(bool habitable) const
+Vec3f Exoplanets::getMarkerColor() const
 {
-	Vec3f c = Exoplanet::exoplanetMarkerColor;
-	if (habitable)
-		c = Exoplanet::habitableExoplanetMarkerColor;
-
-
-	return c;
+	return Exoplanet::exoplanetMarkerColor;
 }
 
-void Exoplanets::setMarkerColor(const Vec3f &c, bool h)
+void Exoplanets::setMarkerColor(const Vec3f &c)
 {
-	if (h)
-		Exoplanet::habitableExoplanetMarkerColor = c;
-	else
-		Exoplanet::exoplanetMarkerColor = c;
+	Exoplanet::exoplanetMarkerColor = c;
+	emit markerColorChanged(c);
+}
+
+Vec3f Exoplanets::getHabitableColor() const
+{
+	return Exoplanet::habitableExoplanetMarkerColor;
+}
+
+void Exoplanets::setHabitableColor(const Vec3f &c)
+{
+	Exoplanet::habitableExoplanetMarkerColor = c;
+	emit habitableColorChanged(c);
 }
 
 void Exoplanets::setFlagShowExoplanets(bool b)
@@ -919,35 +932,192 @@ void Exoplanets::setFlagShowExoplanets(bool b)
 	{
 		flagShowExoplanets=b;
 		emit flagExoplanetsVisibilityChanged(b);
+		emit StelApp::getInstance().getCore()->updateSearchLists();
 	}
+}
+
+void Exoplanets::setCurrentTemperatureScaleKey(const QString &key)
+{
+	const QMetaEnum& en = metaObject()->enumerator(metaObject()->indexOfEnumerator("TemperatureScale"));
+	TemperatureScale ts = static_cast<TemperatureScale>(en.keyToValue(key.toLatin1().data()));
+	if (ts<0)
+	{
+		qWarning() << "Unknown temperature scale:" << key << "setting \"Celsius\" instead";
+		ts = Celsius;
+	}
+	setCurrentTemperatureScale(ts);
+}
+
+QString Exoplanets::getCurrentTemperatureScaleKey() const
+{
+	return metaObject()->enumerator(metaObject()->indexOfEnumerator("TemperatureScale")).key(Exoplanet::temperatureScaleID);
+}
+
+void Exoplanets::deleteDownloadProgressBar()
+{
+#ifndef NO_GUI
+	if (progressBar)
+	{
+		StelApp::getInstance().removeProgressBar(progressBar);
+		progressBar = Q_NULLPTR;
+	}
+#endif
+}
+
+void Exoplanets::startDownload(const QString &urlString)
+{
+	QUrl url(urlString);
+	if (!url.isValid() || url.isRelative() || !url.scheme().startsWith("http", Qt::CaseInsensitive))
+	{
+		qWarning() << "[Exoplanets] Invalid URL:" << urlString;
+		return;
+	}
+
+#ifndef NO_GUI
+	if (!progressBar)
+		progressBar = StelApp::getInstance().addProgressBar();
+	progressBar->setValue(0);
+	progressBar->setRange(0, 0);
+#endif
+	connect(networkManager, &QNetworkAccessManager::finished, this, &Exoplanets::downloadComplete);
+	QNetworkRequest request;
+	request.setUrl(QUrl(updateUrl));
+	request.setRawHeader("User-Agent", StelUtils::getUserAgentString().toUtf8());
+#if (QT_VERSION<QT_VERSION_CHECK(6,0,0))
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, true);
+#endif
+	downloadReply = networkManager->get(request);
+	connect(downloadReply, &QNetworkReply::downloadProgress, this, &Exoplanets::updateDownloadProgress);
+
+	updateState = Exoplanets::Updating;
+	emit updateStateChanged(updateState);
+}
+
+void Exoplanets::updateDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
+{
+#ifndef NO_GUI
+	if (!progressBar)
+		return;
+
+	int currentValue = 0;
+	int endValue = 0;
+
+	if (bytesTotal > -1 && bytesReceived <= bytesTotal)
+	{
+		//Round to the greatest possible derived unit
+		while (bytesTotal > 1024)
+		{
+			bytesReceived = static_cast<qint64>(std::floor(static_cast<double>(bytesReceived) / 1024.));
+		    bytesTotal    = static_cast<qint64>(std::floor(static_cast<double>(bytesTotal) / 1024.));
+		}
+		currentValue = static_cast<int>(bytesReceived);
+		endValue = static_cast<int>(bytesTotal);
+	}
+
+	progressBar->setValue(currentValue);
+	progressBar->setRange(0, endValue);
+#endif
+}
+
+void Exoplanets::downloadComplete(QNetworkReply *reply)
+{
+	if (reply == Q_NULLPTR)
+		return;
+
+	disconnect(networkManager, &QNetworkAccessManager::finished, this, &Exoplanets::downloadComplete);
+	deleteDownloadProgressBar();
+
+	if (reply->error() || reply->bytesAvailable()==0)
+	{
+		qWarning() << "[Exoplanets] Download error: While trying to access"
+			   << reply->url().toString()
+			   << "the following error occurred:"
+			   << reply->errorString();
+
+		reply->deleteLater();
+		downloadReply = Q_NULLPTR;
+		return;
+	}
+
+	// download completed successfully.
+	try
+	{
+		QString jsonFilePath = StelFileMgr::findFile("modules/Exoplanets", StelFileMgr::Flags(StelFileMgr::Writable|StelFileMgr::Directory)) + "/exoplanets.json";
+		QFile jsonFile(jsonFilePath);
+		if (jsonFile.exists())
+			jsonFile.remove();
+
+		if (jsonFile.open(QIODevice::WriteOnly | QIODevice::Text))
+		{
+			jsonFile.write(reply->readAll());
+			jsonFile.close();
+		}
+
+		updateState = Exoplanets::CompleteUpdates;
+		lastUpdate = QDateTime::currentDateTime();
+		conf->setValue("Exoplanets/last_update", lastUpdate.toString(Qt::ISODate));
+	}
+	catch (std::runtime_error &e)
+	{
+		qWarning() << "[Exoplanets] Cannot write JSON data to file:" << e.what();
+		updateState = Exoplanets::DownloadError;
+	}
+
+	emit updateStateChanged(updateState);
+	emit jsonUpdateComplete();
+
+	reply->deleteLater();
+	downloadReply = Q_NULLPTR;
+
+	qDebug() << "[Exoplanets] Updating exoplanets catalog is complete...";
+	//readJsonFile();
 }
 
 void Exoplanets::translations()
 {
 #if 0
 	// TRANSLATORS: Habitable zone
-	N_("Hot");
+	NC_("Hot", "Habitable zone");
 	// TRANSLATORS: Habitable zone
-	N_("Warm");
+	NC_("Warm", "Habitable zone");
 	// TRANSLATORS: Habitable zone
-	N_("Cold");
+	NC_("Cold", "Habitable zone");
 
-	// TRANSLATORS: Planet size
-	N_("Miniterran");
-	// TRANSLATORS: Planet size
-	N_("Subterran");
-	// TRANSLATORS: Planet size
-	N_("Terran");
-	// TRANSLATORS: Planet size
-	N_("Superterran");
-	// TRANSLATORS: Planet size
-	N_("Jovian");
-	// TRANSLATORS: Planet size
-	N_("Neptunian");
+	// TRANSLATORS: Exoplanet size
+	NC_("Miniterran", "Exoplanet size");
+	// TRANSLATORS: Exoplanet size
+	NC_("Subterran", "Exoplanet size");
+	// TRANSLATORS: Exoplanet size
+	NC_("Terran", "Exoplanet size");
+	// TRANSLATORS: Exoplanet size
+	NC_("Superterran", "Exoplanet size");
+	// TRANSLATORS: Exoplanet size
+	NC_("Jovian", "Exoplanet size");
+	// TRANSLATORS: Exoplanet size
+	NC_("Neptunian", "Exoplanet size");
+
+	// TRANSLATORS: Exoplanet detection method
+	NC_("Astrometry", "Exoplanet detection method");
+	// TRANSLATORS: Exoplanet detection method
+	NC_("Imaging", "Exoplanet detection method");
+	// TRANSLATORS: Exoplanet detection method
+	NC_("Kinematic", "Exoplanet detection method");
+	// TRANSLATORS: Exoplanet detection method
+	NC_("Microlensing", "Exoplanet detection method");
+	// TRANSLATORS: Exoplanet detection method
+	NC_("Other", "Exoplanet detection method");
+	// TRANSLATORS: Exoplanet detection method
+	NC_("Primary Transit", "Exoplanet detection method");	
+	// TRANSLATORS: Exoplanet detection method
+	NC_("Radial Velocity", "Exoplanet detection method");
+	// TRANSLATORS: Exoplanet detection method. TTV=Transit Timing Variation
+	NC_("TTV", "Exoplanet detection method");
+	// TRANSLATORS: Exoplanet detection method
+	NC_("Timing", "Exoplanet detection method");
 
 	/* For copy/paste:
 	// TRANSLATORS:
-	N_("");
+	NC_("", "Exoplanet detection method");
 	*/
 
 #endif

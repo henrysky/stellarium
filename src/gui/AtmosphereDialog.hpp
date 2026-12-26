@@ -18,14 +18,11 @@
 */
 
 
-// GZ: Methods copied largely from AddRemoveLandscapesDialog
-
-#ifndef _ATMOSPHEREDIALOG_HPP_
-#define _ATMOSPHEREDIALOG_HPP_
+#ifndef ATMOSPHEREDIALOG_HPP
+#define ATMOSPHEREDIALOG_HPP
 
 #include <QObject>
 #include "StelDialog.hpp"
-#include "RefractionExtinction.hpp"
 
 class Ui_atmosphereDialogForm;
 
@@ -35,19 +32,31 @@ class AtmosphereDialog : public StelDialog
 
 public:
 	AtmosphereDialog();
-	virtual ~AtmosphereDialog();
+	~AtmosphereDialog() override;
 
 public slots:
-        void retranslate();
+	void retranslate() override;
 
 protected:
         //! Initialize the dialog widgets and connect the signals/slots.
-        virtual void createDialogContent();
+	void createDialogContent() override;
         Ui_atmosphereDialogForm *ui;
 
 private:
-        Refraction *refraction;
-        Extinction *extinction;
+	bool hasValidModelPath() const;
+	void onModelChoiceChanged(const QString& model);
+	void onPathToModelEditingFinished();
+	void onPathToModelChanged();
+	void updatePathToModelStyle();
+	void onErrorStateChanged(bool error);
+	void browsePathToModel();
+	void setCurrentValues();
+	void clearStatus();
+	bool eventFilter(QObject* object, QEvent* event) override;
+
+private slots:
+	void setStandardAtmosphere();
+	void setTfromK(double k);
 };
 
-#endif // _ATMOSPHEREDIALOG_HPP_
+#endif // ATMOSPHEREDIALOG_HPP

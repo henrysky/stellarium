@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELOBSERVER_HPP_
-#define _STELOBSERVER_HPP_
+#ifndef STELOBSERVER_HPP
+#define STELOBSERVER_HPP
 
 #include "Planet.hpp"
 #include "StelLocation.hpp"
@@ -30,7 +30,6 @@
 
 
 class ArtificialPlanet;
-class StelObserver;
 
 //! @class StelObserver
 //! Should be renamed as PlanetBasedObserver and derive from a more generical StelObserver class
@@ -51,11 +50,15 @@ public:
 	Vec3d getCenterVsop87Pos(void) const;
 	//! Get the distance between observer and home planet center in AU.
 	//! This is distance &rho; from Meeus, Astron. Algorithms, 2nd edition 1998, ch.11, p.81f.
+	//! &rho; is also delivered from getTopographicOffsetFromCenter().v[3];
 	double getDistanceFromCenter(void) const;
 	//! Get the geocentric rectangular coordinates of the observer in AU, plus geocentric latitude &phi;'.
 	//! This is vector &rho; from Meeus, Astron. Algorithms, 2nd edition 1998, ch.11, p.81f.
-	//! The first component is &rho; cos &phi;' [AU], the second component is &rho; sin &phi&' [AU], the third is &phi;' [radians].
-	Vec3d getTopographicOffsetFromCenter(void) const;
+	//! The first component is &rho; cos &phi;' [AU],
+	//! the second component is &rho; sin &phi&' [AU],
+	//! the third is &phi;' [radians]
+	//! the fourth is &rho; [AU]
+	Vec4d getTopographicOffsetFromCenter(void) const;
 
 	//! returns rotation matrix for conversion of alt-azimuthal to equatorial coordinates
 	//! For Earth we need JD(UT), for other planets JDE! To be general, just have both in here!
@@ -64,7 +67,7 @@ public:
 
 	virtual const QSharedPointer<Planet> getHomePlanet(void) const;
 
-	//! Get the informations on the current location
+	//! Get the information on the current location
 	virtual const StelLocation& getCurrentLocation() const {return currentLocation;}
 
 	//! Get whether the life of this observer is over, and therefore that it should be changed to the next one
@@ -88,15 +91,15 @@ class SpaceShipObserver : public StelObserver
 {
 	Q_OBJECT
 public:
-	SpaceShipObserver(const StelLocation& startLoc, const StelLocation& target, double transitSeconds=1.f, double timeToGo=-1.0);
-	~SpaceShipObserver();
+	SpaceShipObserver(const StelLocation& startLoc, const StelLocation& target, double transitSeconds=1., double timeToGo=-1.0);
+	~SpaceShipObserver() override;
 
-	//! Update StelObserver info if needed. Default implementation does nothing.
-	virtual bool update(double deltaTime);
-	virtual const QSharedPointer<Planet> getHomePlanet() const;
-	virtual bool isObserverLifeOver() const {return timeToGo <= 0.;}
-	virtual bool isTraveling() const {return !isObserverLifeOver();}
-	virtual StelObserver* getNextObserver() const {return new StelObserver(moveTargetLocation);}
+	//! Update StelObserver info. This advances the position in "flight" (simple transition) towards target
+	bool update(double deltaTime) override;
+	const QSharedPointer<Planet> getHomePlanet() const override;
+	bool isObserverLifeOver() const override {return timeToGo <= 0.;}
+	bool isTraveling() const override {return !isObserverLifeOver();}
+	StelObserver* getNextObserver() const override {return new StelObserver(moveTargetLocation);}
 
 	//! Returns the target location
 	StelLocation getTargetLocation() const { return moveTargetLocation; }
@@ -113,5 +116,5 @@ private:
 	double transitSeconds;
 };
 
-#endif // _STELOBSERVER_HPP_
+#endif // STELOBSERVER_HPP
 

@@ -49,7 +49,7 @@ void SporadicMeteorMgr::init()
 {
 	m_bolideTexture = StelApp::getInstance().getTextureManager().createTextureThread(
 				StelFileMgr::getInstallationDir() + "/textures/cometComa.png",
-				StelTexture::StelTextureParams(true, GL_LINEAR, GL_CLAMP_TO_EDGE));
+				StelTexture::Params().enableMipmapGen());
 
 	QSettings* conf = StelApp::getInstance().getSettings();
 	setZHR(conf->value("astro/meteor_zhr", 10).toInt());
@@ -60,7 +60,8 @@ double SporadicMeteorMgr::getCallOrder(StelModuleActionName actionName) const
 {
 	if (actionName == StelModule::ActionDraw)
 	{
-		return GETSTELMODULE(SolarSystem)->getCallOrder(actionName) + 10.;
+		static SolarSystem *ss=GETSTELMODULE(SolarSystem);
+		return ss->getCallOrder(actionName) + 10.;
 	}
 	return 0;
 }
@@ -78,8 +79,8 @@ void SporadicMeteorMgr::update(double deltaTime)
 		if (!m->update(deltaTime))
 		{
 			//important to delete when no longer active
-			delete m;
 			activeMeteors.removeOne(m);
+			delete m;
 		}
 	}
 
@@ -93,16 +94,16 @@ void SporadicMeteorMgr::update(double deltaTime)
 	}
 
 	// average meteors per frame
-	float mpf = m_zhr * deltaTime / 3600.f;
+	float mpf = m_zhr * static_cast<float>(deltaTime) / 3600.f;
 
 	// maximum amount of meteors for the current frame
 	int maxMpf = qRound(mpf);
 	maxMpf = maxMpf < 1 ? 1 : maxMpf;
 
-	float rate = mpf / (float) maxMpf;
+	float rate = mpf / static_cast<float>(maxMpf);
 	for (int i = 0; i < maxMpf; ++i)
 	{
-		float prob = (float) qrand() / (float) RAND_MAX;
+		float prob = StelApp::getInstance().getRandF();
 		if (prob < rate)
 		{
 			SporadicMeteor* m = new SporadicMeteor(core, m_maxVelocity, m_bolideTexture);
@@ -125,7 +126,7 @@ void SporadicMeteorMgr::draw(StelCore* core)
 		return;
 	}
 
-	LandscapeMgr* landmgr = GETSTELMODULE(LandscapeMgr);
+	static LandscapeMgr* landmgr = GETSTELMODULE(LandscapeMgr);
 	if (landmgr->getFlagAtmosphere() && landmgr->getLuminance() > 5.f)
 	{
 		return;
@@ -133,7 +134,7 @@ void SporadicMeteorMgr::draw(StelCore* core)
 
 	// step through and draw all active meteors
 	StelPainter sPainter(core->getProjection(StelCore::FrameAltAz));
-	foreach (SporadicMeteor* m, activeMeteors)
+	for (auto* m: std::as_const(activeMeteors))
 	{
 		m->draw(core, sPainter);
 	}
@@ -144,6 +145,7 @@ void SporadicMeteorMgr::setZHR(int zhr)
 	if(zhr!=m_zhr)
 	{
 		m_zhr = zhr;
+		StelApp::immediateSave("astro/meteor_zhr", zhr);
 		emit zhrChanged(zhr);
 	}
 }

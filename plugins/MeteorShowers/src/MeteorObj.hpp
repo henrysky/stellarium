@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _METEOROBJ_HPP_
-#define _METEOROBJ_HPP_
+#ifndef METEOROBJ_HPP
+#define METEOROBJ_HPP
 
 #include "Meteor.hpp"
 #include "StelCore.hpp"
@@ -40,7 +40,7 @@ public:
 	//! @param bolideTexture Bolide texture.
 	MeteorObj(const StelCore*, int speed, const float& radiantAlpha, const float& radiantDelta,
 		  const float& pidx, QList<Meteor::ColorPair> colors, const StelTextureSP& bolideTexture);
-	virtual ~MeteorObj();
+	~MeteorObj() override;
 };
 
-#endif // _METEOROBJ_HPP_
+#endif // METEOROBJ_HPP

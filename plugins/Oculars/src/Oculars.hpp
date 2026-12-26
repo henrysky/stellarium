@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2009 Timothy Reaves
  * Copyright (C) 2011 Bogdan Marinov
+ * Copyright (C) 2017 Georg Zotti
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -17,22 +18,24 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _OCULARS_HPP_
-#define _OCULARS_HPP_
+#ifndef OCULARS_HPP
+#define OCULARS_HPP
 
 #include "CCD.hpp"
 #include "Lens.hpp"
 #include "Ocular.hpp"
 #include "OcularDialog.hpp"
+#include "SolarSystem.hpp"
 #include "StelModule.hpp"
-#include "StelTexture.hpp"
+#include "StelTextureTypes.hpp"
+#include "StelProjectorType.hpp"
 #include "Telescope.hpp"
 #include "VecMath.hpp"
 
-#include <QFont>
 #include <QSettings>
 
 #define MIN_OCULARS_INI_VERSION 3.1f
+#define DEFAULT_CCD_CROP_OVERLAY_SIZE 250
 
 QT_BEGIN_NAMESPACE
 class QKeyEvent;
@@ -40,7 +43,6 @@ class QMenu;
 class QMouseEvent;
 class QPixmap;
 class QSettings;
-class QSignalMapper;
 QT_END_NAMESPACE
 
 class StelButton;
@@ -50,7 +52,7 @@ class StelAction;
 @{
 This plugin serves several purposes:
  - the primary use is to see what the sky looks like through a particular
-combination of eyepiece and telescope. I wanted to be able to get an idea of
+combination of eyepiece and telescope. I (TR) wanted to be able to get an idea of
 what I should see when looking through a physical telescope, and understand
 why one eyepiece may be better suited to a particular target. This can also
 be very useful in deciding what telescope is best suited to a style of viewing.
@@ -64,7 +66,7 @@ are in relation to each other. This can be very useful if you have a non-GOTO
 telescope, and to get an idea of how to star-hop from a known location to an
 area of interest.
 
-None of these activities can take the plce of hands-on experience, but they are
+None of these activities can take the place of hands-on experience, but they are
 a good way to supplement your visual astronomy interests.
 @}
 */
@@ -76,11 +78,59 @@ class Oculars : public StelModule
 {
 	Q_OBJECT
 
-	Q_PROPERTY(bool enableOcular READ getEnableOcular WRITE enableOcular NOTIFY enableOcularChanged)
-	Q_PROPERTY(bool enableCrosshairs READ getEnableCrosshairs WRITE toggleCrosshairs NOTIFY enableCrosshairsChanged)
-	Q_PROPERTY(bool enableCCD READ getEnableCCD WRITE toggleCCD NOTIFY enableCCDChanged)
-	Q_PROPERTY(bool enableTelrad READ getEnableTelrad WRITE toggleTelrad NOTIFY enableTelradChanged)
-	Q_PROPERTY(bool flagHideGridsLines READ getFlagHideGridsLines WRITE setFlagHideGridsLines NOTIFY hideGridsLinesChanged)
+	Q_PROPERTY(bool enableOcular			READ getEnableOcular			WRITE enableOcular			NOTIFY enableOcularChanged)
+	Q_PROPERTY(bool enableCrosshairs			READ getEnableCrosshairs			WRITE toggleCrosshairs			NOTIFY enableCrosshairsChanged)
+	Q_PROPERTY(bool enableCCD			READ getEnableCCD			WRITE toggleCCD				NOTIFY enableCCDChanged)
+	Q_PROPERTY(bool enableTelrad			READ getEnableTelrad			WRITE toggleTelrad			NOTIFY enableTelradChanged)
+
+	Q_PROPERTY(int selectedCCDIndex			READ getSelectedCCDIndex			WRITE selectCCDAtIndex			NOTIFY selectedCCDChanged)
+	Q_PROPERTY(int selectedOcularIndex			READ getSelectedOcularIndex		WRITE selectOcularAtIndex			NOTIFY selectedOcularChanged)
+	Q_PROPERTY(int selectedTelescopeIndex		READ getSelectedTelescopeIndex		WRITE selectTelescopeAtIndex		NOTIFY selectedTelescopeChanged)
+	Q_PROPERTY(int selectedLensIndex			READ getSelectedLensIndex			WRITE selectLensAtIndex			NOTIFY selectedLensChanged)
+	Q_PROPERTY(double selectedCCDRotationAngle	READ getSelectedCCDRotationAngle		WRITE setSelectedCCDRotationAngle		NOTIFY selectedCCDRotationAngleChanged)
+	Q_PROPERTY(double selectedCCDPrismPositionAngle	READ getSelectedCCDPrismPositionAngle	WRITE setSelectedCCDPrismPositionAngle	NOTIFY selectedCCDPrismPositionAngleChanged)
+
+	Q_PROPERTY(bool flagGuiPanelEnabled		READ getFlagGuiPanelEnabled		WRITE enableGuiPanel			NOTIFY flagGuiPanelEnabledChanged)
+	Q_PROPERTY(bool flagInitFOVUsage			READ getFlagInitFovUsage			WRITE setFlagInitFovUsage			NOTIFY flagInitFOVUsageChanged)
+	Q_PROPERTY(bool flagInitDirectionUsage		READ getFlagInitDirectionUsage		WRITE setFlagInitDirectionUsage		NOTIFY flagInitDirectionUsageChanged)
+	Q_PROPERTY(bool flagShowResolutionCriteria		READ getFlagShowResolutionCriteria		WRITE setFlagShowResolutionCriteria		NOTIFY flagShowResolutionCriteriaChanged)
+	Q_PROPERTY(bool flagRequireSelection		READ getFlagRequireSelection		WRITE setFlagRequireSelection		NOTIFY flagRequireSelectionChanged)
+	Q_PROPERTY(bool flagAutoLimitMagnitude		READ getFlagAutoLimitMagnitude		WRITE setFlagAutoLimitMagnitude		NOTIFY flagAutoLimitMagnitudeChanged)
+	Q_PROPERTY(bool flagHideGridsLines			READ getFlagHideGridsLines		WRITE setFlagHideGridsLines		NOTIFY flagHideGridsLinesChanged)
+	Q_PROPERTY(bool flagScaleImageCircle		READ getFlagScaleImageCircle		WRITE setFlagScaleImageCircle		NOTIFY flagScaleImageCircleChanged)// flag scale image circle scaleImageCirclCheckBox
+	Q_PROPERTY(bool flagSemiTransparency		READ getFlagUseSemiTransparency		WRITE setFlagUseSemiTransparency		NOTIFY flagUseSemiTransparencyChanged)
+	Q_PROPERTY(int transparencyMask			READ getTransparencyMask			WRITE setTransparencyMask		NOTIFY transparencyMaskChanged)
+	Q_PROPERTY(bool flagDMSDegrees			READ getFlagDMSDegrees			WRITE setFlagDMSDegrees			NOTIFY flagDMSDegreesChanged)
+	Q_PROPERTY(bool flagHorizontalCoordinates		READ getFlagHorizontalCoordinates		WRITE setFlagHorizontalCoordinates		NOTIFY flagHorizontalCoordinatesChanged)
+	Q_PROPERTY(bool flagShowCCDCenter		READ getFlagShowCCDCenter		WRITE setFlagShowCCDCenter		NOTIFY flagShowCCDCenterChanged)
+	Q_PROPERTY(bool flagAutosetMountForCCD		READ getFlagAutosetMountForCCD		WRITE setFlagAutosetMountForCCD		NOTIFY flagAutosetMountForCCDChanged)
+	Q_PROPERTY(bool flagScalingFOVForTelrad		READ getFlagScalingFOVForTelrad		WRITE setFlagScalingFOVForTelrad		NOTIFY flagScalingFOVForTelradChanged) // TODO: Rename to flagTelradAutozoom etc. to be clearer.
+	Q_PROPERTY(Vec4f telradFOV			READ getTelradFOV			WRITE setTelradFOV			NOTIFY telradFOVChanged)
+	Q_PROPERTY(bool flagScalingFOVForCCD		READ getFlagScalingFOVForCCD		WRITE setFlagScalingFOVForCCD		NOTIFY flagScalingFOVForCCDChanged)
+	Q_PROPERTY(bool flagMaxExposureTimeForCCD	READ getFlagMaxExposureTimeForCCD	WRITE setFlagMaxExposureTimeForCCD	NOTIFY flagMaxExposureTimeForCCDChanged)
+	Q_PROPERTY(bool flagShowOcularsButton		READ getFlagShowOcularsButton		WRITE setFlagShowOcularsButton		NOTIFY flagShowOcularsButtonChanged)
+	Q_PROPERTY(bool flagShowContour			READ getFlagShowContour			WRITE setFlagShowContour			NOTIFY flagShowContourChanged)
+	Q_PROPERTY(bool flagShowCardinals			READ getFlagShowCardinals		WRITE setFlagShowCardinals		NOTIFY flagShowCardinalsChanged)
+	Q_PROPERTY(bool flagAlignCrosshair			READ getFlagAlignCrosshair			WRITE setFlagAlignCrosshair		NOTIFY flagAlignCrosshairChanged)
+
+	Q_PROPERTY(int arrowButtonScale			READ getArrowButtonScale			WRITE setArrowButtonScale			NOTIFY arrowButtonScaleChanged)
+	Q_PROPERTY(int guiPanelFontSize			READ getGuiPanelFontSize			WRITE setGuiPanelFontSize			NOTIFY guiPanelFontSizeChanged)
+	Q_PROPERTY(Vec3f textColor			READ getTextColor				WRITE setTextColor			NOTIFY textColorChanged)
+	Q_PROPERTY(Vec3f lineColor			READ getLineColor				WRITE setLineColor			NOTIFY textColorChanged)
+	Q_PROPERTY(Vec3f reticleColor			READ getReticleColor			WRITE setReticleColor			NOTIFY reticleColorChanged)
+
+	Q_PROPERTY(bool flagShowCcdCropOverlay		READ getFlagShowCcdCropOverlay		WRITE setFlagShowCcdCropOverlay		NOTIFY flagShowCcdCropOverlayChanged)
+	Q_PROPERTY(bool flagShowCcdCropOverlayPixelGrid	READ getFlagShowCcdCropOverlayPixelGrid	WRITE setFlagShowCcdCropOverlayPixelGrid	NOTIFY flagShowCcdCropOverlayPixelGridChanged)
+	//Q_PROPERTY(int ccdCropOverlaySize      READ getCcdCropOverlaySize      WRITE setCcdCropOverlaySize   NOTIFY ccdCropOverlaySizeChanged)
+	Q_PROPERTY(int ccdCropOverlayHSize		READ getCcdCropOverlayHSize		WRITE setCcdCropOverlayHSize		NOTIFY ccdCropOverlayHSizeChanged)
+	Q_PROPERTY(int ccdCropOverlayVSize		READ getCcdCropOverlayVSize		WRITE setCcdCropOverlayVSize		NOTIFY ccdCropOverlayVSizeChanged)
+
+	Q_PROPERTY(bool flagShowFocuserOverlay		READ getFlagShowFocuserOverlay		WRITE setFlagShowFocuserOverlay		NOTIFY flagShowFocuserOverlayChanged)
+	Q_PROPERTY(bool flagUseSmallFocuserOverlay		READ getFlagUseSmallFocuserOverlay	WRITE setFlagUseSmallFocuserOverlay	NOTIFY flagUseSmallFocuserOverlayChanged)
+	Q_PROPERTY(bool flagUseMediumFocuserOverlay	READ getFlagUseMediumFocuserOverlay	WRITE setFlagUseMediumFocuserOverlay	NOTIFY flagUseMediumFocuserOverlayChanged)
+	Q_PROPERTY(bool flagUseLargeFocuserOverlay	READ getFlagUseLargeFocuserOverlay	WRITE setFlagUseLargeFocuserOverlay	NOTIFY flagUseLargeFocuserOverlayChanged)
+	Q_PROPERTY(Vec3f focuserColor			READ getFocuserColor			WRITE setFocuserColor			NOTIFY focuserColorChanged)
+	Q_PROPERTY(bool flagShowOAGLimits		READ getFlagShowOAGLimits		WRITE setFlagShowOAGLimits		NOTIFY flagShowOAGLimitsChanged)
 
 	//BM: Temporary, until the GUI is finalized and some other method of getting
 	//info from the main class is implemented.
@@ -88,34 +138,32 @@ class Oculars : public StelModule
 
 public:
 	Oculars();
-	virtual ~Oculars();
-	static QSettings* appSettings();
+	~Oculars() override;
 
 	///////////////////////////////////////////////////////////////////////////
 	// Methods defined in the StelModule class
-	virtual void init();
-	virtual void deinit();
-	virtual bool configureGui(bool show=true);
-	virtual void draw(StelCore* core);
-	virtual double getCallOrder(StelModuleActionName actionName) const;
-	//! Returns the module-specific style sheet.
-	//! This method is needed because the MovementMgr classes handleKeys() method consumes the event.
-	//! Because we want the ocular view to track, we must intercept & process ourselves.  Only called
-	//! while flagShowOculars or flagShowCCD == true.
-	virtual void handleKeys(class QKeyEvent* event);
-	virtual void handleMouseClicks(class QMouseEvent* event);
-	virtual void update(double) {;}
-	double ccdRotationAngle() const;
+	void init() override;
+	void deinit() override;
+	bool configureGui(bool show=true) override;
+	void draw(StelCore* core) override;
+	double getCallOrder(StelModuleActionName actionName) const override;
+	//! Returns the module-specific style sheet.	
+	void handleMouseClicks(class QMouseEvent* event) override;
 
 	QString getDimensionsString(double fovX, double fovY) const;
 	QString getFOVString(double fov) const;
+	double getLimitMagnitude(Ocular *ocular, Telescope *telescope) { return computeLimitMagnitude(ocular, telescope); }
 
 public slots:
+	//! return the plugin's own settings (these do not include the settings from the main application)
+	//! This implementation return a singleton (class static) QSettings object.
+	QSettings* getSettings() override;
 	//! Update the ocular, telescope and sensor lists after the removal of a member.
 	//! Necessary because of the way model/view management in the OcularDialog
 	//! is implemented.
 	void updateLists();
 	void ccdRotationReset();
+	void prismPositionAngleReset();
 	void decrementCCDIndex();
 	void decrementOcularIndex();
 	void decrementTelescopeIndex();
@@ -130,11 +178,30 @@ public slots:
 	void incrementTelescopeIndex();
 	void incrementLensIndex();
 	void disableLens();
-	void rotateCCD(QString amount); //!< amount must be a number.
-	void selectCCDAtIndex(QString indexString); //!< indexString must be an integer, in the range of -1:ccds.count()
-	void selectOcularAtIndex(QString indexString);  //!< indexString must be an integer, in the range of -1:oculars.count()
-	void selectTelescopeAtIndex(QString indexString);  //!< indexString must be an integer, in the range of -1:telescopes.count()
-	void selectLensAtIndex(QString indexString); //!< indexString must be an integer, in the range -1:lense.count<()
+	// Rotate reticle
+	void  rotateReticleClockwise();
+	void  rotateReticleCounterclockwise();
+
+	void rotateCCD(int amount);     //!< amount must be a number. This adds to the current rotation.
+	double getSelectedCCDRotationAngle(void) const; //!< get rotation angle from currently selected CCD
+	void setSelectedCCDRotationAngle(double angle); //!< set rotation angle for currently selected CCD
+
+	void rotatePrism(int amount);     //!< amount must be a number. This adds to the current rotation.
+	double getSelectedCCDPrismPositionAngle(void) const; //!< get position angle from prism/OAG of currently selected CCD
+	void setSelectedCCDPrismPositionAngle(double angle); //!< set position angle for prism/OAG of currently selected CCD
+	
+	void selectCCDAtIndex(int index);           //!< index in the range of -1:ccds.count(), else call is ignored
+	int getSelectedCCDIndex() const {return selectedCCDIndex; }
+
+	void selectOcularAtIndex(int index);            //!< index in the range of -1:oculars.count(), else call is ignored
+	int getSelectedOcularIndex() const {return selectedOcularIndex; }
+
+	void selectTelescopeAtIndex(int index);            //!< index in the range of -1:telescopes.count(), else call is ignored
+	int getSelectedTelescopeIndex() const {return selectedTelescopeIndex; }
+
+	void selectLensAtIndex(int index);           //!< index in the range -1:lenses.count(), else call is ignored
+	int getSelectedLensIndex() const {return selectedLensIndex; }
+
 	//! Toggles the sensor frame overlay.
 	void toggleCCD(bool show);
 	//! Toggles the sensor frame overlay (overloaded for blind switching).
@@ -147,13 +214,44 @@ public slots:
 	bool getEnableTelrad() const { return flagShowTelrad; }
 	//! Toggles the Telrad sight overlay (overloaded for blind switching).
 	void toggleTelrad();
+	
 	void enableGuiPanel(bool enable = true);
+	bool getFlagGuiPanelEnabled(void) const {return flagGuiPanelEnabled;}
+	void setGuiPanelFontSize(int size);
+	int getGuiPanelFontSize()const {return guiPanelFontSize;}
 
-	void setFlagDecimalDegrees(const bool b);
-	bool getFlagDecimalDegrees(void) const;
+	void setTextColor(const Vec3f &color) {textColor=color; emit textColorChanged(color);}
+	Vec3f getTextColor() const {return textColor;}
 
-	void setFlagLimitMagnitude(const bool b);
-	bool getFlagLimitMagnitude(void) const;
+	void setLineColor(const Vec3f &color) {lineColor=color; emit lineColorChanged(color);}
+	Vec3f getLineColor() const {return lineColor;}
+	
+	void setReticleColor(const Vec3f &color) {reticleColor=color; emit reticleColorChanged(color);}
+	Vec3f getReticleColor() const {return reticleColor;}
+
+	void setFocuserColor(const Vec3f &color) { focuserColor=color; emit focuserColorChanged(color);}
+	Vec3f getFocuserColor() const {return focuserColor;}
+
+	void setTelradFOV(const Vec4f &fov);
+	Vec4f getTelradFOV() const;
+
+	void setFlagDMSDegrees(const bool b);
+	bool getFlagDMSDegrees(void) const;
+
+	void setFlagHorizontalCoordinates(const bool b);
+	bool getFlagHorizontalCoordinates(void) const;
+	
+	void setFlagShowCCDCenter(const bool b);
+	bool getFlagShowCCDCenter(void) const;
+
+	void setFlagRequireSelection(const bool b);
+	bool getFlagRequireSelection(void) const;
+	
+	void setFlagAutoLimitMagnitude(const bool b);
+	bool getFlagAutoLimitMagnitude(void) const;
+
+	void setMagLimitStarsOcularsManual(double mag);
+	double getMagLimitStarsOcularsManual() const;
 
 	void setFlagInitFovUsage(const bool b);
 	bool getFlagInitFovUsage(void) const;
@@ -164,41 +262,166 @@ public slots:
 	void setFlagAutosetMountForCCD(const bool b);
 	bool getFlagAutosetMountForCCD(void) const;
 
+	void setFlagScalingFOVForTelrad(const bool b);
+	bool getFlagScalingFOVForTelrad(void) const;
+
+	void setFlagScalingFOVForCCD(const bool b);
+	bool getFlagScalingFOVForCCD(void) const;
+
+	void setFlagMaxExposureTimeForCCD(const bool b);
+	bool getFlagMaxExposureTimeForCCD(void) const;
+
 	void setFlagUseSemiTransparency(const bool b);
 	bool getFlagUseSemiTransparency(void) const;
 
+	void setTransparencyMask(const int v);
+	int getTransparencyMask(void) const;
+
+	void setFlagShowResolutionCriteria(const bool b);
+	bool getFlagShowResolutionCriteria(void) const;
+
+	void setCcdCropOverlayHSize(int size);
+	int getCcdCropOverlayHSize()const {return ccdCropOverlayHSize;}
+
+	void setCcdCropOverlayVSize(int size);
+	int getCcdCropOverlayVSize()const {return ccdCropOverlayVSize;}
+
+	void setArrowButtonScale(const int val);
+	int getArrowButtonScale() const;
+
 	void setFlagHideGridsLines(const bool b);
 	bool getFlagHideGridsLines(void) const;
+	
+	void setFlagScaleImageCircle(bool state);
+	bool getFlagScaleImageCircle(void) const { return flagScaleImageCircle;}
+
+	//! Define whether the button toggling eyepieces should be visible
+	void setFlagShowOcularsButton(bool b);
+	bool getFlagShowOcularsButton(void) { return flagShowOcularsButton; }
+
+	void setFontSize(int fontSize, int guiPanelFontSize);
+	//! Connect this to StelApp font size.
+	void setFontSizeFromApp(int size);
+
+	void setFlagShowCcdCropOverlay(const bool b);
+	bool getFlagShowCcdCropOverlay(void) const;
+
+	void setFlagShowCcdCropOverlayPixelGrid(const bool b);
+	bool getFlagShowCcdCropOverlayPixelGrid(void) const;
+
+	void setFlagShowContour(const bool b);
+	bool getFlagShowContour(void) const;
+
+	void setFlagShowCardinals(const bool b);
+	bool getFlagShowCardinals(void) const;
+
+	void setFlagAlignCrosshair(const bool b);
+	bool getFlagAlignCrosshair(void) const;
+
+	void setFlagShowFocuserOverlay(const bool b);
+	bool getFlagShowFocuserOverlay(void) const;
+
+	void setFlagUseSmallFocuserOverlay(const bool b);
+	bool getFlagUseSmallFocuserOverlay(void) const;
+
+	void setFlagUseMediumFocuserOverlay(const bool b);
+	bool getFlagUseMediumFocuserOverlay(void) const;
+
+	void setFlagUseLargeFocuserOverlay(const bool b);
+	bool getFlagUseLargeFocuserOverlay(void) const;
+	
+	void setFlagShowOAGLimits(const bool b);
+	bool getFlagShowOAGLimits(void) const;
 
 signals:
 	void enableOcularChanged(bool value);
 	void enableCrosshairsChanged(bool value);
 	void enableCCDChanged(bool value);
 	void enableTelradChanged(bool value);
-	void selectedCCDChanged();
-	void selectedOcularChanged();
-	void selectedTelescopeChanged();
-	void selectedLensChanged();
-	void hideGridsLinesChanged(bool value);
+	void selectedCCDChanged(int value);
+	void selectedOcularChanged(int value);
+	void selectedTelescopeChanged(int value);
+	void selectedLensChanged(int value);
+	void selectedCCDRotationAngleChanged(double value);
+	void selectedCCDPrismPositionAngleChanged(double value);
+
+	void flagGuiPanelEnabledChanged(bool value);
+	void guiPanelFontSizeChanged(int value);
+	void textColorChanged(const Vec3f &color);
+	void lineColorChanged(const Vec3f &color);
+	void reticleColorChanged(const Vec3f &color);
+	void focuserColorChanged(const Vec3f &color);
+	void flagHideGridsLinesChanged(bool value);
+	void flagAutosetMountForCCDChanged(bool value);
+	void flagScalingFOVForTelradChanged(bool value);
+	void telradFOVChanged(Vec4f fov);
+	void flagScalingFOVForCCDChanged(bool value);
+	void flagMaxExposureTimeForCCDChanged(bool value);
+	void flagUseSemiTransparencyChanged(bool value);
+	void transparencyMaskChanged(int value);
+	void flagShowResolutionCriteriaChanged(bool value);
+	void arrowButtonScaleChanged(int value);
+	void flagInitDirectionUsageChanged(bool value);
+	void flagInitFOVUsageChanged(bool value);
+	void flagRequireSelectionChanged(bool value);
+	void flagAutoLimitMagnitudeChanged(bool value);
+	void flagDMSDegreesChanged(bool value);
+	void flagHorizontalCoordinatesChanged(bool value);
+	void flagShowCCDCenterChanged(bool value);
+	void flagScaleImageCircleChanged(bool value);
+	void flagShowOcularsButtonChanged(bool value);
+	void flagShowCcdCropOverlayChanged(bool value);	
+	void ccdCropOverlayHSizeChanged(int value);
+	void ccdCropOverlayVSizeChanged(int value);
+	void flagShowCcdCropOverlayPixelGridChanged(bool value);
+	void flagShowContourChanged(bool value);
+	void flagShowCardinalsChanged(bool value);
+	void flagAlignCrosshairChanged(bool value);
+	void flagShowFocuserOverlayChanged(bool value);
+	void flagUseSmallFocuserOverlayChanged(bool value);
+	void flagUseMediumFocuserOverlayChanged(bool value);
+	void flagUseLargeFocuserOverlayChanged(bool value);
+	void flagShowOAGLimitsChanged(bool value);
 
 private slots:
 	//! Signifies a change in ocular or telescope.  Sets new zoom level.
 	void instrumentChanged();
 	void determineMaxEyepieceAngle();
-	void setRequireSelection(bool state);
-	void setScaleImageCircle(bool state);
 	void setScreenFOVForCCD();
 	void retranslateGui();
 	void updateOcularReticle(void);
+	void togglePixelGrid();
+	void toggleCropOverlay();
+	void toggleFocuserOverlay();
+	void handleAutoLimitToggle(bool on);	//!< do a few activities in the background.
+	void handleStarMagLimitToggle(bool on); //!< Handle switching the main program's star limitation flag	
+	void updateLatestSelectedSSO();
 
 private:
+	//! Compute the limiting magnitude for a telescope
+	static double computeLimitMagnitude(Ocular *ocular, Telescope *telescope);
+
 	//! Set up the Qt actions needed to activate the plugin.
 	void initializeActivationActions();
 
 	//! Returns TRUE if at least one bincular is defined.
 	bool isBinocularDefined();
 
-	//! Reneders the CCD bounding box on-screen.  A telescope must be selected, or this call does nothing.
+	/*! \brief Renders circles of constant angular radii
+	 *  \param angularRadii angular radii of the circles in radians
+	 */
+	void drawCirclesOfConstantAngularRadii(StelPainter& sPainter, const Mat4f& derotate, const std::vector<float>& angularRadii);
+	//! Renders off-axis guider frame and its inner and outer circles
+	void drawOAG(const StelProjectorP& projector, const Mat4f& derotate, const CCD& ccd, const Lens* lens);
+	//! Renders the actual rectangles corresponding to the CCD frame and the crop overlay with its grid.
+	//! \param frameUpDir window-space vector pointing in the "up" direction of the sensor frame
+	//! \param frameRightDir window-space vector pointing in the "right" direction of the sensor frame
+	//! \param frameCenter window-space position of the center of the sensor frame
+	//! \return bounding rect of the main sensor frame, relative to the center of the sensor, without rotation.
+	QRect drawSensorFrameAndOverlay(const StelProjectorP& projector, const Mat4f& derotate, const Vec2f& frameUpDir,
+	                                const Vec2f& frameRightDir, const Vec2f& frameCenter, const CCD& ccd,
+	                                const Lens* lens, const QSize& overlaySize);
+	//! Renders the CCD bounding box on-screen.  A telescope must be selected, or this call does nothing.
 	void paintCCDBounds();
 	//! Renders crosshairs into the viewport.
 	void paintCrosshairs();
@@ -214,16 +437,18 @@ private:
 	//! This method is called by the zoom() method, when this plugin is toggled off; it resets to the default view.
 	void unzoomOcular();
 
-	//! This method is responsible for insuring a valid ini file for the plugin exists.  It first checks to see
+	//! This method is responsible for ensuring a valid ini file for the plugin exists.  It first checks to see
 	//! if one exists in the expected location.  If it does not, a default one is copied into place, and the process
 	//! ends.  However, if one does exist, it opens it, and looks for the oculars_version key.  The value (or even
 	//! presence) is used to determine if the ini file is usable.  If not, it is renamed, and a new one copied over.
-	//! It does not ty to cope values over.
+	//! It does not try to copy values over.
 	//! Once there is a valid ini file, it is loaded into the settings attribute.
 	void validateAndLoadIniFile();
 
-	//!
-	//! Record the state of the GridLinesMgr views beforehand, so that it can be reset afterwards.
+	void toggleLines(bool visible);
+
+	//! toggles the actual ocular view.
+	//! Record the state of the GridLinesMgr and other settings beforehand, so that they can be reset afterwards.
 	//! @param zoomedIn if true, this zoom operation is starting from an already zoomed state.
 	//!		False for the original state.
 	void zoom(bool zoomedIn);
@@ -248,61 +473,80 @@ private:
 	QList<Telescope *> telescopes;
 	QList<Lens *> lenses;
 
-	int selectedCCDIndex; //!< index of the current CCD, in the range of -1:ccds.count().  -1 means no CCD is selected.
-	int selectedOcularIndex; //!< index of the current ocular, in the range of -1:oculars.count().  -1 means no ocular is selected.
-	int selectedTelescopeIndex; //!< index of the current telescope, in the range of -1:telescopes.count(). -1 means none is selected.
-	int selectedLensIndex; //!<  index of the current lens, in the range of -1:lense.count(). -1 means no lens is selected
+	int selectedCCDIndex;			//!< index of the current CCD, in the range of -1:ccds.count().  -1 means no CCD is selected.
+	int selectedOcularIndex;			//!< index of the current ocular, in the range of -1:oculars.count().  -1 means no ocular is selected.
+	int selectedTelescopeIndex;			//!< index of the current telescope, in the range of -1:telescopes.count(). -1 means none is selected.
+	int selectedLensIndex;			//!< index of the current lens, in the range of -1:lense.count(). -1 means no lens is selected
+	double selectedCCDRotationAngle;		//!< allows rotating via property/remotecontrol API
+	double selectedCCDPrismPositionAngle;	//!< allows rotating via property/remotecontrol API
+	int arrowButtonScale;			//!< allows scaling of the GUI "previous/next" Ocular/CCD/Telescope etc. buttons
 
-	QFont font;			//!< The font used for drawing labels.
-	bool flagShowCCD;		//!< flag used to track f we are in CCD mode.
-	bool flagShowOculars;		//!< flag used to track if we are in ocular mode.
-	bool flagShowCrosshairs;	//!< flag used to track in crosshairs should be rendered in the ocular view.
-	bool flagShowTelrad;		//!< If true, display the Telrad overlay.
-	int usageMessageLabelID;	//!< the id of the label showing the usage message. -1 means it's not displayed.
+	int fontSize;				//!< The font size used for drawing labels.
+	bool flagShowCCD;			//!< flag used to track if we are in CCD mode.
+	bool flagShowOculars;			//!< flag used to track if we are in ocular mode.
+	bool flagShowCrosshairs;			//!< flag used to track in crosshairs should be rendered in the ocular view.
+	bool flagShowTelrad;			//!< If true, display the Telrad overlay.
+	int usageMessageLabelID;			//!< the id of the label showing the usage message. -1 means it's not displayed.
 
-	bool flagCardinalPoints;	//!< Flag to track if CardinalPoints was displayed at activation.
-	bool flagAdaptation;		//!< Flag to track if adaptationCheckbox was enabled at activation.
+	bool flagCardinalPointsMain;		//!< Flag to track if CardinalPoints was displayed at activation.
+	bool flagAdaptationMain;			//!< Flag to track if adaptationCheckbox was enabled at activation.
 
-	bool flagLimitStars;		//!< Flag to track limit magnitude for stars
-	float magLimitStars;		//!< Value of limited magnitude for stars
-	bool flagLimitDSOs;		//!< Flag to track limit magnitude for DSOs
-	float magLimitDSOs;		//!< Value of limited magnitude for DSOs
-	bool flagLimitPlanets;		//!< Flag to track limit magnitude for planets, asteroids, comets etc.
-	float magLimitPlanets;		//!< Value of limited magnitude for planets, asteroids, comets etc.
-	float relativeStarScaleMain;	//!< Value to store the usual relative star scale when activating ocular or CCD view
-	float absoluteStarScaleMain;	//!< Value to store the usual absolute star scale when activating ocular or CCD view
-	float relativeStarScaleOculars;	//!< Value to store the relative star scale when switching off ocular view
-	float absoluteStarScaleOculars;	//!< Value to store the absolute star scale when switching off ocular view
-	float relativeStarScaleCCD;	//!< Value to store the relative star scale when switching off CCD view
-	float absoluteStarScaleCCD;	//!< Value to store the absolute star scale when switching off CCD view
-	bool flagMoonScale;		//!< Flag to track of usage zooming of the Moon
+	bool flagLimitStarsMain;			//!< Flag to track limitation of stellar magnitude in the main program
+	double magLimitStarsMain;			//!< Value of limited stellar magnitude in the main program
+	bool flagLimitStarsOculars;			//!< Track whether a stellar magnitude limit should be activated when Oculars view is selected.
+						//!< This flag is not a StelProperty, but linked to SkyDrawer.flagStarMagnitudeLimit while oculars view is active.
+						//!< This is required to set the manual limitation flag in SkyDrawer.
+	double magLimitStarsOculars;		//!< Value of limited magnitude for stars in oculars mode, when not auto-defined with flagAutoLimitMagnitude.
+						//!< This value is not a StelProperty, but linked to SkyDrawer.customStarMagLimit while oculars view is active and automatic setting of magnitude is not active.
+						//!< If user modifies the magnitude while flagAutoLimitMagnitude is true, the value will not be stored permanently. [FIXME: Recheck this sentence.]
+	bool flagAutoLimitMagnitude;		//!< Decide whether stellar magnitudes should be auto-limited based on telescope/ocular combination.
+						//!< If false, the manual limitation value magLimitStarsOculars takes over, and limitation is decided by flagLimitStarsOculars.
+						//!< If true, flagLimitStarsOculars is set true when activating Oculars view, and will remain true.
+	bool flagLimitDSOsMain;			//!< Flag to track limit magnitude for DSOs
+	double magLimitDSOsMain;			//!< Value of limited magnitude for DSOs
+	bool flagLimitPlanetsMain;			//!< Flag to track limit magnitude for planets, asteroids, comets etc.
+	double magLimitPlanetsMain;		//!< Value of limited magnitude for planets, asteroids, comets etc.
+	double relativeStarScaleMain;		//!< Value to store the usual relative star scale when activating ocular or CCD view
+	double absoluteStarScaleMain;		//!< Value to store the usual absolute star scale when activating ocular or CCD view
+	double relativeStarScaleOculars;		//!< Value to store the relative star scale when switching off ocular view
+	double absoluteStarScaleOculars;		//!< Value to store the absolute star scale when switching off ocular view
+	double relativeStarScaleCCD;		//!< Value to store the relative star scale when switching off CCD view
+	double absoluteStarScaleCCD;		//!< Value to store the absolute star scale when switching off CCD view
+	bool flagMoonScaleMain;			//!< Flag to track of usage zooming of the Moon
+	bool flagMinorBodiesScaleMain;		//!< Flag to track of usage zooming of minor bodies
+	bool flagSunScaleMain;			//!< Flag to track of usage zooming of the Sun
+	bool flagPlanetsScaleMain;			//!< Flag to track of usage zooming of major planets
+	bool flagDSOPropHintMain;			//!< Flag to track of usage proportional hints for DSO
+	double milkyWaySaturation;
 
-	double maxEyepieceAngle;	//!< The maximum aFOV of any eyepiece.
-	bool requireSelection;		//!< Read from the ini file, whether an object is required to be selected to zoom in.
-	bool flagLimitMagnitude;	//!< Read from the ini file, whether a magnitude is required to be limited.
-	bool useMaxEyepieceAngle;	//!< Read from the ini file, whether to scale the mask based aFOV.
-	//! Display the GUI control panel
-	bool guiPanelEnabled;
-	bool flagDecimalDegrees;
-	bool flagSemiTransparency;
-	bool flagHideGridsLines;
-	bool flagGridlinesDisplayedMain; //!< keep track of gridline display while possibly suppressing their display.
-	bool flipVert;
-	bool flipHorz;
+	double maxEyepieceAngle;			//!< The maximum aFOV of any eyepiece.
+	bool flagRequireSelection;			//!< Decide whether an object is required to be selected to zoom in.
+	bool flagScaleImageCircle;			//!< Decide whether to scale the mask based aFOV.
 
-	QSignalMapper * ccdRotationSignalMapper;  //!< Used to rotate the CCD. */
-	QSignalMapper * ccdsSignalMapper; //!< Used to determine which CCD was selected from the popup navigator. */
-	QSignalMapper * ocularsSignalMapper; //!< Used to determine which ocular was selected from the popup navigator. */
-	QSignalMapper * telescopesSignalMapper; //!< Used to determine which telescope was selected from the popup navigator. */
-	QSignalMapper * lensesSignalMapper; //!< Used to determine which lens was selected from the popup navigator */
+	bool flagGuiPanelEnabled;			//!< Display the GUI control panel
+	bool flagDMSDegrees;			//!< Use decimal degrees in CCD frame display
+	bool flagHorizontalCoordinates;		//!< Use horizontal coordinates instead equatorial coordinates for cross of center CCD
+	bool flagShowCCDCenter;			//!< Flag used to track if the marker of CCD's center (a X-char) should be shown.
+	bool flagSemiTransparency;			//!< Draw the area outside the ocular circle not black but let some stars through.
+	int transparencyMask;			//!< Value of transparency for semi-transparent mask
+	bool flagHideGridsLines;			//!< Switch off all grids and lines of GridMgr while in Ocular view
+	bool flagGridLinesDisplayedMain;		//!< keep track of gridline display while possibly suppressing their display.
+	bool flagConstellationLinesMain;		//!< keep track of constellation display while possibly suppressing their display.
+	bool flagConstellationBoundariesMain;	//!< keep track of constellation display while possibly suppressing their display.
+	bool flagAsterismLinesMain;		//!< keep track of asterism display while possibly suppressing their display.
+	bool flagRayHelpersLinesMain;		//!< keep track of ray helpers display while possibly suppressing their display.
+	bool flipVertMain;				//!< keep track of screen flip in main program
+	bool flipHorzMain;				//!< keep track of screen flip in main program
 
 	// for toolbar button
+	bool flagShowOcularsButton;
+#ifndef NO_GUI
 	QPixmap * pxmapGlow;
 	QPixmap * pxmapOnIcon;
 	QPixmap * pxmapOffIcon;
 	StelButton * toolbarButton;
-
 	OcularDialog *ocularDialog;
+#endif
 	bool ready; //!< A flag that determines that this module is usable.  If false, we won't open.
 
 	StelAction * actionShowOcular;
@@ -316,17 +560,47 @@ private:
 	StelAction * actionOcularIncrement;
 	StelAction * actionOcularDecrement;
 
+#ifndef NO_GUI
 	class OcularsGuiPanel * guiPanel;
+#endif
+	int guiPanelFontSize;
+	Vec3f textColor;
+	Vec3f lineColor;
+	Vec3f reticleColor;
+	Vec3f focuserColor;
+
+	Planet* selectedSSO;
 
 	//Reticle
 	StelTextureSP reticleTexture;
-	double actualFOV;		//!< Holds the FOV of the ocular/tescope/lens cobination; what the screen is zoomed to.
-	double initialFOV;		//!< Holds the initial FOV
-	bool flagInitFOVUsage;		//!< Flag used to track if we use default initial FOV (value at the startup of planetarium).
-	bool flagInitDirectionUsage;	//!< Flag used to track if we use default initial direction (value at the startup of planetarium).
-	bool flagAutosetMountForCCD;	//!< Flag used to track if we use automatic switch to type of mount for CCD frame
-	bool equatorialMountEnabled;
+	StelTextureSP protractorTexture;
+	StelTextureSP protractorFlipVTexture;
+	StelTextureSP protractorFlipHTexture;
+	StelTextureSP protractorFlipHVTexture;
+	double actualFOV;				//!< Holds the FOV of the ocular/tescope/lens combination; what the screen is zoomed to.
+	double initialFOV;				//!< Holds the initial FOV, degrees
+	bool flagInitFOVUsage;			//!< Flag used to track if we use default initial FOV (value at the startup of planetarium).
+	bool flagInitDirectionUsage;			//!< Flag used to track if we use default initial direction (value at the startup of planetarium).
+	bool flagAutosetMountForCCD;		//!< Flag used to track if we use automatic switch to type of mount for CCD frame
+	bool flagScalingFOVForTelrad;		//!< Flag used to track if we use automatic scaling FOV for Telrad
+	bool flagScalingFOVForCCD;			//!< Flag used to track if we use automatic scaling FOV for CCD
+	bool flagMaxExposureTimeForCCD;		//!< Flag used to track if we show max exposure time for CCD
+	bool flagShowResolutionCriteria;		//!< Show various criteria for angular resolution based on telescope/ocular
+	bool equatorialMountEnabledMain;		//!< Keep track of mount used in main program.
 	double reticleRotation;
+	bool flagShowCcdCropOverlay;		//!< Flag used to track if the ccd crop overlay should be shown.
+	bool flagShowCcdCropOverlayPixelGrid;	//!< Flag used to track if the ccd full grid overlay should be shown.
+	int ccdCropOverlayHSize;			//!< Holds the ccd crop overlay size
+	int ccdCropOverlayVSize;			//!< Holds the ccd crop overlay size
+	bool flagShowContour;
+	bool flagShowCardinals;
+	bool flagAlignCrosshair;
+	Vec4f telradFOV;				//!< 4-vector of circles. The fourth element is non-standard.
+	bool flagShowFocuserOverlay;		//!< Flag used to track if the focuser crop overlay should be shown.
+	bool flagUseSmallFocuserOverlay;		//!< Flag used to track if a small-sized focuser (1.25") overlay should be shown.
+	bool flagUseMediumFocuserOverlay;		//!< Flag used to track if a medium-sized focuser (2.0") overlay should be shown.
+	bool flagUseLargeFocuserOverlay;		//!< Flag used to track if a large-sized focuser (3.3") overlay should be shown.
+	bool flagShowOAGLimits;			//!< Flag used to track if the OAG agnular limits should be shown.	
 };
 
 
@@ -341,9 +615,9 @@ class OcularsStelPluginInterface : public QObject, public StelPluginInterface
 	Q_PLUGIN_METADATA(IID StelPluginInterface_iid)
 	Q_INTERFACES(StelPluginInterface)
 public:
-	virtual StelModule* getStelModule() const;
-	virtual StelPluginInfo getPluginInfo() const;
-	virtual QObjectList getExtensionList() const { return QObjectList(); }
+	StelModule* getStelModule() const override;
+	StelPluginInfo getPluginInfo() const override;
+	//QObjectList getExtensionList() const override { return QObjectList(); }
 };
 
-#endif /*_OCULARS_HPP_*/
+#endif /* OCULARS_HPP */

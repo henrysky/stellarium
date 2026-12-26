@@ -14,11 +14,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELTOAST_HPP_
-#define _STELTOAST_HPP_
+#ifndef STELTOAST_HPP
+#define STELTOAST_HPP
 
 #include <QCache>
 #include <QObject>
@@ -31,6 +31,8 @@
 #include "StelTextureTypes.hpp"
 #include "VecMath.hpp"
 #include "StelToastGrid.hpp"
+#include "StelVertexArray.hpp"
+#include "StelFader.hpp"
 
 class StelPainter;
 class ToastSurvey;
@@ -61,11 +63,12 @@ public:
 	ToastTile(ToastSurvey *survey, int level, int x, int y);
 	virtual ~ToastTile();
 	Coord getCoord() const { Coord c = { level, x, y }; return c; }
-	void draw(StelPainter* painter, const SphericalCap& viewportShape, int maxVisibleLevel);
+	// color is a global sky color (set to 1/1/1 for full brightness) which may be modulated by atmospheric brightness.
+	void draw(StelPainter* painter, const SphericalCap& viewportShape, int maxVisibleLevel, Vec3f color);
 	bool isTransparent();
 
 protected:
-	void drawTile(StelPainter* painter);
+	void drawTile(StelPainter* painter, Vec3f color);
 	//! Return the survey the tile belongs to.
 	const ToastSurvey* getSurvey() const;
 	//! Return the toast grid used by the tile.
@@ -75,7 +78,8 @@ protected:
 	//! return whether the tile is covered by its children tiles
 	//! This is used to avoid drawing tiles that will be covered anyway
 	bool isCovered(const SphericalCap& viewportShape) const;
-	void prepareDraw();
+	//! prepare arrays. color is set for a global brightness scaling. With atmosphere on, this will also set extinction effects.
+	void prepareDraw(Vec3f color);
 
 private:
 	//! The ToastSurvey object this tile belongs to
@@ -105,10 +109,11 @@ private:
 
 	// QList<SphericalRegionP> skyConvexPolygons;
 	//! OpenGL arrays
-	QVector<Vec3d> vertexArray;
+	QVector<Vec3d> originalVertexArray; // used to store unprocessed data
+	QVector<Vec3d> vertexArray;         // patch with aberration before drawing.
 	QVector<Vec2f> textureArray;
 	QVector<unsigned short> indexArray;
-
+	QVector<Vec3f> colorArray; // for extinction
 	// Used for smooth fade in
 	QTimeLine texFader;
 };
@@ -135,7 +140,7 @@ public:
 	virtual ~ToastSurvey();
 	QString getTilePath(int level, int x, int y) const;
 	void draw(StelPainter* sPainter);
-	const ToastGrid* getGrid() const {return &grid;}
+	const ToastGrid* getGrid() const {Q_ASSERT(grid); return grid;}
 	int getMaxLevel() const {return maxLevel;}
 	int getTilesSize() const {return 256;}
 
@@ -146,7 +151,7 @@ public:
 	void putIntoCache(ToastTile* tile);
 
 private:
-	ToastGrid grid;
+	ToastGrid* grid;
 	QString path;
 	ToastTile* rootTile;
 	int maxLevel;
@@ -155,4 +160,4 @@ private:
 	ToastCache toastCache;
 };
 
-#endif // _STELTOAST_HPP_
+#endif // STELTOAST_HPP

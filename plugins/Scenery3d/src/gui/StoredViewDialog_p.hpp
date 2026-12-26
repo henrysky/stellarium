@@ -18,33 +18,34 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STOREDVIEWDIALOG_P_HPP_
-#define _STOREDVIEWDIALOG_P_HPP_
+#ifndef STOREDVIEWDIALOG_P_HPP
+#define STOREDVIEWDIALOG_P_HPP
 
 #include "SceneInfo.hpp"
 
 #include <QDebug>
 #include <QTextEdit>
 #include <QAbstractListModel>
+#include <QIcon>
 
 //! A custom QTextEdit subclass that has an editingFinished() signal like QLineEdit.
 class CustomTextEdit : public QTextEdit
 {
 	Q_OBJECT
 public:
-	CustomTextEdit(QWidget* parent = Q_NULLPTR) : QTextEdit(parent), textChanged(false), trackChange(false)
+	CustomTextEdit(QWidget* parent = nullptr) : QTextEdit(parent), textChanged(false), trackChange(false)
 	{
 		connect(this,&QTextEdit::textChanged,this,&CustomTextEdit::handleTextChange);
 	}
 protected:
-	void focusInEvent(QFocusEvent* e)
+	void focusInEvent(QFocusEvent* e) override
 	{
 		trackChange = true;
 		textChanged = false;
 		QTextEdit::focusInEvent(e);
 	}
 
-	void focusOutEvent(QFocusEvent *e)
+	void focusOutEvent(QFocusEvent *e) override
 	{
 		QTextEdit::focusOutEvent(e);
 		trackChange = false;
@@ -73,17 +74,17 @@ class StoredViewModel : public QAbstractListModel
 {
 	Q_OBJECT
 public:
-	StoredViewModel(QObject* parent = Q_NULLPTR) : QAbstractListModel(parent)
+	StoredViewModel(QObject* parent = nullptr) : QAbstractListModel(parent)
 	{ }
 
-	int rowCount(const QModelIndex &parent) const
+	int rowCount(const QModelIndex &parent) const override
 	{
 		if(parent.isValid())
 			return 0;
 		return global.size() + user.size();
 	}
 
-	QVariant data(const QModelIndex &index, int role) const
+	QVariant data(const QModelIndex &index, int role) const override
 	{
 		if(role == Qt::DisplayRole || role == Qt::EditRole)
 		{
@@ -124,8 +125,7 @@ public:
 		}
 	}
 
-
-	QModelIndex addUserView(StoredView v)
+	QModelIndex addUserView(const StoredView& v)
 	{
 		int idx = global.size() + user.size();
 		beginInsertRows(QModelIndex(),idx,idx);

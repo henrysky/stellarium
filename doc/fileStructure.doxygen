@@ -23,7 +23,7 @@
 
 @tableofcontents
 
-@section intro_structire Introduction
+@section intro_structure Introduction
 
 This article explains the directory and file layout which Stellarium uses from a programmer's perspective, lays out the rationale behind it, and uses examples to illustrate the way things work.
 
@@ -42,13 +42,13 @@ It is the place where Stellarium saves the configuration file, recorded scripts 
 <tr class="header"><td>OS</td><td>Location</td></tr>
 <tr class="stel"><td>Linux / BSD / other POSIX</td><td><tt>$HOME/.stellarium</tt> where @c $HOME is your home directory.</td></tr>
 <tr class="stel"><td>Windows 2000 / XP</td><td>This is the <tt>Stellarium</tt> sub-directory of your users application data directory (usually something like <tt>C:\\Documents and Settings\\YOURUSERNAME\\Application Data\\Stellarium</tt></td></tr>
-<tr class="stel"><td>Windows Vista / 7 / 8</td><td>This is the <tt>Stellarium</tt> sub-directory of your users application data directory (usually something like <tt>C:\\Users\\YOURUSERNAME\\AppData\\Roaming\\Stellarium</tt></td></tr>
-<tr class="stel"><td>MacOS X</td><td><tt>$HOME/Library/Preferences/Stellarium</tt> where @c $HOME is your home directory. Note that you may have to change explorer's settings so you can view hidden files before you can navigate to this directory.</td></tr>
+<tr class="stel"><td>Windows Vista / 7 / 8 / 10</td><td>This is the <tt>Stellarium</tt> sub-directory of your users application data directory (usually something like <tt>C:\\Users\\YOURUSERNAME\\AppData\\Roaming\\Stellarium</tt></td></tr>
+<tr class="stel"><td>MacOS X</td><td><tt>$HOME/Library/Application Support/Stellarium</tt> where @c $HOME is your home directory. Note that you may have to change explorer's settings so you can view hidden files before you can navigate to this directory.</td></tr>
 </table>
 
 The directory tree structure within the <em>User Data Directory</em> is the same as the <em>Installation Data Directory</em>. Any file which exists in the <em>User Data Directory</em> will over-ride that in the <em>Installation Data Directory</em>.
 
-For example, to modify the position of a nebula texture, the user may copy the <tt>nebulae/default/nebula_textures.fab</tt> file from the <em>Installation Data Directory</em> to the <tt>nebulae/default</tt> sub-directory of the <em>User Data Directory</em> and modify it there. In this manner, each user on a multi-user system may have their own customized Stellarium data files.
+For example, to modify the position of a nebula texture, the user may copy the <tt>nebulae/default/textures.json</tt> file from the <em>Installation Data Directory</em> to the <tt>nebulae/default</tt> sub-directory of the <em>User Data Directory</em> and modify it there. In this manner, each user on a multi-user system may have their own customized Stellarium data files.
 </li>
 
 <li>The <b><em>Installation Data Directory</em></b>, which is where the program executable, libraries and all data files which are distributed with the program are installed.
@@ -63,8 +63,9 @@ It is the place where Stellarium's data files are installed on your computer. Th
 
 Important data files which may be found in the <em>Installation Data Directory</em> include:
 <ul>
-<li><tt>data/ssystem.ini</tt>: the solar system bodies description file</li>
-<li><tt>stars/default/</tt>: star catalogues</li>
+<li><tt>data/ssystem_major.ini</tt>: the solar system bodies description file (major planets and moons)</li>
+<li><tt>data/ssystem_minor.ini</tt>: the solar system bodies description file (minor planets and comets)</li>
+<li><tt>stars/hip_gaia3/</tt>: star catalogues</li>
 <li><tt>nebulae/default/</tt>: nebula textures and data files</li>
 <li><tt>scripts/</tt>: script files</li>
 <li><tt>textures/</tt>: general purpose texture files (button icons etc)</li>
@@ -110,10 +111,10 @@ Stellarium ships with the first four star catalogue files of nine files. The imp
 
 The files which come with Stellarium are found by the partial paths:
 @verbatim
-stars/default/stars_0_0v0_1.cat
-stars/default/stars_1_0v0_1.cat
-stars/default/stars_2_0v0_1.cat
-stars/default/stars_3_1v0_1.cat
+stars/hip_gaia3/stars_0_0v0_18.cat
+stars/hip_gaia3/stars_1_0v0_15.cat
+stars/hip_gaia3/stars_2_0v0_16.cat
+stars/hip_gaia3/stars_3_1v0_10.cat
 @endverbatim
 
 Naturally, these files are to be located in the <em>Installation Data Directory</em> (because they ship with the installer).
@@ -121,17 +122,17 @@ Naturally, these files are to be located in the <em>Installation Data Directory<
 The catalogue downloader tool runs within Stellarium.  When it downloads extra star catalogue files, it should place them in the <em>User Data Directory</em>. After downloading all the catalogues, the paths to the various files should look like this:
 
 @verbatim
-<Installation Data Directory>/stars/default/stars_0_0v0_1.cat
-<Installation Data Directory>/stars/default/stars_1_0v0_1.cat
-<Installation Data Directory>/stars/default/stars_2_0v0_1.cat
-<Installation Data Directory>/stars/default/stars_3_1v0_1.cat
-<User Data Directory>/stars/default/stars_4_1v0_0.cat
-<User Data Directory>/stars/default/stars_5_2v0_0.cat
-<User Data Directory>/stars/default/stars_6_2v0_0.cat
-<User Data Directory>/stars/default/stars_7_2v0_0.cat
-<User Data Directory>/stars/default/stars_8_2v0_0.cat
+<Installation Data Directory>/stars/hip_gaia3/stars_0_0v0_18.cat
+<Installation Data Directory>/stars/hip_gaia3/stars_1_0v0_15.cat
+<Installation Data Directory>/stars/hip_gaia3/stars_2_0v0_16.cat
+<Installation Data Directory>/stars/hip_gaia3/stars_3_0v0_10.cat
+<User Data Directory>/stars/hip_gaia3/stars_4_1v0_6.cat
+<User Data Directory>/stars/hip_gaia3/stars_5_1v0_6.cat
+<User Data Directory>/stars/hip_gaia3/stars_6_1v0_4.cat
+<User Data Directory>/stars/hip_gaia3/stars_7_1v0_4.cat
+<User Data Directory>/stars/hip_gaia3/stars_8_2v0_3.cat
 @endverbatim
 
-It might be that someone makes a customised installer of Stellarium which includes all the star catalogues with the main installation - perhaps on a special edition DVD.  In this case, all the files would be in the <em> \<Installation Data Directory>/stars/default</em> directory.  The downloader tool should be able to cope with this, not re-downloading files into the <em>User Data Directory</em> which already reside in the <em>Installation Data Directory</em>.
+It might be that someone makes a customised installer of Stellarium which includes all the star catalogues with the main installation - perhaps on a special edition DVD.  In this case, all the files would be in the <em> \<Installation Data Directory>/stars/hip_gaia3</em> directory.  The downloader tool should be able to cope with this, not re-downloading files into the <em>User Data Directory</em> which already reside in the <em>Installation Data Directory</em>.
 
 */

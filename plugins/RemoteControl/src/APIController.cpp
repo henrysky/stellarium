@@ -27,7 +27,6 @@ int APIServiceResponse::parametersMetaTypeId = qRegisterMetaType<APIParameters>(
 
 APIController::APIController(int prefixLength, QObject* parent) : HttpRequestHandler(parent), m_prefixLength(prefixLength)
 {
-
 }
 
 APIController::~APIController()
@@ -38,9 +37,9 @@ APIController::~APIController()
 
 void APIController::update(double deltaTime)
 {
-	for(ServiceMap::iterator it = m_serviceMap.begin();it!=m_serviceMap.end();++it)
+	for (auto& service : m_serviceMap)
 	{
-		(*it)->update(deltaTime);
+		service->update(deltaTime);
 	}
 }
 
@@ -89,7 +88,7 @@ void APIController::service(HttpRequest &request, HttpResponse &response)
 	}
 
 	//try to find service
-	ServiceMap::iterator it = m_serviceMap.find(serviceString);
+	auto it = m_serviceMap.find(serviceString);
 	if(it!=m_serviceMap.end())
 	{
 		RemoteControlServiceInterface* sv = *it;
@@ -142,14 +141,14 @@ void APIController::service(HttpRequest &request, HttpResponse &response)
 		{
 			response.setStatus(405,"Method Not allowed");
 			QString str(QStringLiteral("Method %1 not allowed for service %2"));
-			response.write(str.arg(QString::fromLatin1(request.getMethod())).arg(QString::fromUtf8(pathWithoutPrefix)).toUtf8(),true);
+			response.write(str.arg(QString::fromLatin1(request.getMethod()), QString::fromUtf8(pathWithoutPrefix)).toUtf8(),true);
 		}
 	}
 	else
 	{
 		response.setStatus(400,"Bad Request");
 		QString str(QStringLiteral("Unknown service: '%1'\n\nAvailable services:\n").arg(QString::fromUtf8(pathWithoutPrefix)));
-		for(ServiceMap::iterator it = m_serviceMap.begin();it!=m_serviceMap.end();++it)
+		for (auto it = m_serviceMap.begin(); it != m_serviceMap.end(); ++it)
 		{
 			str.append(QString::fromUtf8(it.key()));
 			str.append("\n");
@@ -166,7 +165,12 @@ void APIController::applyAPIResponse(const APIServiceResponse &apiresponse, Http
 	}
 
 	//apply headers
-	httpresponse.getHeaders().unite(apiresponse.headers);
+	QMapIterator<QByteArray,QByteArray> i(apiresponse.headers);
+	while (i.hasNext())
+	{
+		i.next();
+		httpresponse.getHeaders().insert(i.key(), i.value());
+	}
 
 	//send response data, if any
 	if(apiresponse.responseData.isEmpty())

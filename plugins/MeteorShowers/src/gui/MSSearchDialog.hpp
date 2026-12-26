@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
  
-#ifndef _MSSEARCHDIALOG_HPP_
-#define _MSSEARCHDIALOG_HPP_
+#ifndef MSSEARCHDIALOG_HPP
+#define MSSEARCHDIALOG_HPP
 
 #include <QTreeWidget>
 
@@ -38,6 +38,7 @@ public:
 	//! Defines the number and the order of the columns in the table that lists active meteor showers
 	//! @enum ModelColumns
 	enum ModelColumns {
+		ColumnCode,		//! code column
 		ColumnName,		//! name column
 		ColumnZHR,		//! zhr column
 		ColumnDataType,		//! data type column
@@ -49,19 +50,16 @@ public:
 	MSSearchDialog(MeteorShowersMgr *mgr);
 
 	//! Destructor
-	~MSSearchDialog();
+	~MSSearchDialog() override;
 
 protected:
 	//! Initialize the dialog and connect the signals/slots
-	void createDialogContent();
+	void createDialogContent() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 private slots:
-	//! Checks if the inputed dates are valid for use.
-	void checkDates();
-
 	//! Search events and fill the list.
 	void searchEvents();
 
@@ -93,31 +91,17 @@ public:
 	}
 
 private:
-	bool operator < (const QTreeWidgetItem &other) const
+	bool operator < (const QTreeWidgetItem& other) const override
 	{
-		int column = treeWidget()->sortColumn();
+		const int column = treeWidget()->sortColumn();
 
-		if (column == MSSearchDialog::ColumnPeak)
-		{
-			QDateTime a = QDateTime::fromString(text(column),"dd/MMM/yyyy");
-			QDateTime b = QDateTime::fromString(other.text(column),"dd/MMM/yyyy");
-			return a.operator < (b);
-		}
-		else if (column == MSSearchDialog::ColumnZHR)
-		{
-			// the zhr can be variable ("min-max")
-			QStringList as = text(column).split("-");
-			QStringList bs = other.text(column).split("-");
-			// in case of "variable", choose max value (1)
-			int a = as.size() == 1? as.at(0).toInt() : as.at(1).toInt();
-			int b = bs.size() == 1? bs.at(0).toInt() : bs.at(1).toInt();
-			return a < b;
-		}
-		else //ColumnName or ColumnDataType
-		{
+		if (column == MSSearchDialog::ColumnZHR)
+			return this->data(column, Qt::UserRole).toInt() < other.data(column, Qt::UserRole).toInt();
+		else if (column == MSSearchDialog::ColumnPeak)
+			return this->data(column, Qt::UserRole).toDouble() < other.data(column, Qt::UserRole).toDouble();
+		else
 			return text(column).toLower() < other.text(column).toLower();
-		}
 	}
 };
 
-#endif // _MSSEARCHDIALOG_HPP_
+#endif // MSSEARCHDIALOG_HPP

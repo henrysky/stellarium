@@ -18,14 +18,16 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _S3DSCENE_HPP_
-#define _S3DSCENE_HPP_
+#ifndef S3DSCENE_HPP
+#define S3DSCENE_HPP
 
 #include "StelOBJ.hpp"
 #include "StelTextureTypes.hpp"
 #include "StelOpenGLArray.hpp"
 #include "SceneInfo.hpp"
 #include "Heightmap.hpp"
+
+#include <cfloat>
 
 Q_DECLARE_LOGGING_CATEGORY(s3dscene)
 
@@ -36,14 +38,13 @@ public:
 	struct Material : public StelOBJ::Material
 	{
 		Material() : traits(), bAlphatest(false), bBackface(false), fAlphaThreshold(0.5),
-			     vis_fadeIn(0.0,0.0),vis_fadeOut(0.0,0.0),vis_fadeValue(1.0)
+			     vis_fadeIn(-DBL_MAX, -DBL_MAX),vis_fadeOut(DBL_MAX,DBL_MAX),vis_fadeValue(1.0)
 		{
-
 		}
 
 		Material(const StelOBJ::Material& stelMat)
 			: StelOBJ::Material(stelMat), traits(), bAlphatest(false), bBackface(false), fAlphaThreshold(0.5),
-			  vis_fadeIn(0.0,0.0),vis_fadeOut(0.0,0.0),vis_fadeValue(1.0)
+			  vis_fadeIn(-DBL_MAX, -DBL_MAX),vis_fadeOut(DBL_MAX,DBL_MAX),vis_fadeValue(1.0)
 		{
 			if(additionalParams.contains("bAlphatest"))
 				parseBool(additionalParams.value("bAlphatest"), bAlphatest);
@@ -145,7 +146,7 @@ public:
 
 	//! Makes the scene ready for GL rendering. Needs a valid GL context
 	bool glLoad();
-	//! Returns true if the scene is ready for GL rendering (glLoad succeded)
+	//! Returns true if the scene is ready for GL rendering (glLoad succeeded)
 	bool isGLReady() const { return glReady; }
 	// Basic wrappers alround StelOpenGLArray
 	inline void glBind() { glArray.bind(); }
@@ -182,4 +183,4 @@ private:
 	static void finalizeTexture(StelTextureSP& tex);
 };
 
-#endif // _S3DSCENE_HPP_
+#endif // S3DSCENE_HPP

@@ -57,8 +57,8 @@ struct HttpListenerSettings : public HttpConnectionHandlerPoolSettings
 class DECLSPEC HttpListener : public QTcpServer {
     Q_OBJECT
     Q_DISABLE_COPY(HttpListener)
-public:
 
+public:
     /**
       Constructor.
       Creates a connection pool and starts listening on the configured host and port.
@@ -73,7 +73,7 @@ public:
     virtual ~HttpListener();
 
     /**
-      Restart listeing after close().
+      Restart listening after close().
     */
     void listen();
 
@@ -84,30 +84,26 @@ public:
     void close();
 
 protected:
-
     /** Serves new incoming connection requests */
     void incomingConnection(tSocketDescriptor socketDescriptor);
 
 private:
-
     /** Configuration settings for the HTTP server */
     HttpListenerSettings settings;
 
-    /** Point to the reuqest handler which processes all HTTP requests */
+    /** Point to the request handler which processes all HTTP requests */
     HttpRequestHandler* requestHandler;
 
     /** Pool of connection handlers */
     HttpConnectionHandlerPool* pool;
 
 signals:
-
     /**
       Sent to the connection handler to process a new incoming connection.
       @param socketDescriptor references the accepted connection.
     */
 
     void handleConnection(tSocketDescriptor socketDescriptor);
-
 };
 
 #endif // HTTPLISTENER_H

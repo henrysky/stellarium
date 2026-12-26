@@ -17,7 +17,7 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
  
  
@@ -284,18 +284,18 @@ uniform vec3 u_vMixTorchDiffuse;
 uniform float u_fTorchAttenuation;
 #endif
 
-varying vec3 v_normal;
-varying vec2 v_texcoord;
-varying vec3 v_lightVec; //light vector, in VIEW or TBN space according to bump settings
-varying vec3 v_viewPos; //position of fragment in view space
+VARYING vec3 v_normal;
+VARYING vec2 v_texcoord;
+VARYING vec3 v_lightVec; //light vector, in VIEW or TBN space according to bump settings
+VARYING vec3 v_viewPos; //position of fragment in view space
 
 #if SHADOWS
 //varying arrays seem to cause some problems, so we use 4 vecs for now...
-varying vec4 v_shadowCoord0;
+VARYING vec4 v_shadowCoord0;
 #if !SINGLE_SHADOW_FRUSTUM
-varying vec4 v_shadowCoord1;
-varying vec4 v_shadowCoord2;
-varying vec4 v_shadowCoord3;
+VARYING vec4 v_shadowCoord1;
+VARYING vec4 v_shadowCoord2;
+VARYING vec4 v_shadowCoord3;
 #endif
 #endif
 
@@ -313,7 +313,7 @@ float sampleShadow(in SHADOWSAMPLER tex, in vec4 coord, in vec2 filterRadiusUV)
 		vec2 offset = poissonDisk[i] * filterRadiusUV;
 		//TODO offsets should probably depend on light ortho size?
 		#if HW_SHADOW_SAMPLERS
-		sum+=shadow2D(tex,vec3(texC.xy + offset, texC.z)).x;
+		sum+=shadow2D_x(tex,vec3(texC.xy + offset, texC.z));
 		#else
 		//texture is a normal sampler2D because we need depth values in blocker calculation
 		//opengl does not allow to sample this texture in 2 different ways (unless sampler objects are used, but needs version >= 3.3)
@@ -324,7 +324,7 @@ float sampleShadow(in SHADOWSAMPLER tex, in vec4 coord, in vec2 filterRadiusUV)
 	return sum / FILTER_STEPS;
 	#elif HW_SHADOW_SAMPLERS
 	//no filtering performed, just return the sampled tex
-	return shadow2DProj(tex,coord).x;
+	return shadow2DProj_x(tex,coord);
 	#else
 	vec3 texC = coord.xyz / coord.w;
 	return texture2D(tex,texC.xy).x > texC.z ? 1.0f : 0.0f;
@@ -588,12 +588,12 @@ void main(void)
 	
 #if MAT_DIFFUSETEX
 	#if BLENDING
-	gl_FragColor = vec4(texCol * texVal.rgb + specCol,u_vMatAlpha * texVal.a);
+	FRAG_COLOR = vec4(texCol * texVal.rgb + specCol,u_vMatAlpha * texVal.a);
     #else
-	//gl_FragColor = vec4(texCol * texVal.rgb + specCol, 1.0);
-	gl_FragColor = vec4(texCol * texVal.rgb + specCol, 1.0);
+	//FRAG_COLOR = vec4(texCol * texVal.rgb + specCol, 1.0);
+	FRAG_COLOR = vec4(texCol * texVal.rgb + specCol, 1.0);
 	#endif
 #else
-	gl_FragColor = vec4(texCol + specCol,u_vMatAlpha); //u_vMatAlpha is automatically set to 1.0 if blending is disabled
+	FRAG_COLOR = vec4(texCol + specCol,u_vMatAlpha); //u_vMatAlpha is automatically set to 1.0 if blending is disabled
 #endif
 }

@@ -16,8 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
  
-#ifndef _TUINODEEDITABLE_HPP_
-#define _TUINODEEDITABLE_HPP_ 1
+#ifndef TUINODEEDITABLE_HPP
+#define TUINODEEDITABLE_HPP
 
 #include "TuiNode.hpp"
 #include <QObject>
@@ -30,12 +30,12 @@ class TuiNodeEditable : public TuiNode
 	Q_OBJECT
 public:
 	TuiNodeEditable(const QString& text, TuiNode* parent=Q_NULLPTR, TuiNode* prev=Q_NULLPTR);
-	virtual TuiNodeResponse handleKey(int key);
+	TuiNodeResponse handleKey(int key) override;
 	virtual TuiNodeResponse handleEditingKey(int key) = 0;
 
 protected:
 	bool editing;
 };
 
-#endif /*_TUINODEEDITABLE_HPP_*/
+#endif /*TUINODEEDITABLE_HPP*/
 

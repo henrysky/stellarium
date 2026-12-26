@@ -17,15 +17,13 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef REMOTESYNCDIALOG_HPP_
-#define REMOTESYNCDIALOG_HPP_
+#ifndef REMOTESYNCDIALOG_HPP
+#define REMOTESYNCDIALOG_HPP
 
 #include <QString>
 #include <QListWidgetItem>
 
 #include "StelDialog.hpp"
-#include "StelGui.hpp"
-#include "StelTranslator.hpp"
 
 class Ui_remoteSyncDialog;
 class RemoteSync;
@@ -36,16 +34,16 @@ class RemoteSyncDialog : public StelDialog
 
 public:
 	RemoteSyncDialog();
-	~RemoteSyncDialog();
+	~RemoteSyncDialog() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 protected:
-	void createDialogContent();
+	void createDialogContent() override;
 
 private slots:
-	void printErrorMessage(const QString error);
+	void printErrorMessage(const QString &error);
 	void updateState();
 	void updateIPlabel(bool running);
 
@@ -58,6 +56,8 @@ private slots:
 
 	void setConnectionLostBehavior(int idx);
 	void setQuitBehavior(int idx);
+	void restoreDefaults();
+
 private:
 	Ui_remoteSyncDialog* ui;
 	RemoteSync* rs;
@@ -67,4 +67,4 @@ private:
 };
 
 
-#endif /* REMOTESYNCDIALOG_HPP_ */
+#endif /* REMOTESYNCDIALOG_HPP */

@@ -23,13 +23,13 @@
 #include "StelCore.hpp"
 #include "StelGui.hpp"
 #include "StelGuiItems.hpp"
-#include "StelLocaleMgr.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelObjectMgr.hpp"
 #include "StelTextureMgr.hpp"
 #include "StelJsonParser.hpp"
 #include "StelFileMgr.hpp"
 #include "StelUtils.hpp"
+#include "StelVersion.hpp"
 #include "StelTranslator.hpp"
 #include "LabelMgr.hpp"
 #include "Quasar.hpp"
@@ -43,6 +43,7 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QFile>
+#include <QFont>
 #include <QTimer>
 #include <QVariantMap>
 #include <QVariant>
@@ -51,11 +52,12 @@
 #include <QStringList>
 #include <QDir>
 #include <QSettings>
+#include <stdexcept>
 
 #define CATALOG_FORMAT_VERSION 1 /* Version of format of catalog */
 
 /*
- This method is the one called automatically by the StelModuleMgr just 
+ This method is the one called automatically by the StelModuleMgr just
  after loading the dynamic library
 */
 StelModule* QuasarsStelPluginInterface::getStelModule() const
@@ -71,9 +73,10 @@ StelPluginInfo QuasarsStelPluginInterface::getPluginInfo() const
 	info.id = "Quasars";
 	info.displayedName = N_("Quasars");
 	info.authors = "Alexander Wolf";
-	info.contact = "alex.v.wolf@gmail.com";
-	info.description = N_("A plugin that shows some quasars brighter than 16 visual magnitude. A catalogue of quasars compiled from 'Quasars and Active Galactic Nuclei' (13th Ed.) (Veron+ 2010) =2010A&A...518A..10V");
-	info.version = QUASARS_PLUGIN_VERSION;
+	info.contact = STELLARIUM_DEV_URL;
+	info.description = N_("A plugin that shows some quasars brighter than visual magnitude 18. The catalogue of quasars was compiled from 'Quasars and Active Galactic Nuclei' (13th Ed.) (Veron+ 2010)");
+	info.version = PACKAGE_VERSION;
+	info.license = QUASARS_PLUGIN_LICENSE;
 	return info;
 }
 
@@ -83,7 +86,8 @@ StelPluginInfo QuasarsStelPluginInterface::getPluginInfo() const
 Quasars::Quasars()
 	: QsrCount(0)
 	, updateState(CompleteNoUpdates)
-	, downloadMgr(Q_NULLPTR)
+	, networkManager(Q_NULLPTR)
+	, downloadReply(Q_NULLPTR)
 	, updateTimer(Q_NULLPTR)
 	, messageTimer(Q_NULLPTR)
 	, updatesEnabled(false)
@@ -99,9 +103,12 @@ Quasars::Quasars()
 
 {
 	setObjectName("Quasars");
+#ifndef NO_GUI
 	configDialog = new QuasarsDialog();
+#endif
 	conf = StelApp::getInstance().getSettings();
-	font.setPixelSize(StelApp::getInstance().getBaseFontSize());
+	setFontSize(StelApp::getInstance().getScreenFontSize());
+	connect(&StelApp::getInstance(), &StelApp::screenFontSizeChanged, this, &Quasars::setFontSize);
 }
 
 /*
@@ -109,7 +116,9 @@ Quasars::Quasars()
 */
 Quasars::~Quasars()
 {
+#ifndef NO_GUI
 	delete configDialog;
+#endif
 
 	if (GlowIcon)
 		delete GlowIcon;
@@ -136,7 +145,6 @@ double Quasars::getCallOrder(StelModuleActionName actionName) const
 	return 0;
 }
 
-
 /*
  Init our module
 */
@@ -158,7 +166,7 @@ void Quasars::init()
 		// populate settings from main config file.
 		readSettingsFromConfig();
 
-		catalogJsonPath = StelFileMgr::findFile("modules/Quasars", (StelFileMgr::Flags)(StelFileMgr::Directory|StelFileMgr::Writable)) + "/quasars.json";
+		catalogJsonPath = StelFileMgr::findFile("modules/Quasars", static_cast<StelFileMgr::Flags>(StelFileMgr::Directory|StelFileMgr::Writable)) + "/quasars.json";
 		if (catalogJsonPath.isEmpty())
 			return;
 
@@ -166,10 +174,16 @@ void Quasars::init()
 		Quasar::markerTexture = StelApp::getInstance().getTextureManager().createTexture(":/Quasars/quasar.png");
 
 		// key bindings and other actions
-		addAction("actionShow_Quasars", N_("Quasars"), N_("Show quasars"), "quasarsVisible", "Ctrl+Alt+Q");
-		addAction("actionShow_Quasars_ConfigDialog", N_("Quasars"), N_("Quasars configuration window"), configDialog, "visible");
+		QString section = N_("Quasars");
+		addAction("actionShow_Quasars", section, N_("Show quasars"), "quasarsVisible", "Ctrl+Alt+Q");
+#ifndef NO_GUI
+		addAction("actionShow_Quasars_dialog", section, N_("Show settings dialog"), configDialog, "visible", ""); // Allow assign shortkey
+#endif
+		// no default hotkeys
+		addAction("actionShow_Quasars_Distribution", section, N_("Enable display of distribution for quasars"), "flagDisplayMode");
+		addAction("actionShow_Quasars_Markers", section, N_("Use markers for quasars"), "flagMarkersMode");
 
-		GlowIcon = new QPixmap(":/graphicGui/glow32x32.png");
+		GlowIcon = new QPixmap(":/graphicGui/miscGlow32x32.png");
 		OnIcon = new QPixmap(":/Quasars/btQuasars-on.png");
 		OffIcon = new QPixmap(":/Quasars/btQuasars-off.png");
 
@@ -182,15 +196,8 @@ void Quasars::init()
 		return;
 	}
 
-	// A timer for hiding alert messages
-	messageTimer = new QTimer(this);
-	messageTimer->setSingleShot(true);   // recurring check for update
-	messageTimer->setInterval(9000);      // 6 seconds should be enough time
-	messageTimer->stop();
-	connect(messageTimer, SIGNAL(timeout()), this, SLOT(messageTimeout()));
-
 	// If the json file does not already exist, create it from the resource in the Qt resource
-	if(QFileInfo(catalogJsonPath).exists())
+	if(QFileInfo::exists(catalogJsonPath))
 	{
 		if (!checkJsonFileFormat() || getJsonFileFormatVersion()<CATALOG_FORMAT_VERSION)
 		{
@@ -199,23 +206,26 @@ void Quasars::init()
 	}
 	else
 	{
-		qDebug() << "[Quasars] quasars.json does not exist - copying default file to" << QDir::toNativeSeparators(catalogJsonPath);
+		qInfo().noquote() << "[Quasars] quasars.json does not exist - copying default file to" << QDir::toNativeSeparators(catalogJsonPath);
 		restoreDefaultJsonFile();
 	}
 
-	qDebug() << "[Quasars] Loading catalog file:" << QDir::toNativeSeparators(catalogJsonPath);
+	qInfo().noquote() << "[Quasars] Loading catalog file:" << QDir::toNativeSeparators(catalogJsonPath);
 
 	readJsonFile();
 
 	// Set up download manager and the update schedule
-	downloadMgr = new QNetworkAccessManager(this);
-	connect(downloadMgr, SIGNAL(finished(QNetworkReply*)), this, SLOT(updateDownloadComplete(QNetworkReply*)));
+	//networkManager = StelApp::getInstance().getNetworkAccessManager();
+	networkManager = new QNetworkAccessManager(this);;
 	updateState = CompleteNoUpdates;
 	updateTimer = new QTimer(this);
 	updateTimer->setSingleShot(false);   // recurring check for update
 	updateTimer->setInterval(13000);     // check once every 13 seconds to see if it is time for an update
-	connect(updateTimer, SIGNAL(timeout()), this, SLOT(checkForUpdate()));
+	connect(updateTimer, &QTimer::timeout, this, &Quasars::checkForUpdate);
 	updateTimer->start();
+
+	connect(this, &Quasars::jsonUpdateComplete, this, &Quasars::reloadCatalog);
+	connect(StelApp::getInstance().getCore(), &StelCore::configurationDataSaved, this, &Quasars::saveSettings);
 
 	GETSTELMODULE(StelObjectMgr)->registerStelObjectMgr(this);
 }
@@ -225,14 +235,19 @@ void Quasars::init()
 */
 void Quasars::draw(StelCore* core)
 {
+	if (!core->getFlagClearSky())
+		return;
+
 	if (!flagShowQuasars)
 		return;
 
 	StelProjectorP prj = core->getProjection(StelCore::FrameJ2000);
 	StelPainter painter(prj);
+	QFont font=QGuiApplication::font();
+	font.setPixelSize(fontSize);
 	painter.setFont(font);
-	
-	foreach (const QuasarP& quasar, QSO)
+
+	for (const auto& quasar : std::as_const(QSO))
 	{
 		if (quasar && quasar->initialized)
 			quasar->draw(core, painter);
@@ -240,7 +255,6 @@ void Quasars::draw(StelCore* core)
 
 	if (GETSTELMODULE(StelObjectMgr)->getFlagSelectedObjectPointer())
 		drawPointer(core, painter);
-
 }
 
 void Quasars::drawPointer(StelCore* core, StelPainter& painter)
@@ -253,13 +267,12 @@ void Quasars::drawPointer(StelCore* core, StelPainter& painter)
 		const StelObjectP obj = newSelected[0];
 		Vec3d pos=obj->getJ2000EquatorialPos(core);
 
-		Vec3d screenpos;
+		Vec3f screenpos;
 		// Compute 2D pos and return if outside screen
-		if (!painter.getProjector()->project(pos, screenpos))
+		if (!painter.getProjector()->project(pos.toVec3f(), screenpos))
 			return;
 
-		const Vec3f& c(obj->getInfoColor());
-		painter.setColor(c[0],c[1],c[2]);
+		painter.setColor(obj->getInfoColor());
 		texPointer->bind();
 		painter.setBlending(true);
 		painter.drawSprite2dMode(screenpos[0], screenpos[1], 13.f, StelApp::getInstance().getTotalRunTime()*40.);
@@ -275,16 +288,16 @@ QList<StelObjectP> Quasars::searchAround(const Vec3d& av, double limitFov, const
 
 	Vec3d v(av);
 	v.normalize();
-	double cosLimFov = cos(limitFov * M_PI/180.);
+	const double cosLimFov = cos(limitFov * M_PI/180.);
 	Vec3d equPos;
 
-	foreach(const QuasarP& quasar, QSO)
+	for (const auto& quasar : QSO)
 	{
 		if (quasar->initialized)
 		{
 			equPos = quasar->XYZ;
 			equPos.normalize();
-			if (equPos[0]*v[0] + equPos[1]*v[1] + equPos[2]*v[2]>=cosLimFov)
+			if (equPos.dot(v) >= cosLimFov)
 			{
 				result.append(qSharedPointerCast<StelObject>(quasar));
 			}
@@ -299,7 +312,7 @@ StelObjectP Quasars::searchByName(const QString& englishName) const
 	if (!flagShowQuasars)
 		return Q_NULLPTR;
 
-	foreach(const QuasarP& quasar, QSO)
+	for (const auto& quasar : QSO)
 	{
 		if (quasar->getEnglishName().toUpper() == englishName.toUpper())
 			return qSharedPointerCast<StelObject>(quasar);
@@ -313,7 +326,7 @@ StelObjectP Quasars::searchByNameI18n(const QString& nameI18n) const
 	if (!flagShowQuasars)
 		return Q_NULLPTR;
 
-	foreach(const QuasarP& quasar, QSO)
+	for (const auto& quasar : QSO)
 	{
 		if (quasar->getNameI18n().toUpper() == nameI18n.toUpper())
 			return qSharedPointerCast<StelObject>(quasar);
@@ -322,35 +335,33 @@ StelObjectP Quasars::searchByNameI18n(const QString& nameI18n) const
 	return Q_NULLPTR;
 }
 
-QStringList Quasars::listMatchingObjects(const QString& objPrefix, int maxNbItem, bool useStartOfWords, bool inEnglish) const
+QVector<QPair<QString,StelObjectP>> Quasars::listMatchingObjects(const QString& objPrefix, int maxNbItem, bool useStartOfWords) const
 {
-	QStringList result;
+	QVector<QPair<QString,StelObjectP>> result;
 	if (flagShowQuasars)
-	{
-		result = StelObjectModule::listMatchingObjects(objPrefix, maxNbItem, useStartOfWords, inEnglish);
-	}
+		result = StelObjectModule::listMatchingObjects(objPrefix, maxNbItem, useStartOfWords);
 	return result;
 }
 
 
-QStringList Quasars::listAllObjects(bool inEnglish) const
+QVector<QPair<QString,StelObjectP>> Quasars::listAllObjects(bool inEnglish) const
 {
-	QStringList result;
+	QVector<QPair<QString,StelObjectP>> result;
 	if (!flagShowQuasars)
 		return result;
 
 	if (inEnglish)
 	{
-		foreach (const QuasarP& quasar, QSO)
+		for (const auto& quasar : QSO)
 		{
-			result << quasar->getEnglishName();
+			result.append({quasar->getEnglishName(), StelObjectP(quasar)});
 		}
 	}
 	else
 	{
-		foreach (const QuasarP& quasar, QSO)
+		for (const auto& quasar : QSO)
 		{
-			result << quasar->getNameI18n();
+			result.append({quasar->getNameI18n(), StelObjectP(quasar)});
 		}
 	}
 	return result;
@@ -361,7 +372,7 @@ QStringList Quasars::listAllObjects(bool inEnglish) const
 */
 void Quasars::restoreDefaultJsonFile(void)
 {
-	if (QFileInfo(catalogJsonPath).exists())
+	if (QFileInfo::exists(catalogJsonPath))
 		backupJsonFile(true);
 
 	QFile src(":/Quasars/quasars.json");
@@ -382,7 +393,6 @@ void Quasars::restoreDefaultJsonFile(void)
 		// manner
 		conf->remove("Quasars/last_update");
 		lastUpdate = QDateTime::fromString("2012-05-24T12:00:00", Qt::ISODate);
-
 	}
 }
 
@@ -399,7 +409,7 @@ bool Quasars::backupJsonFile(bool deleteOriginal)
 	}
 
 	QString backupPath = catalogJsonPath + ".old";
-	if (QFileInfo(backupPath).exists())
+	if (QFileInfo::exists(backupPath))
 		QFile(backupPath).remove();
 
 	if (old.copy(backupPath))
@@ -408,14 +418,14 @@ bool Quasars::backupJsonFile(bool deleteOriginal)
 		{
 			if (!old.remove())
 			{
-				qWarning() << "[Quasars] WARNING - could not remove old quasars.json file";
+				qWarning() << "[Quasars] Could not remove old quasars.json file";
 				return false;
 			}
 		}
 	}
 	else
 	{
-		qWarning() << "[Quasars] WARNING - failed to copy quasars.json to quasars.json.old";
+		qWarning() << "[Quasars] Failed to copy quasars.json to quasars.json.old";
 		return false;
 	}
 
@@ -444,8 +454,16 @@ QVariantMap Quasars::loadQSOMap(QString path)
 		qWarning() << "[Quasars] Cannot open" << QDir::toNativeSeparators(path);
 	else
 	{
-		map = StelJsonParser::parse(jsonFile.readAll()).toMap();
-		jsonFile.close();
+		try
+		{
+			map = StelJsonParser::parse(jsonFile.readAll()).toMap();
+			jsonFile.close();
+		}
+		catch (std::runtime_error &e)
+		{
+			qDebug() << "[Quasars] File format is wrong! Error: " << e.what();
+			return QVariantMap();
+		}
 	}
 	return map;
 }
@@ -457,8 +475,8 @@ void Quasars::setQSOMap(const QVariantMap& map)
 {
 	QSO.clear();
 	QsrCount = 0;
-	QVariantMap qsoMap = map.value("quasars").toMap();
-	foreach(QString qsoKey, qsoMap.keys())
+	const QVariantMap qsoMap = map.value("quasars").toMap();
+	for (auto &qsoKey : qsoMap.keys())
 	{
 		QVariantMap qsoData = qsoMap.value(qsoKey).toMap();
 		qsoData["designation"] = qsoKey;
@@ -468,7 +486,6 @@ void Quasars::setQSOMap(const QVariantMap& map)
 		QuasarP quasar(new Quasar(qsoData));
 		if (quasar->initialized)
 			QSO.append(quasar);
-
 	}
 }
 
@@ -483,14 +500,21 @@ int Quasars::getJsonFileFormatVersion(void)
 	}
 
 	QVariantMap map;
-	map = StelJsonParser::parse(&catalogJsonFile).toMap();
+	try
+	{
+		map = StelJsonParser::parse(&catalogJsonFile).toMap();
+		catalogJsonFile.close();
+	}
+	catch (std::runtime_error &e)
+	{
+		qDebug() << "[Quasars] File format is wrong! Error: " << e.what();
+		return jsonVersion;
+	}
 	if (map.contains("version"))
 	{
 		jsonVersion = map.value("version").toInt();
 	}
-
-	catalogJsonFile.close();
-	qDebug() << "[Quasars] Version of the format of the catalog:" << jsonVersion;
+	qInfo().noquote() << "[Quasars] Version of the format of the catalog:" << jsonVersion;
 	return jsonVersion;
 }
 
@@ -520,7 +544,7 @@ bool Quasars::checkJsonFileFormat()
 
 QuasarP Quasars::getByID(const QString& id) const
 {
-	foreach(const QuasarP& quasar, QSO)
+	for (const auto& quasar : QSO)
 	{
 		if (quasar->initialized && quasar->designation == id)
 			return quasar;
@@ -530,9 +554,13 @@ QuasarP Quasars::getByID(const QString& id) const
 
 bool Quasars::configureGui(bool show)
 {
+#ifdef NO_GUI
+	return false;
+#else
 	if (show)
 		configDialog->setVisible(true);
 	return true;
+#endif
 }
 
 void Quasars::restoreDefaults(void)
@@ -552,8 +580,8 @@ void Quasars::restoreDefaultConfigIni(void)
 
 	conf->setValue("distribution_enabled", false);
 	conf->setValue("enable_at_startup", false);
-	conf->setValue("updates_enabled", true);	
-	conf->setValue("url", "http://stellarium.org/json/quasars.json");
+	conf->setValue("updates_enabled", true);
+	conf->setValue("url", "https://stellarium.org/json/quasars.json");
 	conf->setValue("update_frequency_days", 100);
 	conf->setValue("flag_show_quasars_button", true);
 	conf->setValue("marker_color", "1.0,0.5,0.4");
@@ -564,12 +592,13 @@ void Quasars::readSettingsFromConfig(void)
 {
 	conf->beginGroup("Quasars");
 
-	updateUrl = conf->value("url", "http://stellarium.org/json/quasars.json").toString();
+	updateUrl = conf->value("url", "https://stellarium.org/json/quasars.json").toString();
 	updateFrequencyDays = conf->value("update_frequency_days", 100).toInt();
 	lastUpdate = QDateTime::fromString(conf->value("last_update", "2012-05-24T12:00:00").toString(), Qt::ISODate);
 	updatesEnabled = conf->value("updates_enabled", true).toBool();
 	setDisplayMode(conf->value("distribution_enabled", false).toBool());
-	setMarkerColor(StelUtils::strToVec3f(conf->value("marker_color", "1.0,0.5,0.4").toString()));
+	setFlagUseQuasarMarkers(conf->value("flag_use_markers", false).toBool());
+	setMarkerColor(Vec3f(conf->value("marker_color", "1.0,0.5,0.4").toString()));
 	enableAtStartup = conf->value("enable_at_startup", false).toBool();
 	flagShowQuasarsButton = conf->value("flag_show_quasars_button", true).toBool();
 
@@ -585,8 +614,9 @@ void Quasars::saveSettingsToConfig(void)
 	conf->setValue("updates_enabled", updatesEnabled );
 	conf->setValue("distribution_enabled", getDisplayMode());
 	conf->setValue("enable_at_startup", enableAtStartup);
-	conf->setValue("flag_show_quasars_button", flagShowQuasarsButton);
-	conf->setValue("marker_color", StelUtils::vec3fToStr(getMarkerColor()));
+	conf->setValue("flag_show_quasars_button", getFlagShowQuasarsButton());
+	conf->setValue("flag_use_markers", getFlagUseQuasarMarkers());
+	conf->setValue("marker_color", getMarkerColor().toStr());
 
 	conf->endGroup();
 }
@@ -594,12 +624,16 @@ void Quasars::saveSettingsToConfig(void)
 int Quasars::getSecondsToUpdate(void)
 {
 	QDateTime nextUpdate = lastUpdate.addSecs(updateFrequencyDays * 3600 * 24);
-	return QDateTime::currentDateTime().secsTo(nextUpdate);
+	return static_cast<int>(QDateTime::currentDateTime().secsTo(nextUpdate));
 }
 
 void Quasars::checkForUpdate(void)
 {
-	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyDays * 3600 * 24) <= QDateTime::currentDateTime() && downloadMgr->networkAccessible()==QNetworkAccessManager::Accessible)
+#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0))
+	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyDays * 3600 * 24) <= QDateTime::currentDateTime())
+#else
+	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyDays * 3600 * 24) <= QDateTime::currentDateTime() && networkManager->networkAccessible()==QNetworkAccessManager::Accessible)
+#endif
 		updateJSON();
 }
 
@@ -610,81 +644,130 @@ void Quasars::updateJSON(void)
 		qWarning() << "[Quasars] Already updating...  will not start again current update is complete.";
 		return;
 	}
-	else
-	{
-		qDebug() << "[Quasars] Starting update...";
-	}
 
-	lastUpdate = QDateTime::currentDateTime();
-	conf->setValue("Quasars/last_update", lastUpdate.toString(Qt::ISODate));
-
-	updateState = Quasars::Updating;
-	emit(updateStateChanged(updateState));	
-
-	if (progressBar==Q_NULLPTR)
-		progressBar = StelApp::getInstance().addProgressBar();
-
-	progressBar->setValue(0);
-	progressBar->setRange(0, 100);
-	progressBar->setFormat("Update quasars");
-
-	QNetworkRequest request;
-	request.setUrl(QUrl(updateUrl));
-	request.setRawHeader("User-Agent", QString("Mozilla/5.0 (Stellarium Quasars Plugin %1; http://stellarium.org/)").arg(QUASARS_PLUGIN_VERSION).toUtf8());
-	downloadMgr->get(request);
-
-	updateState = Quasars::CompleteUpdates;
-	emit(updateStateChanged(updateState));
-	emit(jsonUpdateComplete());
+	qDebug() << "[Quasars] Updating quasars catalog...";
+	startDownload(updateUrl);
 }
 
-void Quasars::updateDownloadComplete(QNetworkReply* reply)
+void Quasars::deleteDownloadProgressBar()
 {
-	// check the download worked, and save the data to file if this is the case.
-	if (reply->error() != QNetworkReply::NoError)
-	{
-		qWarning() << "[Quasars] FAILED to download" << reply->url() << " Error: " << reply->errorString();
-	}
-	else
-	{
-		// download completed successfully.
-		QString jsonFilePath = StelFileMgr::findFile("modules/Quasars", StelFileMgr::Flags(StelFileMgr::Writable|StelFileMgr::Directory)) + "/quasars.json";
-		if (jsonFilePath.isEmpty())
-		{
-			qWarning() << "[Quasars] Cannot write JSON data to file:" << QDir::toNativeSeparators(jsonFilePath);
-			return;
-		}
-		QFile jsonFile(jsonFilePath);
-		if (jsonFile.exists())
-			jsonFile.remove();
-
-		if(jsonFile.open(QIODevice::WriteOnly | QIODevice::Text))
-		{
-			jsonFile.write(reply->readAll());
-			jsonFile.close();
-		}
-	}
-
 	if (progressBar)
 	{
-		progressBar->setValue(100);
 		StelApp::getInstance().removeProgressBar(progressBar);
 		progressBar = Q_NULLPTR;
 	}
 }
 
-void Quasars::displayMessage(const QString& message, const QString hexColor)
+void Quasars::startDownload(const QString &urlString)
 {
-	messageIDs << GETSTELMODULE(LabelMgr)->labelScreen(message, 30, 30 + (20*messageIDs.count()), true, 16, hexColor);
-	messageTimer->start();
+	QUrl url(urlString);
+	if (!url.isValid() || url.isRelative() || !url.scheme().startsWith("http", Qt::CaseInsensitive))
+	{
+		qWarning() << "[Quasars] Invalid URL:" << urlString;
+		return;
+	}
+
+	if (progressBar == Q_NULLPTR)
+		progressBar = StelApp::getInstance().addProgressBar();
+	progressBar->setValue(0);
+	progressBar->setRange(0, 0);
+
+	connect(networkManager, &QNetworkAccessManager::finished, this, &Quasars::downloadComplete);
+	QNetworkRequest request;
+	request.setUrl(QUrl(updateUrl));
+	request.setRawHeader("User-Agent", StelUtils::getUserAgentString().toUtf8());
+#if (QT_VERSION<QT_VERSION_CHECK(6,0,0))
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, true);
+#endif
+	downloadReply = networkManager->get(request);
+	connect(downloadReply, &QNetworkReply::downloadProgress, this, &Quasars::updateDownloadProgress);
+
+	updateState = Quasars::Updating;
+	emit updateStateChanged(updateState);
 }
 
-void Quasars::messageTimeout(void)
+void Quasars::updateDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
 {
-	foreach(int i, messageIDs)
+	if (progressBar == Q_NULLPTR)
+		return;
+
+	int currentValue = 0;
+	int endValue = 0;
+
+	if (bytesTotal > -1 && bytesReceived <= bytesTotal)
 	{
-		GETSTELMODULE(LabelMgr)->deleteLabel(i);
+		//Round to the greatest possible derived unit
+		while (bytesTotal > 1024)
+		{
+			bytesReceived = static_cast<long long>(std::floor(static_cast<double>(bytesReceived) / 1024.));
+			bytesTotal    = static_cast<long long>(std::floor(static_cast<double>(bytesTotal) / 1024.));
+		}
+		currentValue = static_cast<int>(bytesReceived);
+		endValue     = static_cast<int>(bytesTotal);
 	}
+
+	progressBar->setValue(currentValue);
+	progressBar->setRange(0, endValue);
+}
+
+void Quasars::downloadComplete(QNetworkReply *reply)
+{
+	if (reply == Q_NULLPTR)
+		return;
+
+	disconnect(networkManager, &QNetworkAccessManager::finished, this, &Quasars::downloadComplete);
+	deleteDownloadProgressBar();
+
+	if (reply->error() || reply->bytesAvailable()==0)
+	{
+		qWarning() << "[Quasars] Download error: While trying to access"
+			   << reply->url().toString()
+			   << "the following error occurred:"
+			   << reply->errorString();
+
+		reply->deleteLater();
+		downloadReply = Q_NULLPTR;
+		return;
+	}
+
+	// download completed successfully.
+	try
+	{
+		QString jsonFilePath = StelFileMgr::findFile("modules/Quasars", StelFileMgr::Flags(StelFileMgr::Writable|StelFileMgr::Directory)) + "/quasars.json";
+		QFile jsonFile(jsonFilePath);
+		if (jsonFile.exists())
+			jsonFile.remove();
+
+		if (jsonFile.open(QIODevice::WriteOnly | QIODevice::Text))
+		{
+			jsonFile.write(reply->readAll());
+			jsonFile.close();
+		}
+
+		updateState = Quasars::CompleteUpdates;
+
+		lastUpdate = QDateTime::currentDateTime();
+		conf->setValue("Quasars/last_update", lastUpdate.toString(Qt::ISODate));
+	}
+	catch (std::runtime_error &e)
+	{
+		qWarning() << "[Quasars] Cannot write JSON data to file:" << e.what();
+		updateState = Quasars::DownloadError;
+	}
+
+	emit updateStateChanged(updateState);
+	emit jsonUpdateComplete();
+
+	reply->deleteLater();
+	downloadReply = Q_NULLPTR;
+
+	qDebug() << "[Quasars] Updating quasars catalog is complete...";
+	//readJsonFile();
+}
+
+void Quasars::displayMessage(const QString& message, const QString &hexColor)
+{
+	messageIDs << GETSTELMODULE(LabelMgr)->labelScreen(message, 30, 30 + (20*messageIDs.count()), true, 16, hexColor, false, 9000);
 }
 
 void Quasars::upgradeConfigIni(void)
@@ -702,19 +785,21 @@ void Quasars::upgradeConfigIni(void)
 // Define whether the button toggling quasars should be visible
 void Quasars::setFlagShowQuasarsButton(bool b)
 {
+#ifndef NO_GUI
 	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
 	if (gui!=Q_NULLPTR)
 	{
 		if (b==true) {
 			if (toolbarButton==Q_NULLPTR) {
 				// Create the quasars button
-				toolbarButton = new StelButton(Q_NULLPTR, *OnIcon, *OffIcon, *GlowIcon, "actionShow_Quasars");
+				toolbarButton = new StelButton(Q_NULLPTR, *OnIcon, *OffIcon, *GlowIcon, "actionShow_Quasars", false, "actionShow_Quasars_dialog");
 			}
 			gui->getButtonBar()->addButton(toolbarButton, "065-pluginsGroup");
 		} else {
 			gui->getButtonBar()->hideButton("actionShow_Quasars");
 		}
 	}
+#endif
 	flagShowQuasarsButton = b;
 }
 
@@ -726,6 +811,18 @@ bool Quasars::getDisplayMode()
 void Quasars::setDisplayMode(bool b)
 {
 	Quasar::distributionMode=b;
+	emit displayModeChanged(b);
+}
+
+bool Quasars::getFlagUseQuasarMarkers()
+{
+	return Quasar::useMarkers;
+}
+
+void Quasars::setFlagUseQuasarMarkers(bool b)
+{
+	Quasar::useMarkers = b;
+	emit markersModeChanged(b);
 }
 
 Vec3f Quasars::getMarkerColor()
@@ -736,6 +833,7 @@ Vec3f Quasars::getMarkerColor()
 void Quasars::setMarkerColor(const Vec3f &c)
 {
 	Quasar::markerColor = c;
+	emit quasarsColorChanged(c);
 }
 
 void Quasars::reloadCatalog(void)
@@ -756,7 +854,8 @@ void Quasars::reloadCatalog(void)
 	if (hasSelection)
 	{
 		// Restore selection...
-		objMgr->setSelectedObject(selectedObject);
+		StelObjectP obj = selectedObject[0];
+		objMgr->findAndSelect(obj->getEnglishName(), obj->getType());
 	}
 }
 
@@ -766,5 +865,6 @@ void Quasars::setFlagShowQuasars(bool b)
 	{
 		flagShowQuasars=b;
 		emit flagQuasarsVisibilityChanged(b);
+		emit StelApp::getInstance().getCore()->updateSearchLists();
 	}
 }

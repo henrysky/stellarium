@@ -16,23 +16,21 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _NOVAE_HPP_
-#define _NOVAE_HPP_
+#ifndef NOVAE_HPP
+#define NOVAE_HPP
 
 #include "StelObjectModule.hpp"
 #include "StelObject.hpp"
-#include "StelFader.hpp"
 #include "Nova.hpp"
 #include "StelTextureTypes.hpp"
-#include <QFont>
 #include <QVariantMap>
 #include <QDateTime>
 #include <QList>
 #include <QSharedPointer>
 #include <QHash>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 
-class QNetworkAccessManager;
-class QNetworkReply;
 class QSettings;
 class QTimer;
 class NovaeDialog;
@@ -79,34 +77,35 @@ public:
 	};
 
 	Novae();
-	virtual ~Novae();
+	~Novae() override;
 
 	///////////////////////////////////////////////////////////////////////////
 	// Methods defined in the StelModule class
-	virtual void init();
-	virtual void update(double) {;}
-	virtual void draw(StelCore* core);
+	void init() override;
+	void draw(StelCore* core) override;
 	virtual void drawPointer(StelCore* core, StelPainter& painter);
-	virtual double getCallOrder(StelModuleActionName actionName) const;
+	double getCallOrder(StelModuleActionName actionName) const override;
 
 	///////////////////////////////////////////////////////////////////////////
-	// Methods defined in StelObjectManager class
+	// Methods defined in StelObjectModule class
 	//! Used to get a list of objects which are near to some position.
-	//! @param v a vector representing the position in th sky around which to search for nebulae.
-	//! @param limitFov the field of view around the position v in which to search for satellites.
+	//! @param v a vector representing the position in th sky around which to search for novae.
+	//! @param limitFov the field of view around the position v in which to search for novae.
 	//! @param core the StelCore to use for computations.
-	//! @return an list containing the satellites located inside the limitFov circle around position v.
-	virtual QList<StelObjectP> searchAround(const Vec3d& v, double limitFov, const StelCore* core) const;
+	//! @return a list containing the novae located inside the limitFov circle around position v.
+	QList<StelObjectP> searchAround(const Vec3d& v, double limitFov, const StelCore* core) const override;
 
-	//! Return the matching satellite object's pointer if exists or Q_NULLPTR.
-	//! @param nameI18n The case in-sensistive satellite name
-	virtual StelObjectP searchByNameI18n(const QString& nameI18n) const;
+	//! Return the matching Nova object's pointer if exists or Q_NULLPTR.
+	//! @param nameI18n The case in-sensitive localized Nova name
+	StelObjectP searchByNameI18n(const QString& nameI18n) const override;
 
-	//! Return the matching satellite if exists or Q_NULLPTR.
-	//! @param name The case in-sensistive standard program name
-	virtual StelObjectP searchByName(const QString& name) const;
+	//! Return the matching Nova if exists or Q_NULLPTR.
+	//! @param name The case in-sensitive english Nova name
+	StelObjectP searchByName(const QString& name) const override;
 
-	virtual StelObjectP searchByID(const QString &id) const
+	//! Return the matching Nova if exists or Q_NULLPTR.
+	//! @param id The Nova id
+	StelObjectP searchByID(const QString &id) const override
 	{
 		return qSharedPointerCast<StelObject>(getByID(id));
 	}
@@ -116,19 +115,19 @@ public:
 	//! @param maxNbItem the maximum number of returned object names
 	//! @param useStartOfWords the autofill mode for returned objects names
 	//! @return a list of matching object name by order of relevance, or an empty list if nothing match
-	virtual QStringList listMatchingObjects(const QString& objPrefix, int maxNbItem=5, bool useStartOfWords=false, bool inEnglish=false) const;
-	virtual QStringList listAllObjects(bool inEnglish) const;
-	virtual QString getName() const { return "Bright Novae"; }
-	virtual QString getStelObjectType() const { return Nova::NOVA_TYPE; }
+	QVector<QPair<QString,StelObjectP>> listMatchingObjects(const QString& objPrefix, int maxNbItem=5, bool useStartOfWords=false) const override;
+	QVector<QPair<QString,StelObjectP>> listAllObjects(bool inEnglish) const override;
+	QString getName() const  override{ return "Bright Novae"; }
+	QString getStelObjectType() const override { return Nova::NOVA_TYPE; }
 
 	//! get a nova object by identifier
 	NovaP getByID(const QString& id) const;
 
 	//! Implement this to tell the main Stellarium GUI that there is a GUI element to configure this
 	//! plugin.
-	virtual bool configureGui(bool show=true);
+	bool configureGui(bool show=true) override;
 
-	//! Set up the plugin with default values.  This means clearing out the Pulsars section in the
+	//! Set up the plugin with default values.  This means clearing out the Novae section in the
 	//! main config.ini (if one already exists), and populating it with default values.  It also
 	//! creates the default novae.json file from the resource embedded in the plugin lib/dll file.
 	void restoreDefaults(void);
@@ -169,6 +168,9 @@ public:
 	//! Get count of novae from catalog
 	int getCountNovae(void) const {return NovaCnt;}
 
+	//! Get the list of all bright novae.
+	const QList<NovaP>& getAllBrightNovae() const {return nova;}
+
 signals:
 	//! @param state the new update state.
 	void updateStateChanged(Novae::UpdateState state);
@@ -177,21 +179,22 @@ signals:
 	void jsonUpdateComplete(void);
 
 public slots:
-	// FIXME: Add functions for scripting support
+	// TODO: Add functions for scripting support
 
-	//! Download JSON from web recources described in the module section of the
+	//! Download JSON from web resources described in the module section of the
 	//! module.ini file and update the local JSON file.
 	void updateJSON(void);
 
 	//! Display a message. This is used for plugin-specific warnings and such
-	void displayMessage(const QString& message, const QString hexColor="#999999");
-	void messageTimeout(void) const;
+	void displayMessage(const QString& message, const QString &hexColor="#999999");
 
 	void reloadCatalog(void);
 
+	//! Connect this to StelApp font size.
+	void setFontSize(int s){fontSize = s;}
 private:
-	// Font used for displaying our text
-	QFont font;
+	// Fontsize used for displaying our text
+	int fontSize;
 
 	// if existing, delete Novae section in main config.ini, then create with default values
 	void restoreDefaultConfigIni(void);
@@ -231,30 +234,39 @@ private:
 
 	// variables and functions for the updater
 	UpdateState updateState;
-	QNetworkAccessManager* downloadMgr;
+	QNetworkAccessManager * networkManager;
+	QNetworkReply * downloadReply;
 	QString updateUrl;
 	class StelProgressController* progressBar;
 	QTimer* updateTimer;
-	QTimer* messageTimer;
 	QList<int> messageIDs;
 	bool updatesEnabled;
 	QDateTime lastUpdate;
 	int updateFrequencyDays;
 
+	void startDownload(const QString &url);
+	void deleteDownloadProgressBar();
+
 	QSettings* conf;
 
-	// GUI
-	NovaeDialog* configDialog;	
+#ifndef NO_GUI
+	NovaeDialog* configDialog;
+#endif
 
 private slots:
 	//! Check to see if an update is required.  This is called periodically by a timer
 	//! if the last update was longer than updateFrequencyHours ago then the update is
 	//! done.
 	void checkForUpdate(void);
-	void updateDownloadComplete(QNetworkReply* reply);
 
+	void updateDownloadProgress(qint64 bytesReceived, qint64 bytesTotal);
+	void downloadComplete(QNetworkReply * reply);
+
+	//! Call when button "Save settings" in main GUI are pressed
+	void saveSettings() { saveSettingsToConfig(); }
+
+	void setFlagSyncShowLabels(bool b) { Nova::syncShowLabels = b; }
 };
-
 
 #include <QObject>
 #include "StelPluginInterface.hpp"
@@ -266,9 +278,9 @@ class NovaeStelPluginInterface : public QObject, public StelPluginInterface
 	Q_PLUGIN_METADATA(IID StelPluginInterface_iid)
 	Q_INTERFACES(StelPluginInterface)
 public:
-	virtual StelModule* getStelModule() const;
-	virtual StelPluginInfo getPluginInfo() const;
-	virtual QObjectList getExtensionList() const { return QObjectList(); }
+	StelModule* getStelModule() const override;
+	StelPluginInfo getPluginInfo() const override;
+	//QObjectList getExtensionList() const override { return QObjectList(); }
 };
 
-#endif /*_NOVAE_HPP_*/
+#endif /*NOVAE_HPP*/

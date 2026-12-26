@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
  
-#ifndef _QUASARSDIALOG_HPP_
-#define _QUASARSDIALOG_HPP_
+#ifndef QUASARSDIALOG_HPP
+#define QUASARSDIALOG_HPP
 
 #include <QObject>
 #include "StelDialog.hpp"
@@ -28,6 +28,7 @@
 class Ui_quasarsDialog;
 class QTimer;
 class Quasars;
+class QToolButton;
 
 //! @ingroup quasars
 class QuasarsDialog : public StelDialog
@@ -36,20 +37,21 @@ class QuasarsDialog : public StelDialog
 
 public:
 	QuasarsDialog();
-	~QuasarsDialog();
+	~QuasarsDialog() override;
 
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots
-	void createDialogContent();
+	void createDialogContent() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 	void refreshUpdateValues(void);
 
 private slots:
 	void setUpdateValues(int days);
 	void setUpdatesEnabled(int checkState);
 	void setDistributionEnabled(int checkState);
+	void setDisplayUseQuasarMarkersButton(int checkState);
 	void setDisplayAtStartupEnabled(int checkState);
 	void setDisplayShowQuasarsButton(int checkState);
 	void updateStateReceiver(Quasars::UpdateState state);
@@ -64,7 +66,6 @@ private:
 	void setAboutHtml(void);
 	void updateGuiFromSettings(void);
 	QTimer* updateTimer;
-
 };
 
-#endif // _QUASARSDIALOG_HPP_
+#endif // QUASARSDIALOG_HPP

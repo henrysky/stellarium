@@ -17,10 +17,10 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef SYNCSERVERHANDLERS_HPP_
-#define SYNCSERVERHANDLERS_HPP_
+#ifndef SYNCSERVERHANDLERS_HPP
+#define SYNCSERVERHANDLERS_HPP
 
-#include "SyncMessages.hpp"
+#include "SyncProtocol.hpp"
 
 class SyncServer;
 
@@ -38,7 +38,7 @@ protected:
 class ServerErrorHandler : public SyncMessageHandler
 {
 public:
-	bool handleMessage(QDataStream &stream, SyncProtocol::tPayloadSize dataSize, SyncRemotePeer &peerData) Q_DECL_OVERRIDE;
+	bool handleMessage(QDataStream &stream, SyncProtocol::tPayloadSize dataSize, SyncRemotePeer &peerData) override;
 };
 
 //! Server-side auth handler
@@ -47,7 +47,7 @@ class ServerAuthHandler : public ServerHandler
 	Q_OBJECT
 public:
 	ServerAuthHandler(SyncServer* server, bool allowDivergingAppVersions);
-	bool handleMessage(QDataStream &stream, SyncProtocol::tPayloadSize dataSize, SyncRemotePeer &peer) Q_DECL_OVERRIDE;
+	bool handleMessage(QDataStream &stream, SyncProtocol::tPayloadSize dataSize, SyncRemotePeer &peer) override;
 private:
 	bool allowDivergingAppVersions;
 };
@@ -55,7 +55,7 @@ private:
 class ServerAliveHandler : public SyncMessageHandler
 {
 public:
-	bool handleMessage(QDataStream &stream, SyncProtocol::tPayloadSize dataSize, SyncRemotePeer &peer) Q_DECL_OVERRIDE;
+	bool handleMessage(QDataStream &stream, SyncProtocol::tPayloadSize dataSize, SyncRemotePeer &peer) override;
 };
 
 #endif

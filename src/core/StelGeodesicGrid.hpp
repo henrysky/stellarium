@@ -32,8 +32,8 @@ Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  
 */
 
-#ifndef _STELGEODESICGRID_HPP_
-#define _STELGEODESICGRID_HPP_
+#ifndef STELGEODESICGRID_HPP
+#define STELGEODESICGRID_HPP
 
 #include "StelSphereGeometry.hpp"
 
@@ -52,7 +52,7 @@ public:
 	
 	int getMaxLevel(void) const {return maxLevel;}
 	
-	static int nrOfZones(int level) {return (20<<(level<<1));} // 20*4^level
+	static int nrOfZones(int level) {return ((20<<(level<<1)) + 1);} // 20*4^level local zones
 	
 	int getNrOfZones(void) const {return nrOfZones(maxLevel);}
 	
@@ -197,4 +197,4 @@ private:
 	int count;
 };
 
-#endif // _STELGEODESICGRID_HPP_
+#endif // STELGEODESICGRID_HPP

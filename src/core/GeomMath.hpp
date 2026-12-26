@@ -22,10 +22,25 @@
 //! This header contains useful classes for common geometric operations that are
 //! useful for 3D rendering, such as AABB, and other vector math helpers.
 
-#ifndef _GEOMMATH_HPP_
-#define _GEOMMATH_HPP_
+#ifndef GEOMMATH_HPP
+#define GEOMMATH_HPP
 
 #include "VecMath.hpp"
+
+//! Compute a wide line's miter offset in half-widths from two unit screen-space normals.
+//! Return false for a bevel when the miter would exceed four half-widths.
+inline bool computeLineMiter(const Vec2f& prevNormal, const Vec2f& normal, Vec2f& miter)
+{
+	// The average normal has length cos(turn/2). Its reciprocal is the miter ratio.
+	const Vec2f bisector = (prevNormal + normal) * 0.5f;
+	const float lengthSquared = bisector.normSquared();
+	constexpr float miterLimit = 4.f;
+	if (lengthSquared < 1.f / (miterLimit * miterLimit))
+		return false;
+
+	miter = bisector / lengthSquared;
+	return true;
+}
 
 //! An axis-aligned bounding-box class
 class AABBox
@@ -109,7 +124,7 @@ public:
 
 	//! Gets the point that lies on the line according to the
 	//! equation \p startPoint + \p val * \p direction
-	Vec3f getPoint(float val);
+	Vec3f getPoint(float val) const;
 };
 
 #endif

@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
  
-#ifndef _PULSARSDIALOG_HPP_
-#define _PULSARSDIALOG_HPP_
+#ifndef PULSARSDIALOG_HPP
+#define PULSARSDIALOG_HPP
 
 #include <QObject>
 #include "StelDialog.hpp"
@@ -28,6 +28,7 @@
 class Ui_pulsarsDialog;
 class Pulsars;
 class QTimer;
+class QToolButton;
 
 //! @ingroup pulsars
 class PulsarsDialog : public StelDialog
@@ -36,14 +37,14 @@ class PulsarsDialog : public StelDialog
 
 public:
 	PulsarsDialog();
-	~PulsarsDialog();
+	~PulsarsDialog() override;
 
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots
-	void createDialogContent();
+	void createDialogContent() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 	void refreshUpdateValues(void);
 
 private slots:
@@ -53,11 +54,13 @@ private slots:
 	void setSeparateColorsFlag(int checkState);
 	void setDisplayAtStartupEnabled(int checkState);
 	void setDisplayShowPulsarsButton(int checkState);
+	void setFilteringEnabled(int checkState);
 	void updateStateReceiver(Pulsars::UpdateState state);
         void updateCompleteReceiver();
 	void restoreDefaults(void);
 	void saveSettings(void);
 	void updateJSON(void);
+	void setFilterValue(double v);
 
 private:
 	Ui_pulsarsDialog* ui;
@@ -65,7 +68,6 @@ private:
 	void setAboutHtml(void);
 	void updateGuiFromSettings(void);
 	QTimer* updateTimer;
-
 };
 
-#endif // _PULSARSDIALOG_HPP_
+#endif // PULSARSDIALOG_HPP

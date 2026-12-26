@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _FRUSTUM_HPP_
-#define _FRUSTUM_HPP_
+#ifndef FRUSTUM_HPP
+#define FRUSTUM_HPP
 
 #include <vector>
 #include "Plane.hpp"
@@ -59,9 +59,9 @@ public:
 		this->zFar = zFar;
 	}
 
-	void calcFrustum(Vec3d p, Vec3d l, Vec3d u);
-	const Vec3f &getCorner(Corner corner) const;
-	const Plane &getPlane(FrustumPlane plane) const;
+	void calcFrustum(const Vec3d &p, const Vec3d &l, const Vec3d &u);
+	const Vec3f &getCorner(const Corner corner) const;
+	const Plane &getPlane(const FrustumPlane plane) const;
 	int pointInFrustum(const Vec3f &p);
 	int boxInFrustum(const AABBox &bbox);
 
@@ -82,8 +82,6 @@ public:
 	std::vector<Plane*> planes;
 
 private:
-
-
 };
 
 #endif

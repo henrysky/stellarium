@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELMODULEMGR_HPP_
-#define _STELMODULEMGR_HPP_
+#ifndef STELMODULEMGR_HPP
+#define STELMODULEMGR_HPP
 
 #include <QObject>
 #include <QMap>
@@ -27,8 +27,11 @@
 #include "StelPluginInterface.hpp"
 
 //! @def GETSTELMODULE(m)
-//! Return a pointer on a StelModule from its QMetaObject name @a m
-#define GETSTELMODULE( m ) (( m *)StelApp::getInstance().getModuleMgr().getModule( #m ))
+//! Return a pointer on a StelModule from its QMetaObject name @a m, and emit a warning to the logfile if module cannot be found.
+#define GETSTELMODULE( m ) qobject_cast< m *>(StelApp::getInstance().getModuleMgr().getModule( #m ))
+//! @def GETSTELMODULE_SILENT(m)
+//! Return a pointer on a StelModule from its QMetaObject name @a m, and don't emit a warning to the logfile if module cannot be found.
+#define GETSTELMODULE_SILENT( m ) qobject_cast< m *>(StelApp::getInstance().getModuleMgr().getModule( #m, true ))
 
 //! @class StelModuleMgr
 //! Manage a collection of StelModules including both core and plugin modules.
@@ -39,7 +42,7 @@ class StelModuleMgr : public QObject
 
 public:
 	StelModuleMgr();
-	~StelModuleMgr();
+	~StelModuleMgr() override;
 
 	//! Regenerate calling lists if necessary
 	void update();
@@ -69,13 +72,17 @@ public:
 	//! @param b the value to set.
 	void setPluginLoadAtStartup(const QString& key, bool b);
 
+	bool isPluginLoaded(const QString& moduleID);
+
+	QString getStandardSupportLinksInfo(QString moduleName, bool furtherInfo = false);
+
 	//! Get the corresponding module or Q_NULLPTR if can't find it.
 	//! @param moduleID the QObject name of the module instance, by convention it is equal to the class name.
 	//! @param noWarning if true, don't display any warning if the module is not found.
-	StelModule* getModule(const QString& moduleID, bool noWarning=false);
+	StelModule* getModule(const QString& moduleID, bool noWarning=false) const;
 
 	//! Get the list of all the currently registered modules
-	QList<StelModule*> getAllModules() {return modules.values();}
+	QList<StelModule*> getAllModules() const {return modules.values();}
 
 	//! Get the list of modules in the correct order for calling the given action
 	const QList<StelModule*>& getCallOrders(StelModule::StelModuleActionName action)
@@ -86,7 +93,7 @@ public:
 	//! Contains the information read from the module.ini file
 	struct PluginDescriptor
 	{
-		PluginDescriptor() : loadAtStartup(false), loaded(false), pluginInterface(Q_NULLPTR) {;}
+		PluginDescriptor() : loadAtStartup(false), loaded(false), pluginInterface(Q_NULLPTR) {}
 		//! The static info for the plugin.
 		StelPluginInfo info;
 		//! If true, the module is automatically loaded at startup
@@ -105,7 +112,7 @@ public:
 	//! Returns the list of all currently registered extensions.
 	//! If using this method, you probably also want to subscribe to
 	//! the extensionsAdded() signal to handle all possible initialization orders.
-	QObjectList getExtensionList() { return extensions; }
+	QObjectList getExtensionList() const { return extensions; }
 signals:
 	//! Called whenever new plugin extensions are added
 	void extensionsAdded(QObjectList newExtensions);
@@ -131,4 +138,4 @@ private:
 	bool pluginDescriptorListLoaded;
 };
 
-#endif // _STELMODULEMGR_HPP_
+#endif // STELMODULEMGR_HPP

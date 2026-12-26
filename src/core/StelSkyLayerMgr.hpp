@@ -16,8 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELSKYLAYERMGR_HPP_
-#define _STELSKYLAYERMGR_HPP_
+#ifndef STELSKYLAYERMGR_HPP
+#define STELSKYLAYERMGR_HPP
 
 #include "StelModule.hpp"
 #include "StelSkyLayer.hpp"
@@ -40,21 +40,18 @@ class StelSkyLayerMgr : public StelModule
 
 public:
 	StelSkyLayerMgr();
-	~StelSkyLayerMgr();
+	~StelSkyLayerMgr() override;
 
 	///////////////////////////////////////////////////////////////////////////
 	// Methods defined in the StelModule class
 	//! Initialize
-	virtual void init();
+	void init() override;
 
 	//! Draws sky background
-	virtual void draw(StelCore* core);
-
-	//! Update state which is time dependent.
-	virtual void update(double) {;}
+	void draw(StelCore* core) override;
 
 	//! Determines the order in which the various modules are drawn.
-	virtual double getCallOrder(StelModuleActionName actionName) const;
+	double getCallOrder(StelModuleActionName actionName) const override;
 
 	///////////////////////////////////////////////////////////////////////////
 	// Other specific methods
@@ -76,11 +73,25 @@ public:
 	//! Get whether Sky Background should be displayed
 	bool getFlagShow() const {return flagShow;}
 
+	//! Store the information needed for a graphical element layer.
+	class SkyLayerElem
+	{
+	public:
+		SkyLayerElem(StelSkyLayerP t, bool show=true);
+		~SkyLayerElem();
+		StelSkyLayerP layer;
+		class StelProgressController* progressBar;
+		bool show;
+	};
+
+	//! Map image key/layer
+	QMap<QString, SkyLayerElem*> allSkyLayers;
+
 public slots:
 	///////////////////////////////////////////////////////////////////////////
 	// Properties setters and getters
 	//! Set whether Sky Background should be displayed
-	void setFlagShow(bool b) {if (flagShow !=b) { flagShow = b; emit flagShowChanged(b);}}
+	void setFlagShow(bool b) {if (flagShow !=b) { flagShow = b; StelApp::immediateSave("astro/flag_nebula_display_no_texture", !b); emit flagShowChanged(b);}}
 	//! Load an image from a file into a quad described with 4 corner coordinates.
 	//! The corners are always given in counterclockwise from top-left, also for azaltimuthal images.
 	//! This should not be called directly from scripts because it is not thread safe.
@@ -100,7 +111,9 @@ public slots:
 	//! @param maxBright the maximum brightness setting for the image
 	//! @param visible initial visibility setting
 	//! @param frameType Coordinate frame type
-	//! @note Last argument has been added 2017-03. Use loadSkyImage(... , StelCore::FrameJ2000) for the previous behaviour!
+	//! @param withAberration the image shall undergo aberration effects. Else it is really fixed to the frame. This flag is only used for images linked to FrameJ2000.
+	//! @param decimateBy allow texture reduction on loading, useful on very limited hardware.
+	//! @note frameType has been added 2017-03. Use loadSkyImage(... , StelCore::FrameJ2000) for the previous behaviour!
 	//! @note For frameType=AzAlt, azimuth currently is counted from South towards East.
 	//! @bug Some image are not visible close to screen center, only when in the corners.
 	bool loadSkyImage(const QString& id, const QString& filename,
@@ -108,33 +121,7 @@ public slots:
 					  double long1, double lat1,
 					  double long2, double lat2,
 					  double long3, double lat3,
-					  double minRes, double maxBright, bool visible, StelCore::FrameType frameType=StelCore::FrameJ2000);
-
-	//! Load an image from a file into AzAltimuthal coordinates. This should not be called directly from
-	//! scripts because it is not thread safe.  Instead use the similarly
-	//! named function in the core scripting object.
-	//! @param id a string identifier for the image
-	//! @param filename the name of the image file to load.  Will be
-	//! searched for using StelFileMgr, so partial names are fine.
-	//! @param alt0 altitude angle of corner 0 in degrees
-	//! @param azi0 azimuth angle of corner 0 in degrees
-	//! @param alt1 altitude angle of corner 1 in degrees
-	//! @param azi1 azimuth angle of corner 1 in degrees
-	//! @param alt2 altitude angle of corner 2 in degrees
-	//! @param azi2 azimuth angle of corner 2 in degrees
-	//! @param alt3 altitude angle of corner 3 in degrees
-	//! @param azi3 azimuth angle of corner 3 in degrees
-	//! @param minRes the minimum resolution setting for the image
-	//! @param maxBright the maximum brightness setting for the image
-	//! @param visible initial visibility setting
-	//! @deprecated since 2017-03 (inconsistent parameter order)! Use loadSkyImage(...., StelCore::FrameAzAlt) instead!
-	//! @todo remove before 0.16
-	bool loadSkyImageAltAz(const QString& id, const QString& filename,
-					  double alt0, double azi0,
-					  double alt1, double azi1,
-					  double alt2, double azi2,
-					  double alt3, double azi3,
-					  double minRes, double maxBright, bool visible);
+					  double minRes, double maxBright, bool visible, StelCore::FrameType frameType=StelCore::FrameJ2000, bool withAberration=true, int decimateBy=1);
 
 	//! Decide to show or not to show a layer by its ID.
 	//! @param id the id of the layer whose status is to be changed.
@@ -157,14 +144,16 @@ public slots:
 	//! @param uri the local file or the URL where the JSON image description is located.
 	//! @param keyHint a hint on which key to use for later referencing the image.
 	//! @param show defined whether the image should be shown by default.
+	//! @param decimateBy Allow image size reduction (e.g., 2...8) on very limited hardware
 	//! @return the reference key to use when accessing this image later on.
-	QString insertSkyImage(const QString& uri, const QString& keyHint=QString(), bool show=true);
+	QString insertSkyImage(const QString& uri, const QString& keyHint=QString(), bool show=true, int decimateBy=1);
 
 	//! Remove a sky layer from the list.
 	//! Note: this is not thread safe, and so should not be used directly
 	//! from scripts - use the similarly named function in the core
 	//! scripting API object to delete SkyLayers.
 	//! @param key the reference key (id) generated by insertSkyImage.
+	//! @note Use "*" to remove all sky images that had been added by scripts.
 	void removeSkyLayer(const QString& key);
 
 	//! Return the list of all the layer currently loaded.
@@ -172,6 +161,7 @@ public slots:
 
 signals:
 	void flagShowChanged(bool b);
+	void collectionLoaded();
 
 private slots:
 	//! Called when loading of data started or stopped for one collection
@@ -182,28 +172,17 @@ private slots:
 	//! @param percentage the percentage of loaded data
 	void percentLoadedChanged(int percentage);
 
+	//! Load the textures from the default nebula collection
+	//! @param decimateBy allow texture size decimation (division) by this factor (for very weak hardware)
+	void loadCollection(int decimateBy=1);
+
 private:
-
-	//! Store the informations needed for a graphical element layer.
-	class SkyLayerElem
-	{
-	public:
-		SkyLayerElem(StelSkyLayerP t, bool show=true);
-		~SkyLayerElem();
-		StelSkyLayerP layer;
-		class StelProgressController* progressBar;
-		bool show;
-	};
-
 	SkyLayerElem* skyLayerElemForLayer(const StelSkyLayer*);
 
 	QString keyForLayer(const StelSkyLayer*);
-
-	//! Map image key/layer
-	QMap<QString, SkyLayerElem*> allSkyLayers;
 
 	// Whether to draw at all
 	bool flagShow;
 };
 
-#endif // _STELSKYLAYERMGR_HPP_
+#endif // STELSKYLAYERMGR_HPP

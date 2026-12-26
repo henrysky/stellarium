@@ -24,9 +24,10 @@ Plane::Plane(): distance(0.0f), sDistance(0.0f)
 {
 }
 
-Plane::Plane(Vec3f &v1, Vec3f &v2, Vec3f &v3): distance(0.0f), sDistance(0.0f)
+Plane::Plane(Vec3f &v1, Vec3f &v2, Vec3f &v3): Plane(v1, v2, v3, SPolygon::CCW)
 {
-	Plane(v1, v2, v3, SPolygon::CCW);
+	distance=0.0f;
+	sDistance=0.0f;
 }
 
 Plane::Plane(const Vec4f &e): sDistance(0.0f)
@@ -80,7 +81,7 @@ void Plane::setPoints(const Vec3f &v1,const Vec3f &v2,const Vec3f &v3, SPolygon:
 	distance = v1.dot(normal);
 }
 
-float Plane::calcDistance(const Vec3f p) const
+float Plane::calcDistance(const Vec3f &p) const
 {
 	return p.dot(normal) - distance;
 }

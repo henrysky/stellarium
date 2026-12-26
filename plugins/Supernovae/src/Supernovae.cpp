@@ -20,8 +20,6 @@
 #include "StelPainter.hpp"
 #include "StelApp.hpp"
 #include "StelCore.hpp"
-#include "StelGui.hpp"
-#include "StelGuiItems.hpp"
 #include "StelLocaleMgr.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelObjectMgr.hpp"
@@ -29,12 +27,14 @@
 #include "StelJsonParser.hpp"
 #include "StelFileMgr.hpp"
 #include "StelUtils.hpp"
+#include "StelVersion.hpp"
 #include "StelTranslator.hpp"
 #include "LabelMgr.hpp"
 #include "Supernova.hpp"
 #include "Supernovae.hpp"
 #include "SupernovaeDialog.hpp"
 #include "StelProgressController.hpp"
+#include "StarMgr.hpp"
 
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -42,6 +42,7 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QFile>
+#include <QFont>
 #include <QTimer>
 #include <QVariantMap>
 #include <QVariant>
@@ -50,6 +51,7 @@
 #include <QStringList>
 #include <QDir>
 #include <QSettings>
+#include <stdexcept>
 
 #define CATALOG_FORMAT_VERSION 1 /* Version of format of catalog */
 
@@ -70,9 +72,10 @@ StelPluginInfo SupernovaeStelPluginInterface::getPluginInfo() const
 	info.id = "Supernovae";
 	info.displayedName = N_("Historical Supernovae");
 	info.authors = "Alexander Wolf";
-	info.contact = "alex.v.wolf@gmail.com";
+	info.contact = STELLARIUM_DEV_URL;
 	info.description = N_("This plugin allows you to see some bright historical supernovae.");
-	info.version = SUPERNOVAE_PLUGIN_VERSION;
+	info.version = PACKAGE_VERSION;
+	info.license = SUPERNOVAE_PLUGIN_LICENSE;
 	return info;
 }
 
@@ -82,17 +85,20 @@ StelPluginInfo SupernovaeStelPluginInterface::getPluginInfo() const
 Supernovae::Supernovae()
 	: SNCount(0)
 	, updateState(CompleteNoUpdates)
-	, downloadMgr(Q_NULLPTR)
+	, networkManager(Q_NULLPTR)
+	, downloadReply(Q_NULLPTR)
 	, progressBar(Q_NULLPTR)
 	, updateTimer(Q_NULLPTR)
-	, messageTimer(Q_NULLPTR)
 	, updatesEnabled(false)
 	, updateFrequencyDays(0)
 {
 	setObjectName("Supernovae");
+#ifndef NO_GUI
 	configDialog = new SupernovaeDialog();
+#endif
 	conf = StelApp::getInstance().getSettings();
-	font.setPixelSize(StelApp::getInstance().getBaseFontSize());
+	setFontSize(StelApp::getInstance().getScreenFontSize());
+	connect(&StelApp::getInstance(), &StelApp::screenFontSizeChanged, this, &Supernovae::setFontSize);
 }
 
 /*
@@ -100,7 +106,9 @@ Supernovae::Supernovae()
 */
 Supernovae::~Supernovae()
 {
+#ifndef NO_GUI
 	delete configDialog;
+#endif
 }
 
 void Supernovae::deinit()
@@ -138,14 +146,16 @@ void Supernovae::init()
 		// populate settings from main config file.
 		readSettingsFromConfig();
 
-		sneJsonPath = StelFileMgr::findFile("modules/Supernovae", (StelFileMgr::Flags)(StelFileMgr::Directory|StelFileMgr::Writable)) + "/supernovae.json";
+		sneJsonPath = StelFileMgr::findFile("modules/Supernovae", static_cast<StelFileMgr::Flags>(StelFileMgr::Directory|StelFileMgr::Writable)) + "/supernovae.json";
 		if (sneJsonPath.isEmpty())
 			return;
 
 		texPointer = StelApp::getInstance().getTextureManager().createTexture(StelFileMgr::getInstallationDir()+"/textures/pointeur2.png");
 
 		// key bindings and other actions
-		addAction("actionShow_Supernovae_ConfigDialog", N_("Historical Supernovae"), N_("Historical Supernovae configuration window"), configDialog, "visible");
+#ifndef NO_GUI
+		addAction("actionShow_Supernovae_ConfigDialog", N_("Historical Supernovae"), N_("Historical Supernovae configuration window"), configDialog, "visible", ""); // Allow assign shortkey
+#endif
 	}
 	catch (std::runtime_error &e)
 	{
@@ -153,15 +163,8 @@ void Supernovae::init()
 		return;
 	}
 
-	// A timer for hiding alert messages
-	messageTimer = new QTimer(this);
-	messageTimer->setSingleShot(true);   // recurring check for update
-	messageTimer->setInterval(9000);      // 6 seconds should be enough time
-	messageTimer->stop();
-	connect(messageTimer, SIGNAL(timeout()), this, SLOT(messageTimeout()));
-
 	// If the json file does not already exist, create it from the resource in the Qt resource
-	if(QFileInfo(sneJsonPath).exists())
+	if(QFileInfo::exists(sneJsonPath))
 	{
 		if (!checkJsonFileFormat() || getJsonFileVersion()<CATALOG_FORMAT_VERSION)
 		{
@@ -170,23 +173,28 @@ void Supernovae::init()
 	}
 	else
 	{
-		qDebug() << "[Supernovae] supernovae.json does not exist - copying default file to" << QDir::toNativeSeparators(sneJsonPath);
+		qInfo().noquote() << "[Supernovae] supernovae.json does not exist - copying default file to" << QDir::toNativeSeparators(sneJsonPath);
 		restoreDefaultJsonFile();
 	}
 
-	qDebug() << "[Supernovae] loading catalog file:" << QDir::toNativeSeparators(sneJsonPath);
+	qInfo().noquote() << "[Supernovae] Loading catalog file:" << QDir::toNativeSeparators(sneJsonPath);
 
 	readJsonFile();
 
 	// Set up download manager and the update schedule
-	downloadMgr = new QNetworkAccessManager(this);
-	connect(downloadMgr, SIGNAL(finished(QNetworkReply*)), this, SLOT(updateDownloadComplete(QNetworkReply*)));
+	//networkManager = StelApp::getInstance().getNetworkAccessManager();
+	networkManager = new QNetworkAccessManager(this);
 	updateState = CompleteNoUpdates;
 	updateTimer = new QTimer(this);
 	updateTimer->setSingleShot(false);   // recurring check for update
 	updateTimer->setInterval(13000);     // check once every 13 seconds to see if it is time for an update
-	connect(updateTimer, SIGNAL(timeout()), this, SLOT(checkForUpdate()));
+	connect(updateTimer, &QTimer::timeout, this, &Supernovae::checkForUpdate);
 	updateTimer->start();
+
+	connect(this, &Supernovae::jsonUpdateComplete, this, &Supernovae::reloadCatalog);
+	connect(StelApp::getInstance().getCore(), &StelCore::configurationDataSaved, this, &Supernovae::saveSettings);
+	StarMgr* smgr = GETSTELMODULE(StarMgr);
+	connect(smgr, &StarMgr::starLabelsDisplayedChanged, this, &Supernovae::setFlagSyncShowLabels);
 
 	GETSTELMODULE(StelObjectMgr)->registerStelObjectMgr(this);
 }
@@ -198,9 +206,11 @@ void Supernovae::draw(StelCore* core)
 {
 	StelProjectorP prj = core->getProjection(StelCore::FrameJ2000);
 	StelPainter painter(prj);
+	QFont font=QGuiApplication::font();
+	font.setPixelSize(fontSize);
 	painter.setFont(font);
 	
-	foreach (const SupernovaP& sn, snstar)
+	for (const auto& sn : std::as_const(snstar))
 	{
 		if (sn && sn->initialized)
 			sn->draw(core, painter);
@@ -208,7 +218,6 @@ void Supernovae::draw(StelCore* core)
 
 	if (GETSTELMODULE(StelObjectMgr)->getFlagSelectedObjectPointer())
 		drawPointer(core, painter);
-
 }
 
 void Supernovae::drawPointer(StelCore* core, StelPainter& painter)
@@ -224,11 +233,10 @@ void Supernovae::drawPointer(StelCore* core, StelPainter& painter)
 		if (!painter.getProjector()->project(pos, screenpos))
 			return;
 
-		const Vec3f& c(obj->getInfoColor());
-		painter.setColor(c[0],c[1],c[2]);
+		painter.setColor(obj->getInfoColor());
 		texPointer->bind();
 		painter.setBlending(true);
-		painter.drawSprite2dMode(screenpos[0], screenpos[1], 13.f, StelApp::getInstance().getTotalRunTime()*40.);
+		painter.drawSprite2dMode(static_cast<float>(screenpos[0]), static_cast<float>(screenpos[1]), 13.f, static_cast<float>(StelApp::getInstance().getTotalRunTime())*40.f);
 	}
 }
 
@@ -238,16 +246,16 @@ QList<StelObjectP> Supernovae::searchAround(const Vec3d& av, double limitFov, co
 
 	Vec3d v(av);
 	v.normalize();
-	double cosLimFov = cos(limitFov * M_PI/180.);
+	const double cosLimFov = cos(limitFov * M_PI/180.);
 	Vec3d equPos;
 
-	foreach(const SupernovaP& sn, snstar)
+	for (const auto& sn : snstar)
 	{
 		if (sn->initialized)
 		{
 			equPos = sn->XYZ;
 			equPos.normalize();
-			if (equPos[0]*v[0] + equPos[1]*v[1] + equPos[2]*v[2]>=cosLimFov)
+			if (equPos.dot(v) >= cosLimFov)
 			{
 				result.append(qSharedPointerCast<StelObject>(sn));
 			}
@@ -259,7 +267,7 @@ QList<StelObjectP> Supernovae::searchAround(const Vec3d& av, double limitFov, co
 
 StelObjectP Supernovae::searchByName(const QString& englishName) const
 {
-	foreach(const SupernovaP& sn, snstar)
+	for (const auto& sn : snstar)
 	{
 		if (sn->getEnglishName().toUpper() == englishName.toUpper())
 			return qSharedPointerCast<StelObject>(sn);
@@ -270,7 +278,7 @@ StelObjectP Supernovae::searchByName(const QString& englishName) const
 
 StelObjectP Supernovae::searchByNameI18n(const QString& nameI18n) const
 {
-	foreach(const SupernovaP& sn, snstar)
+	for (const auto& sn : snstar)
 	{
 		if (sn->getNameI18n().toUpper() == nameI18n.toUpper())
 			return qSharedPointerCast<StelObject>(sn);
@@ -279,21 +287,21 @@ StelObjectP Supernovae::searchByNameI18n(const QString& nameI18n) const
 	return Q_NULLPTR;
 }
 
-QStringList Supernovae::listAllObjects(bool inEnglish) const
+QVector<QPair<QString,StelObjectP>> Supernovae::listAllObjects(bool inEnglish) const
 {
-	QStringList result;
+	QVector<QPair<QString,StelObjectP>> result;
 	if (inEnglish)
 	{
-		foreach (const SupernovaP& sn, snstar)
+		for (const auto& sn : snstar)
 		{
-			result << sn->getEnglishName();
+			result.append({sn->getEnglishName(), StelObjectP(sn)});
 		}
 	}
 	else
 	{
-		foreach (const SupernovaP& sn, snstar)
+		for (const auto& sn : snstar)
 		{
-			result << sn->getNameI18n();
+			result.append({sn->getNameI18n(), StelObjectP(sn)});
 		}
 	}
 	return result;
@@ -304,7 +312,7 @@ QStringList Supernovae::listAllObjects(bool inEnglish) const
 */
 void Supernovae::restoreDefaultJsonFile(void)
 {
-	if (QFileInfo(sneJsonPath).exists())
+	if (QFileInfo::exists(sneJsonPath))
 		backupJsonFile(true);
 
 	QFile src(":/Supernovae/supernovae.json");
@@ -341,7 +349,7 @@ bool Supernovae::backupJsonFile(bool deleteOriginal)
 	}
 
 	QString backupPath = sneJsonPath + ".old";
-	if (QFileInfo(backupPath).exists())
+	if (QFileInfo::exists(backupPath))
 		QFile(backupPath).remove();
 
 	if (old.copy(backupPath))
@@ -350,14 +358,14 @@ bool Supernovae::backupJsonFile(bool deleteOriginal)
 		{
 			if (!old.remove())
 			{
-				qWarning() << "[Supernovae] WARNING - could not remove old supernovas.json file";
+				qWarning() << "[Supernovae] Could not remove old supernovas.json file";
 				return false;
 			}
 		}
 	}
 	else
 	{
-		qWarning() << "[Supernovae] WARNING - failed to copy supernovae.json to supernovae.json.old";
+		qWarning() << "[Supernovae] Failed to copy supernovae.json to supernovae.json.old";
 		return false;
 	}
 
@@ -386,8 +394,16 @@ QVariantMap Supernovae::loadSNeMap(QString path)
 		qWarning() << "[Supernovae] cannot open" << QDir::toNativeSeparators(path);
 	else
 	{
-		map = StelJsonParser::parse(jsonFile.readAll()).toMap();
-		jsonFile.close();
+		try
+		{
+			map = StelJsonParser::parse(jsonFile.readAll()).toMap();
+			jsonFile.close();
+		}
+		catch (std::runtime_error &e)
+		{
+			qDebug() << "[Supernovae] File format is wrong! Error: " << e.what();
+			return QVariantMap();
+		}
 	}
 	return map;
 }
@@ -401,7 +417,7 @@ void Supernovae::setSNeMap(const QVariantMap& map)
 	snlist.clear();
 	SNCount = 0;
 	QVariantMap sneMap = map.value("supernova").toMap();
-	foreach(QString sneKey, sneMap.keys())
+	for (auto &sneKey : sneMap.keys())
 	{
 		QVariantMap sneData = sneMap.value(sneKey).toMap();
 		sneData["designation"] = QString("SN %1").arg(sneKey);
@@ -412,7 +428,6 @@ void Supernovae::setSNeMap(const QVariantMap& map)
 		SupernovaP sn(new Supernova(sneData));
 		if (sn->initialized)
 			snstar.append(sn);
-
 	}
 }
 
@@ -427,14 +442,22 @@ int Supernovae::getJsonFileVersion(void) const
 	}
 
 	QVariantMap map;
-	map = StelJsonParser::parse(&sneJsonFile).toMap();
+	try
+	{
+		map = StelJsonParser::parse(&sneJsonFile).toMap();
+		sneJsonFile.close();
+	}
+	catch (std::runtime_error &e)
+	{
+		qDebug() << "[Supernovae] File format is wrong! Error: " << e.what();
+		return jsonVersion;
+	}
 	if (map.contains("version"))
 	{
 		jsonVersion = map.value("version").toInt();
 	}
 
-	sneJsonFile.close();
-	qDebug() << "[Supernovae] version of the catalog:" << jsonVersion;
+	qInfo().noquote() << "[Supernovae] version of the catalog:" << jsonVersion;
 	return jsonVersion;
 }
 
@@ -473,19 +496,27 @@ float Supernovae::getLowerLimitBrightness() const
 	}
 
 	QVariantMap map;
-	map = StelJsonParser::parse(&sneJsonFile).toMap();
+	try
+	{
+		map = StelJsonParser::parse(&sneJsonFile).toMap();
+		sneJsonFile.close();
+	}
+	catch (std::runtime_error &e)
+	{
+		qDebug() << "[Supernovae] File format is wrong! Error: " << e.what();
+		return lowerLimit;
+	}
 	if (map.contains("limit"))
 	{
 		lowerLimit = map.value("limit").toFloat();
 	}
 
-	sneJsonFile.close();
 	return lowerLimit;
 }
 
 SupernovaP Supernovae::getByID(const QString& id) const
 {
-	foreach(const SupernovaP& sn, snstar)
+	for (const auto& sn : snstar)
 	{
 		if (sn->initialized && sn->designation == id)
 			return sn;
@@ -495,9 +526,13 @@ SupernovaP Supernovae::getByID(const QString& id) const
 
 bool Supernovae::configureGui(bool show)
 {
+#ifdef NO_GUI
+	return false;
+#else
 	if (show)
 		configDialog->setVisible(true);
 	return true;
+#endif
 }
 
 void Supernovae::restoreDefaults(void)
@@ -516,7 +551,7 @@ void Supernovae::restoreDefaultConfigIni(void)
 	conf->remove("");
 
 	conf->setValue("updates_enabled", true);
-	conf->setValue("url", "http://stellarium.org/json/supernovae.json");
+	conf->setValue("url", "https://stellarium.org/json/supernovae.json");
 	conf->setValue("update_frequency_days", 100);
 	conf->endGroup();
 }
@@ -525,7 +560,7 @@ void Supernovae::readSettingsFromConfig(void)
 {
 	conf->beginGroup("Supernovae");
 
-	updateUrl = conf->value("url", "http://stellarium.org/json/supernovae.json").toString();
+	updateUrl = conf->value("url", "https://stellarium.org/json/supernovae.json").toString();
 	updateFrequencyDays = conf->value("update_frequency_days", 100).toInt();
 	lastUpdate = QDateTime::fromString(conf->value("last_update", "2012-06-11T12:00:00").toString(), Qt::ISODate);
 	updatesEnabled = conf->value("updates_enabled", true).toBool();
@@ -547,12 +582,16 @@ void Supernovae::saveSettingsToConfig(void)
 int Supernovae::getSecondsToUpdate(void)
 {
 	QDateTime nextUpdate = lastUpdate.addSecs(updateFrequencyDays * 3600 * 24);
-	return QDateTime::currentDateTime().secsTo(nextUpdate);
+	return static_cast<int>(QDateTime::currentDateTime().secsTo(nextUpdate));
 }
 
 void Supernovae::checkForUpdate(void)
 {
-	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyDays * 3600 * 24) <= QDateTime::currentDateTime() && downloadMgr->networkAccessible()==QNetworkAccessManager::Accessible)
+#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0))
+	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyDays * 3600 * 24) <= QDateTime::currentDateTime())
+#else
+	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyDays * 3600 * 24) <= QDateTime::currentDateTime() && networkManager->networkAccessible()==QNetworkAccessManager::Accessible)
+#endif
 		updateJSON();
 }
 
@@ -563,96 +602,142 @@ void Supernovae::updateJSON(void)
 		qWarning() << "[Supernovae] already updating...  will not start again current update is complete.";
 		return;
 	}
-	else
-	{
-		qDebug() << "[Supernovae] starting update...";
-	}
 
-	lastUpdate = QDateTime::currentDateTime();
-	conf->setValue("Supernovae/last_update", lastUpdate.toString(Qt::ISODate));
-
-	updateState = Supernovae::Updating;
-	emit(updateStateChanged(updateState));
-
-	if (progressBar==Q_NULLPTR)
-		progressBar = StelApp::getInstance().addProgressBar();
-
-	progressBar->setValue(0);
-	progressBar->setRange(0, 100);
-	progressBar->setFormat("Update historical supernovae");
-
-	QNetworkRequest request;
-	request.setUrl(QUrl(updateUrl));
-	request.setRawHeader("User-Agent", QString("Mozilla/5.0 (Stellarium Historical Supernovae Plugin %1; http://stellarium.org/)").arg(SUPERNOVAE_PLUGIN_VERSION).toUtf8());
-	downloadMgr->get(request);
-
-	updateState = Supernovae::CompleteUpdates;
-	emit(updateStateChanged(updateState));
-	emit(jsonUpdateComplete());
+	qDebug() << "[Supernovae] Updating supernovae catalog...";
+	startDownload(updateUrl);
 }
 
-void Supernovae::updateDownloadComplete(QNetworkReply* reply)
+void Supernovae::deleteDownloadProgressBar()
 {
-	// check the download worked, and save the data to file if this is the case.
-	if (reply->error() != QNetworkReply::NoError)
+	if (progressBar)
 	{
-		qWarning() << "[Supernovae] FAILED to download" << reply->url() << " Error: " << reply->errorString();
+		StelApp::getInstance().removeProgressBar(progressBar);
+		progressBar = Q_NULLPTR;
 	}
-	else
+}
+
+void Supernovae::startDownload(const QString &urlString)
+{
+	QUrl url(urlString);
+	if (!url.isValid() || url.isRelative() || !url.scheme().startsWith("http", Qt::CaseInsensitive))
 	{
-		// download completed successfully.
-		QString jsonFilePath = StelFileMgr::findFile("modules/Supernovae", StelFileMgr::Flags(StelFileMgr::Writable|StelFileMgr::Directory)) + "/supernovae.json";
-		if (jsonFilePath.isEmpty())
+		qWarning() << "[Supernovae] Invalid URL:" << urlString;
+		return;
+	}
+
+	if (progressBar == Q_NULLPTR)
+		progressBar = StelApp::getInstance().addProgressBar();
+	progressBar->setValue(0);
+	progressBar->setRange(0, 0);
+
+	connect(networkManager, &QNetworkAccessManager::finished, this, &Supernovae::downloadComplete);
+	QNetworkRequest request;
+	request.setUrl(QUrl(updateUrl));
+	request.setRawHeader("User-Agent", StelUtils::getUserAgentString().toUtf8());
+#if (QT_VERSION<QT_VERSION_CHECK(6,0,0))
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, true);
+#endif
+	downloadReply = networkManager->get(request);
+	connect(downloadReply, &QNetworkReply::downloadProgress, this, &Supernovae::updateDownloadProgress);
+
+	updateState = Supernovae::Updating;
+	emit updateStateChanged(updateState);
+}
+
+void Supernovae::updateDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
+{
+	if (progressBar == Q_NULLPTR)
+		return;
+
+	qint64 currentValue = 0;
+	qint64 endValue = 0;
+
+	if (bytesTotal > -1 && bytesReceived <= bytesTotal)
+	{
+		//Round to the greatest possible derived unit
+		while (bytesTotal > 1024)
 		{
-			qWarning() << "[Supernovae] cannot write JSON data to file:" << QDir::toNativeSeparators(jsonFilePath);
-			return;
+			bytesReceived = qRound(std::floor(static_cast<double>(bytesReceived) / 1024.));
+			bytesTotal    = qRound(std::floor(static_cast<double>(bytesTotal) / 1024.));
 		}
+		currentValue = bytesReceived;
+		endValue = bytesTotal;
+	}
+
+	progressBar->setValue(static_cast<int>(currentValue));
+	progressBar->setRange(0, static_cast<int>(endValue));
+}
+
+void Supernovae::downloadComplete(QNetworkReply *reply)
+{
+	if (reply == Q_NULLPTR)
+		return;
+
+	disconnect(networkManager, &QNetworkAccessManager::finished, this, &Supernovae::downloadComplete);
+	deleteDownloadProgressBar();
+
+	if (reply->error() || reply->bytesAvailable()==0)
+	{
+		qWarning() << "[Supernovae] Download error: While trying to access"
+			   << reply->url().toString()
+			   << "the following error occurred:"
+			   << reply->errorString();
+
+		reply->deleteLater();
+		downloadReply = Q_NULLPTR;
+		return;
+	}
+
+	// download completed successfully.
+	try
+	{
+		QString jsonFilePath = StelFileMgr::findFile("modules/Supernovae", StelFileMgr::Flags(StelFileMgr::Writable|StelFileMgr::Directory)) + "/supernovae.json";
 		QFile jsonFile(jsonFilePath);
 		if (jsonFile.exists())
 			jsonFile.remove();
 
-		if(jsonFile.open(QIODevice::WriteOnly | QIODevice::Text))
+		if (jsonFile.open(QIODevice::WriteOnly | QIODevice::Text))
 		{
 			jsonFile.write(reply->readAll());
 			jsonFile.close();
 		}
-	}
 
-	if (progressBar)
+		updateState = Supernovae::CompleteUpdates;
+
+		lastUpdate = QDateTime::currentDateTime();
+		conf->setValue("Supernovae/last_update", lastUpdate.toString(Qt::ISODate));
+	}
+	catch (std::runtime_error &e)
 	{
-		progressBar->setValue(100);
-		StelApp::getInstance().removeProgressBar(progressBar);
-		progressBar = Q_NULLPTR;
+		qWarning() << "[Supernovae] Cannot write JSON data to file:" << e.what();
+		updateState = Supernovae::DownloadError;
 	}
 
-	readJsonFile();
+	emit updateStateChanged(updateState);
+	emit jsonUpdateComplete();
+
+	reply->deleteLater();
+	downloadReply = Q_NULLPTR;
+
+	qDebug() << "[Supernovae] Updating supernovae catalog is complete...";
+	//readJsonFile();
 }
 
-void Supernovae::displayMessage(const QString& message, const QString hexColor)
+void Supernovae::displayMessage(const QString& message, const QString &hexColor)
 {
-	messageIDs << GETSTELMODULE(LabelMgr)->labelScreen(message, 30, 30 + (20*messageIDs.count()), true, 16, hexColor);
-	messageTimer->start();
-}
-
-void Supernovae::messageTimeout(void)
-{
-	foreach(int i, messageIDs)
-	{
-		GETSTELMODULE(LabelMgr)->deleteLabel(i);
-	}
+	messageIDs << GETSTELMODULE(LabelMgr)->labelScreen(message, 30, 30 + (20*messageIDs.count()), true, 16, hexColor, false, 9000);
 }
 
 QString Supernovae::getSupernovaeList() const
 {
-	QString smonth[] = {q_("January"), q_("February"), q_("March"), q_("April"), q_("May"), q_("June"), q_("July"), q_("August"), q_("September"), q_("October"), q_("November"), q_("December")};
 	QStringList out;
 	int year, month, day;
 	QList<double> vals = snlist.values();
-	qSort(vals);
-	foreach(double val, vals)
+	std::sort(vals.begin(), vals.end());
+	for (auto val : std::as_const(vals))
 	{
 		StelUtils::getDateFromJulianDay(val, &year, &month, &day);
-		out << QString("%1 (%2 %3)").arg(snlist.key(val)).arg(day).arg(smonth[month-1]);
+		out << QString("%1 (%2 %3)").arg(snlist.key(val)).arg(day).arg(StelLocaleMgr::longGenitiveMonthName(month));
 	}
 
 	return out.join(", ");
@@ -676,6 +761,7 @@ void Supernovae::reloadCatalog(void)
 	if (hasSelection)
 	{
 		// Restore selection...
-		objMgr->setSelectedObject(selectedObject);
+		StelObjectP obj = selectedObject[0];
+		objMgr->findAndSelect(obj->getEnglishName(), obj->getType());
 	}
 }

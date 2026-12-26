@@ -14,7 +14,7 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
 #include <QDebug>
@@ -26,12 +26,13 @@
 #include "StelCore.hpp"
 #include "StelApp.hpp"
 #include "StelTranslator.hpp"
-#include "StelModuleMgr.hpp"
 #include "StelSkyLayerMgr.hpp"
 
 #include <QSettings>
 
-ToastMgr::ToastMgr() : survey(Q_NULLPTR)
+ToastMgr::ToastMgr() :
+	StelModule()
+	, survey(Q_NULLPTR)
 {	
 	setObjectName("ToastMgr");
 	fader = new LinearFader();
@@ -55,9 +56,9 @@ void ToastMgr::init()
 	survey->setParent(this);
 
 	// Hide deep-sky survey by default
-	setFlagSurveyShow(conf->value("astro/flag_toast_survey", false).toBool());
+	setFlagShow(conf->value("astro/flag_toast_survey", false).toBool());
 
-	addAction("actionShow_Toast_Survey", N_("Display Options"), N_("Digitized Sky Survey (experimental)"), "surveyDisplayed", "Ctrl+Alt+D");
+	addAction("actionShow_Toast_Survey", N_("Display Options"), N_("Digitized Sky Survey (TOAST)"), "surveyDisplayed");
 }
 
 void ToastMgr::deinit()
@@ -68,7 +69,7 @@ void ToastMgr::deinit()
 
 void ToastMgr::draw(StelCore* core)
 {
-	if (!getFlagSurveyShow())
+	if (!getFlagShow())
 		return;
 
 	StelPainter sPainter(core->getProjection(StelCore::FrameJ2000));
@@ -77,7 +78,7 @@ void ToastMgr::draw(StelCore* core)
 
 void ToastMgr::update(double deltaTime)
 {
-	fader->update((int)(deltaTime*1000));
+	fader->update(static_cast<int>(deltaTime*1000));
 }
 
 /*************************************************************************
@@ -90,17 +91,17 @@ double ToastMgr::getCallOrder(StelModuleActionName actionName) const
 	return 0;
 }
 
-void ToastMgr::setFlagSurveyShow(const bool displayed)
+void ToastMgr::setFlagShow(const bool displayed)
 {
 	if (*fader != displayed)
 	{
 		*fader = displayed;
-		GETSTELMODULE(StelSkyLayerMgr)->setFlagShow(!displayed);
+		StelApp::immediateSave("astro/flag_toast_survey", displayed);
 		emit surveyDisplayedChanged(displayed);
 	}
 }
 
-bool ToastMgr::getFlagSurveyShow() const
+bool ToastMgr::getFlagShow() const
 {
 	return *fader;
 }

@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2012 Sibi Antony (Phonon/QT4 implementation)
- * Copyright (C) 2015 Georg Zotti (Reactivated with QT5 classes)
+ * Copyright (C) 2015 Georg Zotti (Reactivated with Qt5 classes)
+ * Copyright (C) 2022 Georg Zotti (Qt6 changes)
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -17,18 +18,21 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELVIDEOMGR_HPP_
-#define _STELVIDEOMGR_HPP_
+#ifndef STELVIDEOMGR_HPP
+#define STELVIDEOMGR_HPP
 
 #include <QObject>
 #include <QMap>
 #include <QString>
+#include <QLoggingCategory>
 #ifdef ENABLE_MEDIA
 #include <QSize>
 #include <QSizeF>
 #include <QPoint>
 #include <QPointF>
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 #include <QMediaContent>
+#endif
 #include <QMediaPlayer>
 #include "StelFader.hpp"
 #endif
@@ -37,11 +41,11 @@
 class QGraphicsVideoItem;
 
 //! @class StelVideoMgr
-//! A scriptable way to show videos embedded in the screen.
-//! After experimental support with Qt4/Phonon library, this feature is back.
+//! StelVideoMgr provides a scriptable way to show videos embedded in the screen.
+//! After experimental support with Qt4/Phonon library, this feature is available with native classes from Qt5 and Qt6. The latter seems much better.
 //! Videos can be scaled, paused, placed and relocated (shifted) on screen.
-//! Setting opacity seems not to do much unless setting it to zero, the video is then simply invisible.
-//! Therefore smooth fading in/out or setting a semitransparent overlay does not work, but there is now an intro/end animation available:
+//! Setting opacity seems not to do much in Qt5 unless setting it to zero, the video is then simply invisible. On Qt6 it mixes nicely.
+//! Therefore smooth fading in/out has not yet been developed or setting a semitransparent overlay does not work, but there is now an intro/end animation available:
 //! zooming out from a pixel position to a player frame position, and returning to that spot close to end of video playback.
 //!
 //! However, support for multimedia content depends on the operating system, installed codecs, and completeness of the QtMultimedia system support,
@@ -59,9 +63,18 @@ class QGraphicsVideoItem;
 //! <li>Some type of AVI failed</li>
 //! </ul>
 //!
+//! In 2022 and with Qt6 (https://doc.qt.io/qt-6/videooverview.html) Qt requires:
+//! <ul>
+//! <li>gstreamer1.0-plugins-base</li>
+//! <li>gstreamer1.0-plugins-good</li>
+//! <li>gstreamer1.0-pulseaudio</li>
+//! <li>For a Linux desktop target, it is strongly recommended to have gstreamer1.0-libav for good codec coverage and gstreamer1.0-vaapi to get hardware acceleration.</li>
+//! </ul>
+//!
 //! <h2>Windows notes</h2>
+//! <h3>Qt5</h3>
 //! According to https://wiki.qt.io/Qt_Multimedia, MinGW is limited to the decaying DirectShow platform plugin.
-//! The WMF platform plugin requires Visual Studio, so building with MSVC should provide better result.
+//! The WMF platform plugin requires Visual Studio, so building with MSVC should provide better results.
 //! Some signals are not triggered under Windows, so we cannot use them, globally.
 //! There is partial success with MP4 files on MinGW, but also these are rendered badly. Often just shows an error on Windows/MinGW:
 //! DirectShowPlayerService::doRender: Unresolved error code 80040154
@@ -75,15 +88,19 @@ class QGraphicsVideoItem;
 //! <li>WEBM (invalid media) </li>
 //! </ul>
 //!
+//! Update 2022: Seems to work with Qt5.12 and later. Does not show frame on Qt5.9. It also does not work in WSL/Ubuntu 20.04LTS/Qt5.12
+//!
+//! <h3>Qt6</h3>
+//! Qt's API has changed, but much to the better. It finally seems to work as advertised. Even alpha transparency of the frame works.
+//!
 //! <h2>Mac OS X Notes</h2>
-//! NOT TESTED ON A MAC! There is a critical difference (causing a crash!) between Win and Linux to either hide or not hide the player just after loading.
-//! Please somebody find out Mac behaviour.
+//! Observations on macOS12.5: Works with Qt6, does not work with Qt5.
 //!
 //! QtMultimedia is a bit tricky to use: There seems to be no way to load a media file to analyze resolution or duration before starting its replay.
 //! This means, configuring player frames either require absolute frame coordinates, or triggering necessary configuration steps only after replay has started.
 //! We opted for the latter solution because it allows scaled but undistorted video frames which may also take current screen resolution into account.
 //!
-//! Under unclear circumstances we also have a pair of messages:
+//! @bug Under unclear circumstances we also have a pair of messages:
 //! @code
 //! Failed to start video surface due to main thread blocked.
 //! Failed to start video surface
@@ -91,24 +108,31 @@ class QGraphicsVideoItem;
 //! and non-appearing video frame, this seems to be https://bugreports.qt.io/browse/QTBUG-39567.
 //! This occurred on an Intel NUC5i3 with SSD, so loading the file should not be much of an issue.
 //!
-//! To help in debugging scripts, this module can be quite verbose in the logfile if Stellarium is called with the command-line argument "--verbose".
+//! @note You can finetune the amount of media-related messages in the logfile by configuring the logging category stel.Media.
+//! For this, e.g. set environment variable QT_LOGGING_RULES="*.debug=false;stel.Media.debug=true;".
+//! By default, only Info and more severe messages are displayed.
+
+
+Q_DECLARE_LOGGING_CATEGORY(Media)
 
 class StelVideoMgr : public StelModule
 {
 	Q_OBJECT
 
 public:
-	StelVideoMgr();
-	~StelVideoMgr();
+	//! Constructor.
+	//! @param withAudio usually true to allow audio output.
+	StelVideoMgr(bool withAudio);
+	~StelVideoMgr() override;
 
 public slots:
 
 	// Methods from StelModule: only update() needed.
-	virtual void init(){;} // Or do something?
+	void init() override {;} // Or do something?
 
 	//! Update the module with respect to the time. This allows the special effects in playVideoPopout(), and may evaluate things like video resolution when they become available.
 	//! @param deltaTime the time increment in second since last call.
-	virtual void update(double deltaTime);
+	void update(double deltaTime) override;
 
 	//! load a video from filename, assign an id for it for later reference.
 	//! If id is already in use, replace it.
@@ -175,56 +199,64 @@ public slots:
 
 	//! returns duration (in milliseconds) of loaded video. This may return valid result only after playVideo() or pauseVideo() have been called.
 	//! Returns -1 if video has not been analyzed yet. (loaded, but not started).
-	qint64 getVideoDuration(const QString& id);
+	qint64 getVideoDuration(const QString& id) const;
 
 	//! returns current position (in milliseconds) of loaded video. This may return valid result only after playVideo() or pauseVideo() have been called.
 	//! Returns -1 if video has not been analyzed yet. (loaded, but not started).
-	qint64 getVideoPosition(const QString& id);
+	qint64 getVideoPosition(const QString& id) const;
 
 	//! returns resolution (in pixels) of loaded video. Returned value may be invalid before video has been fully loaded.
-	QSize getVideoResolution(const QString& id);
+	QSize getVideoResolution(const QString& id) const;
 	//! returns native width (in pixels) of loaded video, or -1 in case of trouble.
-	int getVideoWidth(const QString& id);
+	int getVideoWidth(const QString& id) const;
 	//! returns native height (in pixels) of loaded video, or -1 in case of trouble.
-	int getVideoHeight(const QString& id);
+	int getVideoHeight(const QString& id) const;
 
 	//! set mute state of video player
+	//! @param id name assigned during loadVideo().
 	//! @param muteVideo true to silence the video, false to hear audio.
 	void muteVideo(const QString& id, bool muteVideo=true);
 	//! set volume for video. Valid values are 0..100, values outside this range will be clamped.
 	void setVideoVolume(const QString& id, int newVolume);
 	//! return currently set volume (0..100) of media player, or -1 in case of some error.
-	int getVideoVolume(const QString& id);
+	int getVideoVolume(const QString& id) const;
 
 	//! returns whether video is currently playing.
 	//! @param id name assigned during loadVideo().
 	//! @note If video is not found, also returns false.
-	bool isVideoPlaying(const QString& id);
+	bool isVideoPlaying(const QString& id) const;
 
 #ifdef ENABLE_MEDIA
 private slots:
-	// Slots to handle QMediaPlayer signals. Never call them yourself!
+	// Slots to handle connected QMediaPlayer signals. Never call them yourself!
 	// Some of them are useful to understand media handling and to get to crucial information like native resolution and duration during loading of media.
 	// Most only give simple debug output...
 	void handleAudioAvailableChanged(bool available);
-	void handleBufferStatusChanged(int percentFilled);
 	void handleDurationChanged(qint64 duration);
-	void handleError(QMediaPlayer::Error error);
 	void handleMediaStatusChanged(QMediaPlayer::MediaStatus status);
 	void handleMutedChanged(bool muted);
 	//void handlePositionChanged(qint64 position); // periodically notify where in the video we are. Could be used to update scale bars, not needed.
 	void handleSeekableChanged(bool seekable);
+	#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0))
+	void handleStateChanged(QMediaPlayer::PlaybackState state);
+	void handleBufferProgressChanged(float filled);
+	void handleErrorMsg(QMediaPlayer::Error error, const QString &errorString);
+	void handleSourceChanged(const QUrl &media);
+	#else
 	void handleStateChanged(QMediaPlayer::State state);
+	void handleBufferStatusChanged(int percentFilled);
+	void handleError(QMediaPlayer::Error error);
+	#endif
 	void handleVideoAvailableChanged(bool videoAvailable);
 	void handleVolumeChanged(int volume);
 
 	// Slots to handle QMediaPlayer change signals inherited from QMediaObject:
+	//! Deal with changes as metadata become available. (Implementation differs for Qt5/Qt6)
+	void handleMetaDataChanged();
+	#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 	void handleAvailabilityChanged(bool available);
 	void handleAvailabilityChanged(QMultimedia::AvailabilityStatus availability);
-	//! @note This one works, while handleMetaDataChanged(key, value) is not called on Windows (QTBUG-42034)
-	void handleMetaDataChanged();
-	// This signal is not triggered on Windows, we must work around using handleMetaDataChanged()
-	//void handleMetaDataChanged(const QString & key, const QVariant & value);
+	#endif
 #endif
 
 
@@ -243,6 +275,9 @@ private:
 		//QVideoWidget *widget; // would be easiest, but only with QtQuick2...
 		QGraphicsVideoItem *videoItem;
 		QMediaPlayer *player;
+		#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0))
+		QAudioOutput *audioOutput;
+		#endif
 		qint64 duration;           //!< duration of video. This becomes available only after loading or at begin of playing! (?)
 		QSize resolution;          //!< stores resolution of video. This becomes available only after loading or at begin of playing, so we must apply a trick with signals and slots to set it.
 		bool keepVisible;          //!< true if you want to show the last frame after video has played. (Due to delays in signal/slot handling of mediaplayer status changes, we use update() to stop a few frames before end.)
@@ -255,8 +290,8 @@ private:
 		int lastPos;               //!< This should not be required: We must track a bug in QtMultimedia where the QMediaPlayer is in playing state but does not progress the video position. In update() we try to let it run again.
 	} VideoPlayer;
 	QMap<QString, VideoPlayer*> videoObjects;
-	bool verbose;                      //!< true to write many more log entries (useful for script debugging) Activate with command-line option "--verbose"
 #endif
+	bool audioEnabled;                 //!< Allow audio output. May be disabled by command line or config arguments.
 };
 
-#endif // _STELVIDEOMGR_HPP_
+#endif // STELVIDEOMGR_HPP

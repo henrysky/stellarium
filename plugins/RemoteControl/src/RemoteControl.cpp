@@ -17,21 +17,19 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#include "StelUtils.hpp"
-#include "StelProjector.hpp"
-#include "StelPainter.hpp"
 #include "StelApp.hpp"
+#include "StelVersion.hpp"
 #include "StelCore.hpp"
 #include "StelFileMgr.hpp"
-#include "StelIniParser.hpp"
-#include "StelLocaleMgr.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelGui.hpp"
 #include "StelGuiItems.hpp"
-#include "StelVertexArray.hpp"
 #include "RemoteControl.hpp"
+#ifndef NO_GUI
 #include "RemoteControlDialog.hpp"
+#endif
 #include "RequestHandler.hpp"
+#include "StelTranslator.hpp"
 
 #include "httpserver/httplistener.h"
 #include "httpserver/staticfilecontroller.h"
@@ -41,6 +39,7 @@
 #include <QPixmap>
 #include <QtNetwork>
 #include <QSettings>
+#include <stdexcept>
 
 //! This method is the one called automatically by the StelModuleMgr just after loading the dynamic library
 StelModule* RemoteControlStelPluginInterface::getStelModule() const
@@ -56,29 +55,35 @@ StelPluginInfo RemoteControlStelPluginInterface::getPluginInfo() const
 	StelPluginInfo info;
 	info.id = "RemoteControl";
 	info.displayedName = N_("Remote Control");
-	info.authors = "Florian Schaukowitsch and Georg Zotti";
-	info.contact = "http://homepage.univie.ac.at/Georg.Zotti";
+	info.authors = "Florian Schaukowitsch, Georg Zotti";
+	info.contact = "https://homepage.univie.ac.at/Georg.Zotti";
 	info.description = N_("Provides remote control functionality using a webserver interface. See manual for detailed description.");
-	info.version = REMOTECONTROL_VERSION;
+	info.acknowledgements += N_("This plugin was created in the 2015 campaign of the ESA Summer of Code in Space programme.");
+	info.version = PACKAGE_VERSION;
+	info.license = REMOTECONTROL_PLUGIN_LICENSE;
 	return info;
 }
 
 RemoteControl::RemoteControl()
-	: httpListener(Q_NULLPTR)
-	, requestHandler(Q_NULLPTR)
+	: httpListener(nullptr)
+	, requestHandler(nullptr)
 	, enabled(false)
 	, autoStart(false)
 	, usePassword(false)
 	, password("")
+	, enableCors(false)
+	, corsOrigin("")
 	, port(8090)
 	, minThreads(1)
 	, maxThreads(30)
-	, toolbarButton(Q_NULLPTR)
+	, toolbarButton(nullptr)
+	, conf(StelApp::getInstance().getSettings())
 {
 	setObjectName("RemoteControl");
 
+#ifndef NO_GUI
 	configDialog = new RemoteControlDialog();
-	conf = StelApp::getInstance().getSettings();
+#endif
 
 	//needed to ensure clean shutdown of server before threading errors can occur
 	connect(&StelApp::getInstance(), &StelApp::aboutToQuit, this, &RemoteControl::stopServer, Qt::DirectConnection);
@@ -86,21 +91,27 @@ RemoteControl::RemoteControl()
 
 RemoteControl::~RemoteControl()
 {
+#ifndef NO_GUI
 	delete configDialog;
+#endif
 	if(httpListener)
 	{
 		//we manually delete the listener here to make sure
 		//all connections are closed before the requesthandler is deleted
 		delete httpListener;
-		httpListener = Q_NULLPTR;
+		httpListener = nullptr;
 	}
 }
 
 bool RemoteControl::configureGui(bool show)
 {
+#ifdef NO_GUI
+	return false;
+#else
 	if (show)
 		configDialog->setVisible(true);
 	return true;
+#endif
 }
 
 //! Determine which "layer" the plugin's drawing will happen on.
@@ -119,7 +130,7 @@ void RemoteControl::init()
 
 	loadSettings();
 
-	qDebug()<<"RemoteControl using QtWebApp version"<<getQtWebAppLibVersion();
+	qInfo()<<"RemoteControl using QtWebApp version"<<getQtWebAppLibVersion();
 
 	StaticFileControllerSettings settings;
 	//retrieve actual webroot through StelFileMgr
@@ -143,29 +154,35 @@ void RemoteControl::init()
 	requestHandler = new RequestHandler(settings, this);
 
 	StelApp& app = StelApp::getInstance();
+	connect(StelApp::getInstance().getCore(), &StelCore::configurationDataSaved, this, &RemoteControl::saveSettings);
 
 	// Create action for enable/disable & hook up signals	
-	addAction("actionShow_Remote_Control", N_("Remote Control"), N_("Remote control"), "enabled", "");
+	addAction("actionShow_Remote_Control",        N_("Remote Control"), N_("Remote control"), "enabled");
 
-	// Add a toolbar button. TODO:  decide whether a button is necessary at all. Maye the button should not only enable, but call the GUI dialog directly?
+#ifndef NO_GUI
+	addAction("actionShow_Remote_Control_dialog", N_("Remote Control"), N_("Remote control config"), configDialog, "visible");
+
+	// Add a toolbar button. Right-click opens the config.
 	try
 	{
 		StelGui* gui = dynamic_cast<StelGui*>(app.getGui());
-		if (gui!=Q_NULLPTR)
+		if (gui!=nullptr)
 		{
-			toolbarButton = new StelButton(Q_NULLPTR,
+			toolbarButton = new StelButton(nullptr,
 						       QPixmap(":/RemoteControl/resources/bt_remote_on.png"),
 						       QPixmap(":/RemoteControl/resources/bt_remote_off.png"),
-						       QPixmap(":/graphicGui/glow32x32.png"),
-						       "actionShow_Remote_Control");
+						       QPixmap(":/graphicGui/miscGlow32x32.png"),
+						       "actionShow_Remote_Control",
+						       false,
+						       "actionShow_Remote_Control_dialog");
 			gui->getButtonBar()->addButton(toolbarButton, "065-pluginsGroup");
 		}
 	}
 	catch (std::runtime_error& e)
 	{
-		qWarning() << "WARNING: unable to create toolbar button for RemoteControl plugin: " << e.what();
+		qWarning() << "Unable to create toolbar button for RemoteControl plugin: " << e.what();
 	}
-
+#endif
 	if(autoStart)
 		setFlagEnabled(true);
 }
@@ -179,7 +196,7 @@ void RemoteControl::update(double deltaTime)
 //! Draw any parts on the screen which are for our module
 void RemoteControl::draw(StelCore* core)
 {
-	Q_UNUSED(core);
+	Q_UNUSED(core)
 }
 
 void RemoteControl::setFlagEnabled(bool b)
@@ -226,6 +243,24 @@ void RemoteControl::setPassword(const QString &password)
 	}
 }
 
+void RemoteControl::setFlagEnableCors(bool b)
+{
+	if(b!=enableCors)
+	{
+		enableCors = b;
+		emit flagEnableCorsChanged(b);
+	}
+}
+
+void RemoteControl::setCorsOrigin(const QString &corsOrigin)
+{
+	if(corsOrigin != this->corsOrigin)
+	{
+		this->corsOrigin = corsOrigin;
+		emit corsOriginChanged(corsOrigin);
+	}
+}
+
 void RemoteControl::setPort(const int port)
 {
 	if(port!=this->port)
@@ -235,17 +270,44 @@ void RemoteControl::setPort(const int port)
 	}
 }
 
+void RemoteControl::setMaxRequestSize(const int size)
+{
+	if (size != maxRequestSize)
+	{
+		maxRequestSize = size;
+		if (maxRequestSize>maxMultipartSize)
+			setMaxMultipartSize(maxRequestSize);
+		emit maxRequestSizeChanged(size);
+	}
+}
+
+void RemoteControl::setMaxMultipartSize(const int size)
+{
+	if (size != maxMultipartSize)
+	{
+		maxMultipartSize = size;
+		if (maxRequestSize>maxMultipartSize)
+			setMaxRequestSize(maxMultipartSize);
+		emit maxMultipartSizeChanged(size);
+	}
+}
+
 void RemoteControl::startServer()
 {
-	Q_ASSERT(httpListener == Q_NULLPTR);
+	Q_ASSERT(httpListener == nullptr);
 
 	//set request handler password settings
 	requestHandler->setPassword(password);
 	requestHandler->setUsePassword(usePassword);
+	requestHandler->setEnableCors(enableCors);
+	requestHandler->setCorsOrigin(corsOrigin);
 	HttpListenerSettings settings;
 	settings.port = port;
 	settings.minThreads = minThreads;
 	settings.maxThreads = maxThreads;
+	settings.maxRequestSize = maxRequestSize;
+	settings.maxMultipartSize = maxMultipartSize;
+	settings.readTimeout = 60000;
 	httpListener = new HttpListener(settings,requestHandler);
 }
 
@@ -254,7 +316,7 @@ void RemoteControl::stopServer()
 	if(httpListener)
 	{
 		delete httpListener;
-		httpListener = Q_NULLPTR;
+		httpListener = nullptr;
 	}
 }
 
@@ -275,9 +337,13 @@ void RemoteControl::loadSettings()
 	setFlagAutoStart(conf->value("autostart", false).toBool()); // disable autostart for security reason
 	setFlagUsePassword(conf->value("use_password", false).toBool());
 	setPassword(conf->value("password", "").toString());
+	setFlagEnableCors(conf->value("enable_cors", false).toBool());
+	setCorsOrigin(conf->value("cors_origin", "").toString());
 	setPort(conf->value("port", 8090).toInt());
 	minThreads = conf->value("min_threads", 1).toInt();
 	maxThreads = conf->value("max_threads", 30).toInt();
+	maxRequestSize = conf->value("maxRequestSize", 16384).toInt();
+	maxMultipartSize = conf->value("maxMultipartSize", 1048576).toInt();
 	conf->endGroup();
 }
 
@@ -287,8 +353,12 @@ void RemoteControl::saveSettings()
 	conf->setValue("autostart", autoStart);
 	conf->setValue("use_password", usePassword);
 	conf->setValue("password", password);
+	conf->setValue("enable_cors", enableCors);
+	conf->setValue("cors_origin", corsOrigin);
 	conf->setValue("port", port);
 	conf->setValue("min_threads", minThreads);
 	conf->setValue("max_threads", maxThreads);
+	conf->setValue("maxRequestSize", maxRequestSize);
+	conf->setValue("maxMultipartSize", maxMultipartSize);
 	conf->endGroup();
 }

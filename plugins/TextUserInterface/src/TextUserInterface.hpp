@@ -16,8 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
  
-#ifndef TEXTUSERINTERFACE_HPP_
-#define _TEXTUSERINTERFACE_HPP_ 1
+#ifndef TEXTUSERINTERFACE_HPP
+#define TEXTUSERINTERFACE_HPP
 
 #include "StelModule.hpp"
 #include "DummyDialog.hpp"
@@ -25,28 +25,27 @@
 
 #include <QObject>
 #include <QString>
-#include <QFont>
 
 class TuiNode;
 
-//! This is an example of a plug-in which can be dynamically loaded into stellarium
-// TODO: Update this doc. Is it really dynamically loadable? Or just left-over template documentation from the plugin template?
 //! The Text User Interface (TUI) plugin replaces the old (pre-0.10 series) text user interface.
 //! It used to be activated with M until the 0.14 series, but was changed to Alt-T for 0.15 and later (to be consistent with the Ctrl-T hiding of the GUI).
 class TextUserInterface : public StelModule
 {
 	Q_OBJECT
+
+	Q_PROPERTY(bool tuiDateTime READ getTuiDateTime WRITE setTuiDateTime NOTIFY flagShowDateTimeChanged)
+	Q_PROPERTY(bool tuiObjInfo  READ getTuiObjInfo  WRITE setTuiObjInfo  NOTIFY flagShowObjInfoChanged)
 public:
 	TextUserInterface();
-	virtual ~TextUserInterface();
+	~TextUserInterface() override;
 	
 	///////////////////////////////////////////////////////////////////////////
 	// Methods defined in the StelModule class
-	virtual void init();
-	virtual void update(double) {;}
-	virtual void draw(StelCore* core);
-	virtual double getCallOrder(StelModuleActionName actionName) const;
-	virtual void handleKeys(class QKeyEvent* event);
+	void init() override;
+	void draw(StelCore* core) override;
+	double getCallOrder(StelModuleActionName actionName) const override;
+	void handleKeys(class QKeyEvent* event) override;
 
 	///////////////////////////////////////////////////////////////////////////
 	// Methods specific to TextUserInterface
@@ -57,32 +56,39 @@ public slots:
 	//! Show/hide the TUI menu
 	void setTuiMenuActive(bool tActive) { tuiActive = tActive;}
 	//! Show/hide the TUI date time display
-	void setTuiDateTime(bool tDateTime) { tuiDateTime = tDateTime; }
+	void setTuiDateTime(bool tDateTime) { tuiDateTime = tDateTime; emit flagShowDateTimeChanged(tDateTime);}
+	bool getTuiDateTime(){return tuiDateTime;}
 	//! Show/hide the selected object's short object information 
-	void setTuiObjInfo(bool tObjInfo) { tuiObjInfo = tObjInfo; }
+	void setTuiObjInfo(bool tObjInfo) { tuiObjInfo = tObjInfo; emit flagShowObjInfoChanged(tObjInfo);}
+	bool getTuiObjInfo(){return tuiObjInfo;}
 	//! Set Gravity text for the TUI text
 	void setTuiGravityUi(bool tGravityUi) { tuiGravityUi = tGravityUi; }
+	//! Set light pollution level
+	void setLightPollutionLevel(int level);
 
 private slots:
-	void setHomePlanet(QString planetName);
+	void setHomePlanet(const QString &planetName);
 	void setAltitude(int altitude);
 	void setLatitude(double latitude);
 	void setLongitude(double longitude);
-	void setStartupDateMode(QString mode);
-	void setDateFormat(QString format);
-	void setTimeFormat(QString format);
-	void setSkyCulture(QString i18);
-	void setAppLanguage(QString lang);
-	void setSkyLanguage(QString lang);
+	void setStartupDateMode(const QString &mode);
+	void setDateFormat(const QString &format);
+	void setTimeFormat(const QString &format);
+	void setSkyCulture(const QString &i18);
+	void setAppLanguage(const QString &lang);
 	void saveDefaultSettings(void);
 	void shutDown(void);
 
+signals:
+	void flagShowDateTimeChanged(bool);
+	void flagShowObjInfoChanged(bool);
+
 private:
 	DummyDialog dummyDialog;
-	QFont font;
+	int fontSize;
 	bool tuiActive;
-	bool tuiDateTime;
-	bool tuiObjInfo;
+	bool tuiDateTime; // property
+	bool tuiObjInfo;  // property
 	bool tuiGravityUi;
 	TuiNode* currentNode;
 	Vec3f color;
@@ -103,9 +109,9 @@ class TextUserInterfaceStelPluginInterface : public QObject, public StelPluginIn
 	Q_PLUGIN_METADATA(IID StelPluginInterface_iid)
 	Q_INTERFACES(StelPluginInterface)
 public:
-	virtual StelModule* getStelModule() const;
-	virtual StelPluginInfo getPluginInfo() const;
-	virtual QObjectList getExtensionList() const { return QObjectList(); }
+	StelModule* getStelModule() const override;
+	StelPluginInfo getPluginInfo() const override;
+	//QObjectList getExtensionList() const override { return QObjectList(); }
 };
 
-#endif /*_TEXTUSERINTERFACE_HPP_*/
+#endif /* TEXTUSERINTERFACE_HPP*/

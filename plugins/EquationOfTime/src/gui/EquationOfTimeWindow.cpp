@@ -22,9 +22,10 @@
 #include "ui_equationOfTimeWindow.h"
 
 #include "StelApp.hpp"
-#include "StelLocaleMgr.hpp"
+#include "StelVersion.hpp"
 #include "StelModule.hpp"
 #include "StelModuleMgr.hpp"
+#include "StelTranslator.hpp"
 
 EquationOfTimeWindow::EquationOfTimeWindow()
 	: StelDialog("EquationOfTime")
@@ -43,7 +44,7 @@ void EquationOfTimeWindow::retranslate()
 	if (dialog)
 	{
 		ui->retranslateUi(dialog);
-		updateAboutText();
+		setAboutHtml();
 	}
 }
 
@@ -52,36 +53,54 @@ void EquationOfTimeWindow::createDialogContent()
 	eq = GETSTELMODULE(EquationOfTime);
 	ui->setupUi(dialog);
 
-	connect(&StelApp::getInstance(), SIGNAL(languageChanged()), this, SLOT(retranslate()));
-	connect(ui->closeStelWindow, SIGNAL(clicked()), this, SLOT(close()));
-	connect(ui->TitleBar, SIGNAL(movedTo(QPoint)), this, SLOT(handleMovedTo(QPoint)));
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &EquationOfTimeWindow::retranslate);
+	connect(ui->titleBar, &TitleBar::closeClicked, this, &StelDialog::close);
+	connect(ui->titleBar, &TitleBar::movedTo, this, &StelDialog::handleMovedTo);
 
 	ui->checkBoxEnableAtStartup->setChecked(eq->getFlagEnableAtStartup());
-	connect(ui->checkBoxEnableAtStartup, SIGNAL(clicked(bool)), eq, SLOT(setFlagEnableAtStartup(bool)));
+	connect(ui->checkBoxEnableAtStartup, &QCheckBox::clicked, eq, &EquationOfTime::setFlagEnableAtStartup);
 
 	ui->checkBoxInvertedValue->setChecked(eq->getFlagInvertedValue());
-	connect(ui->checkBoxInvertedValue, SIGNAL(clicked(bool)), eq, SLOT(setFlagInvertedValue(bool)));
+	connect(ui->checkBoxInvertedValue, &QCheckBox::clicked, eq, &EquationOfTime::setFlagInvertedValue);
 
 	ui->checkBoxMsFormat->setChecked(eq->getFlagMsFormat());
-	connect(ui->checkBoxMsFormat, SIGNAL(clicked(bool)), eq, SLOT(setFlagMsFormat(bool)));
+	connect(ui->checkBoxMsFormat, &QCheckBox::clicked, eq, &EquationOfTime::setFlagMsFormat);
 
 	ui->spinBoxFontSize->setValue(eq->getFontSize());
-	connect(ui->spinBoxFontSize, SIGNAL(valueChanged(int)), eq, SLOT(setFontSize(int)));
+	connect(ui->spinBoxFontSize, qOverload<int>(&QSpinBox::valueChanged), eq, &EquationOfTime::setFontSize);
 
 	ui->checkBoxShowButton->setChecked(eq->getFlagShowEOTButton());
-	connect(ui->checkBoxShowButton, SIGNAL(clicked(bool)), eq, SLOT(setFlagShowEOTButton(bool)));
+	connect(ui->checkBoxShowButton, &QCheckBox::clicked, eq, &EquationOfTime::setFlagShowEOTButton);
 
-	connect(ui->pushButtonSave, SIGNAL(clicked()), this, SLOT(saveEquationOfTimeSettings()));
-	connect(ui->pushButtonReset, SIGNAL(clicked()), this, SLOT(resetEquationOfTimeSettings()));
+	connect(ui->pushButtonSave, &QPushButton::clicked, this, &EquationOfTimeWindow::saveEquationOfTimeSettings);
+	connect(ui->pushButtonReset, &QPushButton::clicked, this, &EquationOfTimeWindow::resetEquationOfTimeSettings);
 
-	updateAboutText();	
+	ui->textColorButton->setup("EquationOfTime.textColor", "EquationOfTime/text_color");
+
+	setAboutHtml();
 }
 
-void EquationOfTimeWindow::updateAboutText()
+void EquationOfTimeWindow::setAboutHtml()
 {
-	ui->labelTitle->setText(q_("Equation of Time plug-in"));
-	QString version = QString(q_("Version %1")).arg(EQUATIONOFTIME_PLUGIN_VERSION);
-	ui->labelVersion->setText(version);
+	QString html = "<html><head></head><body>";
+	html += "<h2>" + q_("Equation of Time plug-in") + "</h2><table class='layout' width=\"90%\">";
+	html += "<tr width=\"30%\"><td><strong>" + q_("Version") + ":</strong></td><td>" + PACKAGE_VERSION + "</td></tr>";
+	html += "<tr><td><strong>" + q_("License") + ":</strong></td><td>" + EQUATIONOFTIME_PLUGIN_LICENSE + "</td></tr>";
+	html += "<tr><td><strong>" + q_("Author") + ":</strong></td><td>Alexander Wolf</td></tr>";
+	html += "</table>";
+
+	html += "<p>" + q_("This plugin shows the value of the equation of time.") + "</p>";
+	html += StelApp::getInstance().getModuleMgr().getStandardSupportLinksInfo("Equation of Time plugin");
+	html += "</body></html>";
+
+	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
+	if(gui!=Q_NULLPTR)
+	{
+		QString htmlStyleSheet(gui->getStelStyle().htmlStyleSheet);
+		ui->aboutTextBrowser->document()->setDefaultStyleSheet(htmlStyleSheet);
+	}
+
+	ui->aboutTextBrowser->setHtml(html);
 }
 
 void EquationOfTimeWindow::saveEquationOfTimeSettings()
@@ -91,5 +110,11 @@ void EquationOfTimeWindow::saveEquationOfTimeSettings()
 
 void EquationOfTimeWindow::resetEquationOfTimeSettings()
 {
-	eq->restoreDefaults();
+	if (askConfirmation())
+	{
+		qDebug() << "[EquationOfTime] restore defaults...";
+		eq->restoreDefaults();
+	}
+	else
+		qDebug() << "[EquationOfTime] restore defaults is canceled...";
 }

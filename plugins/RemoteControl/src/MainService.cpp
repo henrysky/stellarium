@@ -29,9 +29,7 @@
 #include "StelMovementMgr.hpp"
 #include "StelObjectMgr.hpp"
 #include "StelPropertyMgr.hpp"
-#include "StelScriptMgr.hpp"
-#include "StelSkyCultureMgr.hpp"
-#include "StelTranslator.hpp"
+//#include "StelSkyCultureMgr.hpp"
 #include "StelUtils.hpp"
 
 #include <QJsonDocument>
@@ -41,24 +39,26 @@
 
 MainService::MainService(QObject *parent)
 	: AbstractAPIService(parent),
+	  core(StelApp::getInstance().getCore()),
+	  actionMgr(StelApp::getInstance().getStelActionManager()),
+	  lsMgr(GETSTELMODULE(LandscapeMgr)),
+	  localeMgr(&StelApp::getInstance().getLocaleMgr()),
+	  mvmgr(GETSTELMODULE(StelMovementMgr)),
+	  objMgr(&StelApp::getInstance().getStelObjectMgr()),
+	  propMgr(StelApp::getInstance().getStelPropertyManager()),
+  #ifdef ENABLE_SCRIPTING
+	  scriptMgr(&StelApp::getInstance().getScriptMgr()),
+  #endif
+	  skyCulMgr(&StelApp::getInstance().getSkyCultureMgr()),
 	  moveX(0),moveY(0),lastMoveUpdateTime(0),
 	  //100 should be more than enough
-	  //this only has to emcompass events that occur between 2 status updates
+	  //this only has to encompass events that occur between 2 status updates
 	  actionCache(100), propCache(100)
 {
 	//this is run in the main thread
-	core = StelApp::getInstance().getCore();
-	actionMgr =  StelApp::getInstance().getStelActionManager();
-	lsMgr = GETSTELMODULE(LandscapeMgr);
-	localeMgr = &StelApp::getInstance().getLocaleMgr();
-	objMgr = &StelApp::getInstance().getStelObjectMgr();
-	mvmgr = GETSTELMODULE(StelMovementMgr);
-	propMgr = StelApp::getInstance().getStelPropertyManager();
-	scriptMgr = &StelApp::getInstance().getScriptMgr();
-	skyCulMgr = &StelApp::getInstance().getSkyCultureMgr();
 
-	connect(actionMgr,SIGNAL(actionToggled(QString,bool)),this,SLOT(actionToggled(QString,bool)));
-	connect(propMgr,SIGNAL(stelPropertyChanged(StelProperty*,QVariant)),this,SLOT(propertyChanged(StelProperty*,QVariant)));
+	connect(actionMgr, &StelActionMgr::actionToggled, this, &MainService::actionToggled);
+	connect(propMgr, &StelPropertyMgr::stelPropertyChanged, this, &MainService::propertyChanged);
 
 	Q_ASSERT(this->thread()==objMgr->thread());
 }
@@ -73,7 +73,7 @@ void MainService::update(double deltaTime)
 	{
 		if(!xZero || !yZero)
 			qDebug()<<"[MainService] move timeout";
-		moveX = moveY = .0f;
+		moveX = moveY = .0;
 	}
 
 	//Similar to StelMovementMgr::updateMotion
@@ -120,10 +120,10 @@ void MainService::get(const QByteArray& operation, const APIParameters &paramete
 			obj2.insert("name",loc.name);
 			obj2.insert("role",QString(loc.role));
 			obj2.insert("planet",loc.planetName);
-			obj2.insert("latitude",loc.latitude);
-			obj2.insert("longitude",loc.longitude);
+			obj2.insert("latitude",static_cast<double>(loc.getLatitude()));
+			obj2.insert("longitude",static_cast<double>(loc.getLongitude()));
 			obj2.insert("altitude",loc.altitude);
-			obj2.insert("country",loc.country);
+			obj2.insert("region",loc.region);
 			obj2.insert("state",loc.state);
 			obj2.insert("landscapeKey",loc.landscapeKey);
 			obj.insert("location",obj2);
@@ -134,13 +134,13 @@ void MainService::get(const QByteArray& operation, const APIParameters &paramete
 			double jday = core->getJD();
 			double deltaT = core->getDeltaT() * StelCore::JD_SECOND;
 
-			double gmtShift = core->getUTCOffset(jday) / 24.0;
+			double gmtShift = static_cast<double>(core->getUTCOffset(jday)) / 24.0;
 
 			QString utcIso = StelUtils::julianDayToISO8601String(jday,true).append('Z');
 			QString localIso = StelUtils::julianDayToISO8601String(jday+gmtShift,true);
 
 			//time zone string
-			QString timeZone = localeMgr->getPrintableTimeZoneLocal(jday);
+			QString timeZone = localeMgr->getPrintableTimeZoneLocal(jday, core->getUTCOffset(jday));
 
 			QJsonObject obj2;
 			obj2.insert("jday",jday);
@@ -195,7 +195,7 @@ void MainService::get(const QByteArray& operation, const APIParameters &paramete
 		QJsonObject mainObj;
 
 		StelModuleMgr& modMgr = StelApp::getInstance().getModuleMgr();
-		foreach(const StelModuleMgr::PluginDescriptor& desc, modMgr.getPluginsList())
+		for (const auto& desc : modMgr.getPluginsList())
 		{
 			QJsonObject pluginObj,infoObj;
 			pluginObj.insert("loadAtStartup", desc.loadAtStartup);
@@ -214,16 +214,67 @@ void MainService::get(const QByteArray& operation, const APIParameters &paramete
 
 		response.writeJSON(QJsonDocument(mainObj));
 	}
+	else if(operation=="view")
+	{
+		// JNow query can include a ref=(on|off|auto/anyOther) parameter
+		StelCore::RefractionMode refMode=StelCore::RefractionAuto;
+		QString refName = QString::fromUtf8(parameters.value("ref"));
+		if (refName=="on")
+			refMode=StelCore::RefractionOn;
+		else if (refName=="off")
+			refMode=StelCore::RefractionOff;
+
+		// Retrieve Vector of view direction
+
+		// Optional: limit answer to just one number.
+		bool giveJ2000=true;
+		bool giveJNow=true;
+		bool giveAltAz=true;
+		QString coordName = QString::fromUtf8(parameters.value("coord"));
+		if (coordName=="j2000")
+		{
+			giveJNow=false;
+			giveAltAz=false;
+		}
+		else if (coordName=="jNow")
+		{
+			giveJ2000=false;
+			giveAltAz=false;
+		}
+		else if (coordName=="altAz")
+		{
+			giveJ2000=false;
+			giveJNow=false;
+		}
+
+		QJsonObject mainObj;
+
+		Vec3d viewJ2000=mvmgr->getViewDirectionJ2000();
+		if (giveJ2000)
+			mainObj.insert("j2000", viewJ2000.toString());
+		if (giveJNow)
+		{
+			Vec3d viewJNow=core->j2000ToEquinoxEqu(viewJ2000, refMode);
+			mainObj.insert("jNow", viewJNow.toString());
+		}
+		if (giveAltAz)
+		{
+			Vec3d viewAltAz=core->j2000ToAltAz(viewJ2000, StelCore::RefractionAuto);
+			mainObj.insert("altAz", viewAltAz.toString());
+		}
+
+		response.writeJSON(QJsonDocument(mainObj));
+	}
 	else
 	{
 		//TODO some sort of service description?
-		response.writeRequestError("unsupported operation. GET: status, plugins");
+		response.writeRequestError("unsupported operation. GET: status, plugins, view");
 	}
 }
 
 void MainService::post(const QByteArray& operation, const APIParameters &parameters, const QByteArray &data, APIServiceResponse &response)
 {
-	Q_UNUSED(data);
+	Q_UNUSED(data)
 
 	if(operation == "time")
 	{
@@ -232,11 +283,16 @@ void MainService::post(const QByteArray& operation, const APIParameters &paramet
 
 		//set the time + timerate
 		{
-			const QByteArray& raw = parameters.value("time");
+			QByteArray raw = parameters.value("time");
 			if(!raw.isEmpty())
 			{
 				//parse time and set it
-				double jday = QString(raw).toDouble(&ok);
+				double jday = raw.toDouble(&ok);
+				if (!ok)
+				{
+					raw.replace(',', '.');
+					jday=raw.toDouble(&ok);
+				}
 				if(ok)
 				{
 					//check for invalid double (NaN, inf...)
@@ -253,6 +309,8 @@ void MainService::post(const QByteArray& operation, const APIParameters &paramet
 					QMetaObject::invokeMethod(core,"setJD", SERVICE_DEFAULT_INVOKETYPE,
 								  Q_ARG(double,jday));
 				}
+				else
+					qWarning() << "RC Main Service time request for invalid time string:" << raw;
 			}
 		}
 		{
@@ -260,7 +318,7 @@ void MainService::post(const QByteArray& operation, const APIParameters &paramet
 			if(!raw.isEmpty())
 			{
 				//parse timerate and set it
-				double rate = QString(raw).toDouble(&ok);
+				double rate = raw.toDouble(&ok);
 				if(ok)
 				{
 					doneSomething = true;
@@ -279,12 +337,12 @@ void MainService::post(const QByteArray& operation, const APIParameters &paramet
 	else if(operation == "focus")
 	{
 		QString target = QString::fromUtf8(parameters.value("target"));
-		SelectionMode selMode = Center;
+		MainService::SelectionMode selMode = MainService::Center;
 
 		if(parameters.value("mode") == "zoom")
-			selMode = Zoom;
+			selMode = MainService::Zoom;
 		else if(parameters.value("mode") == "mark")
-			selMode = Mark;
+			selMode = MainService::Mark;
 
 		//check target string first
 		if(target.isEmpty())
@@ -322,7 +380,7 @@ void MainService::post(const QByteArray& operation, const APIParameters &paramet
 		QMetaObject::invokeMethod(this,"focusObject",SERVICE_DEFAULT_INVOKETYPE,
 					  Q_RETURN_ARG(bool,result),
 					  Q_ARG(QString,target),
-					  Q_ARG(SelectionMode,selMode));
+					  Q_ARG(MainService::SelectionMode,selMode));
 
 		response.setData(result ? "true" : "false");
 	}
@@ -348,6 +406,14 @@ void MainService::post(const QByteArray& operation, const APIParameters &paramet
 	}
 	else if(operation == "view")
 	{
+		// JNow setting can include a ref=(on|off|auto/anyOther) parameter
+		StelCore::RefractionMode refMode=StelCore::RefractionAuto;
+		QString refName = QString::fromUtf8(parameters.value("ref"));
+		if (refName=="on")
+			refMode=StelCore::RefractionOn;
+		else if (refName=="off")
+			refMode=StelCore::RefractionOff;
+
 		QByteArray j2000 = parameters.value("j2000");
 		if(!j2000.isEmpty())
 		{
@@ -366,6 +432,28 @@ void MainService::post(const QByteArray& operation, const APIParameters &paramet
 			else
 			{
 				response.writeRequestError("invalid j2000 format, use JSON array of 3 doubles");
+			}
+			return;
+		}
+
+		QByteArray jNow = parameters.value("jNow");
+		if(!jNow.isEmpty())
+		{
+			QJsonDocument doc = QJsonDocument::fromJson(jNow);
+			QJsonArray arr = doc.array();
+			if(arr.size() == 3)
+			{
+				Vec3d posNow;
+				posNow[0] = arr.at(0).toDouble();
+				posNow[1] = arr.at(1).toDouble();
+				posNow[2] = arr.at(2).toDouble();
+
+				mvmgr->setViewDirectionJ2000(core->equinoxEquToJ2000(posNow, refMode));
+				response.setData("ok");
+			}
+			else
+			{
+				response.writeRequestError("invalid jNow format, use JSON array of 3 doubles");
 			}
 			return;
 		}
@@ -410,7 +498,7 @@ void MainService::post(const QByteArray& operation, const APIParameters &paramet
 			response.setData("ok");
 		}
 		else
-			response.writeRequestError("requires at least one of az,alt,j2000 parameters");
+			response.writeRequestError("requires at least one of az,alt,j2000,jNow,altAz parameters");
 	}
 
 	else if (operation == "fov")
@@ -430,10 +518,28 @@ void MainService::post(const QByteArray& operation, const APIParameters &paramet
 
 		response.setData("ok");
 	}
+	else if(operation == "window")
+	{
+		bool wOk,hOk;
+
+		double w = parameters.value("w").toDouble(&wOk);
+		double h = parameters.value("h").toDouble(&hOk);
+
+		if(wOk && hOk)
+		{
+			QMetaObject::invokeMethod(this,"setWindowSize", SERVICE_DEFAULT_INVOKETYPE,
+						  Q_ARG(int,w),
+						  Q_ARG(int,h));
+
+			response.setData("ok");
+		}
+		else
+			response.writeRequestError("requires w and h parameters");
+	}
 	else
 	{
 		//TODO some sort of service description?
-		response.writeRequestError("unsupported operation. POST: time,focus,move,view,fov");
+		response.writeRequestError("unsupported operation. POST: time,focus,move,view,fov,window");
 	}
 }
 
@@ -450,10 +556,10 @@ QString MainService::getInfoString()
 	StelObjectP selectedObject = getSelectedObject();
 	if(selectedObject.isNull())
 		return QString();
-	return selectedObject->getInfoString(core,StelObject::AllInfo | StelObject::NoFont);
+	return selectedObject->getInfoString(core,StelObject::AllInfo);
 }
 
-bool MainService::focusObject(const QString &name, SelectionMode mode)
+bool MainService::focusObject(const QString &name, MainService::SelectionMode mode)
 {
 	//StelDialog::gotoObject
 
@@ -540,6 +646,11 @@ void MainService::setFov(double fov)
 	mvmgr->zoomTo(fov,0.25f);
 }
 
+void MainService::setWindowSize(const int width, const int height)
+{
+	StelMainView::getInstance().setWindowSize(width, height);
+}
+
 void MainService::actionToggled(const QString &id, bool val)
 {
 	actionMutex.lock();
@@ -586,7 +697,7 @@ QJsonObject MainService::getActionChangesSinceID(int changeId)
 			//something is "broken", probably from an existing web interface that reconnected after restart
 			//force a full reload
 
-			foreach(StelAction* ac, actionMgr->getActionList())
+			for (const auto* ac : actionMgr->getActionList())
 			{
 				if(ac->isCheckable())
 				{
@@ -602,7 +713,7 @@ QJsonObject MainService::getActionChangesSinceID(int changeId)
 		{
 			//this is either the initial state (-2) or
 			//"broken" state again, force full reload
-			foreach(StelAction* ac, actionMgr->getActionList())
+			for (const auto* ac : actionMgr->getActionList())
 			{
 				if(ac->isCheckable())
 				{
@@ -648,9 +759,8 @@ QJsonObject MainService::getPropertyChangesSinceID(int changeId)
 			//this is either the initial state (-2) or
 			//something is "broken", probably from an existing web interface that reconnected after restart
 			//force a full reload
-			const StelPropertyMgr::StelPropertyMap& map = propMgr->getPropertyMap();
-			for(StelPropertyMgr::StelPropertyMap::const_iterator it = map.constBegin();
-			    it!=map.constEnd();++it)
+			const auto& map = propMgr->getPropertyMap();
+			for (auto it = map.constBegin(); it != map.constEnd(); ++it)
 			{
 				changes.insert(it.key(), QJsonValue::fromVariant((*it)->getValue()));
 			}
@@ -663,9 +773,8 @@ QJsonObject MainService::getPropertyChangesSinceID(int changeId)
 		{
 			//this is either the initial state (-2) or
 			//"broken" state again, force full reload
-			const StelPropertyMgr::StelPropertyMap& map = propMgr->getPropertyMap();
-			for(StelPropertyMgr::StelPropertyMap::const_iterator it = map.constBegin();
-			    it!=map.constEnd();++it)
+			const auto& map = propMgr->getPropertyMap();
+			for (auto it = map.constBegin(); it != map.constEnd(); ++it)
 			{
 				changes.insert(it.key(), QJsonValue::fromVariant((*it)->getValue()));
 			}

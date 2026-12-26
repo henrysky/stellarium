@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _SPORADICMETEOR_HPP_
-#define _SPORADICMETEOR_HPP_
+#ifndef SPORADICMETEOR_HPP
+#define SPORADICMETEOR_HPP
 
 #include "Meteor.hpp"
 
@@ -30,11 +30,11 @@ class SporadicMeteor : public Meteor
 public:
 	//! Create a SporadicMeteor object.
 	SporadicMeteor(const StelCore* core, const float& maxVel, const StelTextureSP& bolideTexture);
-	virtual ~SporadicMeteor();
+	~SporadicMeteor() override;
 
 private:
-	QList<ColorPair> getRandColor();
+	static QList<ColorPair> getRandColor();
 };
 
 
-#endif // _SPORADICMETEOR_HPP_
+#endif // SPORADICMETEOR_HPP

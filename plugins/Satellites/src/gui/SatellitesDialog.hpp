@@ -19,8 +19,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
  
-#ifndef _SATELLITESDIALOG_HPP_
-#define _SATELLITESDIALOG_HPP_
+#ifndef SATELLITESDIALOG_HPP
+#define SATELLITESDIALOG_HPP
 
 #include <QObject>
 #include <QModelIndex>
@@ -37,6 +37,8 @@ class QStandardItemModel;
 class QTimer;
 
 class SatellitesImportDialog;
+class SatellitesFilterDialog;
+class SatellitesCommDialog;
 class SatellitesListFilterModel;
 
 //! Main configuration window of the %Satellites plugin.
@@ -47,6 +49,7 @@ class SatellitesDialog : public StelDialog
 	Q_OBJECT
 
 public:
+#if(SATELLITES_PLUGIN_IRIDIUM == 1)
 	//! Defines the number and the order of the columns in the Iridium Flares table
 	//! @enum IridiumFlaresColumns
 	enum IridiumFlaresColumns {
@@ -57,16 +60,17 @@ public:
 		IridiumFlaresSatellite,	//! satellite name
 		IridiumFlaresCount	//! total number of columns
 	};
+#endif
 
 	SatellitesDialog();
-	~SatellitesDialog();
+	~SatellitesDialog() override;
 
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots
-	void createDialogContent();
+	void createDialogContent() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 private slots:
 	void jumpToSourcesTab();
@@ -81,22 +85,30 @@ private slots:
 	//! "@em the current" and "@em a selected" item - a selection can contain
 	//! multiple items.)
 	void updateSatelliteData();
+	void updateSatelliteAndSaveData();
+	void updateFilteredSatellitesList();
+	void selectFilteredSatellitesList();
 	void saveSatellites(void);
 	void showUpdateState(Satellites::UpdateState state);
-	void showUpdateCompleted(int updated, int total, int added, int missing);
+	void showUpdateCompleted(int updated, int total, int added, int missing, int removed);
+	void handleOrbitLinesGroup(bool state);
+	void handleUmbraGroup(bool state);
 	
 	//! @name Sources Tab 
 	//@{
 	void saveEditedSource();
+	void updateButtonsProperties();
 	void saveSourceList(void);
 	void deleteSourceRow(void);
 	void addSourceRow(void);
+	void editSourceRow(void);
 	//! Toggle between modes in the Sources list.
 	//! If automatic adding is enabled, items in the list become checkable.
 	void toggleCheckableSources();
 	//@}
 	
 	void restoreDefaults(void);
+	void restoreTleSources(void);
 	void saveSettings(void);
 	void addSatellites(const TleDataList& newSatellites);
 	void removeSatellites();
@@ -106,11 +118,29 @@ private slots:
 	void handleGroupChanges(QListWidgetItem* item);
 	//! Display, select and start tracking the double clicked satellite.
 	void trackSatellite(const QModelIndex & index);
-	void setOrbitParams(void);
 	void updateTLEs(void);
 
+#if(SATELLITES_PLUGIN_IRIDIUM == 1)
 	void predictIridiumFlares();
 	void selectCurrentIridiumFlare(const QModelIndex &modelIndex);
+	void savePredictedIridiumFlares();
+#endif
+
+	void searchSatellitesClear();
+
+	// change selection's color
+	void askSatMarkerColor();
+	void askSatOrbitColor();
+	void askSatInfoColor();
+
+	// change description text
+	void descriptionTextChanged();
+
+	void setRightSideToROMode();
+	void setRightSideToRWMode();
+
+	void enableMinMaxAltitude(bool state);
+	void enableMinMaxMagnitude(bool state);
 
 private:
 	//! @todo find out if this is really necessary... --BM
@@ -123,7 +153,8 @@ private:
 	//! Preserves the current item, if it's still in the new list.
 	void populateFilterMenu();
 	//! Populates the list of sources on the Sources tab.
-	void populateSourcesList();
+	void populateSourcesList();	
+	void populateInfo();	
 	//! Add the special "New group..." editable item to the group selector.
 	//! Unlike the other items, which can only be checked/unchecked, this one
 	//! can be edited. Saving the edit will add a new group with the specified
@@ -133,25 +164,40 @@ private:
 	//! Applies the changes in the group selector to the selected satellites.
 	void setGroups();
 
+#if(SATELLITES_PLUGIN_IRIDIUM == 1)
 	//! Update header names for Iridium flares table
 	void setIridiumFlaresHeaderNames();
 
 	//! Init header and list of Iridium flares
 	void initListIridiumFlares();
-	
+#endif
+
 	Ui_satellitesDialog* ui;
 	bool satelliteModified;
 	
 	QTimer* updateTimer;
 	
 	SatellitesImportDialog* importWindow;
+	SatellitesFilterDialog* filterWindow;
+	SatellitesCommDialog* commWindow;
 	
 	SatellitesListFilterModel* filterModel;
 	
 	//! Makes sure that newly added source lines are as checkable as the rest.
 	Qt::ItemDataRole checkStateRole;
+
+	QString delimiter;
+#if(SATELLITES_PLUGIN_IRIDIUM == 1)
+	QStringList iridiumFlaresHeader;
+#endif
+
+	// colorpickerbutton's color
+	QColor buttonMarkerColor, buttonOrbitColor, buttonInfoColor;
+
+	static const QString dash;
 };
 
+#if(SATELLITES_PLUGIN_IRIDIUM == 1)
 // Reimplements the QTreeWidgetItem class to fix the sorting bug
 class SatPIFTreeWidgetItem : public QTreeWidgetItem
 {
@@ -176,5 +222,6 @@ private:
 		}
 	}
 };
+#endif
 
-#endif // _SATELLITESDIALOG_HPP_
+#endif // SATELLITESDIALOG_HPP

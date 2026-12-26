@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef LOCATIONSEARCHSERVICE_HPP_
-#define LOCATIONSEARCHSERVICE_HPP_
+#ifndef LOCATIONSEARCHSERVICE_HPP
+#define LOCATIONSEARCHSERVICE_HPP
 
 #include "AbstractAPIService.hpp"
 #include "StelLocationMgr.hpp"
@@ -33,15 +33,15 @@ class LocationSearchService : public AbstractAPIService
 {
 	Q_OBJECT
 public:
-	LocationSearchService(QObject* parent = Q_NULLPTR);
+	LocationSearchService(QObject* parent = nullptr);
 
 	//! We work on a copy of the StelLocationMgr, to prevent hitches as the web user is typing
 	//! @returns true
-	virtual bool isThreadSafe() const Q_DECL_OVERRIDE { return true; }
-	virtual QLatin1String getPath() const Q_DECL_OVERRIDE { return QLatin1String("locationsearch"); }
+	bool isThreadSafe() const override { return true; }
+	QLatin1String getPath() const override { return QLatin1String("locationsearch"); }
 	//! @brief Implements the GET method.
 	//! @see \ref rcLocationSearchServiceGET
-	virtual void get(const QByteArray& operation,const APIParameters& parameters, APIServiceResponse& response) Q_DECL_OVERRIDE;
+	void get(const QByteArray& operation,const APIParameters& parameters, APIServiceResponse& response) override;
 private slots:
 	// connected to the main location manager in the main thread
 	void mainLocationManagerUpdated();

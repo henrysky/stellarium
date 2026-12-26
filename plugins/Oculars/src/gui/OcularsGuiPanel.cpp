@@ -19,6 +19,7 @@ Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 
 #include "Oculars.hpp"
 #include "OcularsGuiPanel.hpp"
+#include "SkyGui.hpp"
 #include "StelApp.hpp"
 #include "StelGui.hpp"
 #include "StelGuiItems.hpp"
@@ -29,11 +30,11 @@ Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 #include <QGraphicsLinearLayout>
 #include <QGraphicsPathItem>
 #include <QGraphicsProxyWidget>
+#include <QGraphicsDropShadowEffect>
 #include <QLabel>
 #include <QPainter>
 #include <QPen>
 #include <QPushButton>
-#include <QSignalMapper>
 #include <QWidget>
 
 OcularsGuiPanel::OcularsGuiPanel(Oculars* plugin,
@@ -44,33 +45,33 @@ OcularsGuiPanel::OcularsGuiPanel(Oculars* plugin,
 	parentWidget(parent),
 	borderPath(Q_NULLPTR)
 {
-	setMaximumSize(300, 400);
+	StelApp& stelApp = StelApp::getInstance();
+	QSettings* conf = stelApp.getSettings();
+	Q_ASSERT(conf);
+
 	setContentsMargins(0, 0, 0, 0);
-	//TODO: set font?
 
 	//First create the layout and populate it, then set it?
 	mainLayout = new QGraphicsLinearLayout(Qt::Vertical);
 
 	//Button bar
-	buttonBar = new QGraphicsWidget();
+	buttonBar = new QGraphicsWidget(this);
 	mainLayout->addItem(buttonBar);
 
-	StelApp& stelApp = StelApp::getInstance();
 	Q_ASSERT(ocularsPlugin->actionShowOcular);
 	buttonOcular = new StelButton(buttonBar,
 				      QPixmap(":/ocular/bt_ocular_on.png"),
 				      QPixmap(":/ocular/bt_ocular_off.png"),
-				      QPixmap(),
+				      QPixmap(":/graphicGui/miscGlow32x32.png"),
 				      ocularsPlugin->actionShowOcular,
 				      true); //No background
 	buttonOcular->setToolTip(ocularsPlugin->actionShowOcular->getText());
-	buttonOcular->setParentItem(buttonBar);
 
 	Q_ASSERT(ocularsPlugin->actionShowCrosshairs);
 	buttonCrosshairs = new StelButton(buttonBar,
 					  QPixmap(":/ocular/bt_crosshairs_on.png"),
 					  QPixmap(":/ocular/bt_crosshairs_off.png"),
-					  QPixmap(),
+					  QPixmap(":/graphicGui/miscGlow32x32.png"),
 					  ocularsPlugin->actionShowCrosshairs,
 					  true);
 	buttonCrosshairs->setToolTip(ocularsPlugin->actionShowCrosshairs->getText());
@@ -80,7 +81,7 @@ OcularsGuiPanel::OcularsGuiPanel(Oculars* plugin,
 	buttonCcd = new StelButton(buttonBar,
 				   QPixmap(":/ocular/bt_sensor_on.png"),
 				   QPixmap(":/ocular/bt_sensor_off.png"),
-				   QPixmap(),
+				   QPixmap(":/graphicGui/miscGlow32x32.png"),
 				   ocularsPlugin->actionShowSensor,
 				   true);
 	buttonCcd->setToolTip(ocularsPlugin->actionShowSensor->getText());
@@ -89,7 +90,7 @@ OcularsGuiPanel::OcularsGuiPanel(Oculars* plugin,
 	buttonTelrad = new StelButton(buttonBar,
 				      QPixmap(":/ocular/bt_telrad_on.png"),
 				      QPixmap(":/ocular/bt_telrad_off.png"),
-				      QPixmap(),
+				      QPixmap(":/graphicGui/miscGlow32x32.png"),
 				      ocularsPlugin->actionShowTelrad,
 				      true);
 	buttonTelrad->setToolTip(ocularsPlugin->actionShowTelrad->getText());
@@ -98,349 +99,189 @@ OcularsGuiPanel::OcularsGuiPanel(Oculars* plugin,
 	buttonConfiguration = new StelButton(buttonBar,
 					     QPixmap(":/ocular/bt_settings_on.png"),
 					     QPixmap(":/ocular/bt_settings_off.png"),
-					     QPixmap(),
+					     QPixmap(":/graphicGui/miscGlow32x32.png"),
 					     ocularsPlugin->actionConfiguration,
 					     true);
 	buttonConfiguration->setToolTip(ocularsPlugin->actionConfiguration->getText());
 
-	qreal buttonHeight = buttonOcular->boundingRect().height();
-	buttonBar->setMinimumHeight(buttonHeight);
-	buttonBar->setMaximumHeight(buttonHeight);
-
 	setLayout(mainLayout);
 
 	//Widgets with control and information fields
+
+	// We can use a DropShadowEffect for enhanced visibility. Note that we cannot re-use it, so each panel needs to get its own copy.
+	// The blur radius is different to test varying radii.
+	// It would be fine to blur the background, but Qt has no way for this. Even an underlying QGraphicsWidget with QGraphicsBlurEffect does not blur the background.
+	// Currently this seems to work, but the arrow buttons still become bright on mouse-over, and won't revert to become darker again.
+	static const bool shadowBackground = conf->value("gui/flag_info_shadow", false).toBool();
+
 	ocularControls = new QGraphicsWidget(this);
-	ocularControls->setParentItem(this);
 	ocularControls->setVisible(false);
+	if (shadowBackground)
+	{
+		qDebug() <<  "Oculars: Add a drop shadow for better visibility";
+		QGraphicsDropShadowEffect *effect = new QGraphicsDropShadowEffect(ocularControls);
+		effect->setBlurRadius(6);
+		effect->setColor(QColor(0, 0, 0));
+		effect->setOffset(0,0);
+		ocularControls->setGraphicsEffect(effect);
+	}
+
 	lensControls = new QGraphicsWidget(this);
-	lensControls->setParentItem(this);
 	lensControls->setVisible(false);
+	if (shadowBackground)
+	{
+		QGraphicsDropShadowEffect *effect = new QGraphicsDropShadowEffect(lensControls);
+		effect->setBlurRadius(6);
+		effect->setColor(QColor(0, 0, 0));
+		effect->setOffset(0,0);
+		lensControls->setGraphicsEffect(effect);
+	}
+
 	ccdControls = new QGraphicsWidget(this);
-	ccdControls->setParentItem(this);
 	ccdControls->setVisible(false);
+	if (shadowBackground)
+	{
+		QGraphicsDropShadowEffect *effect = new QGraphicsDropShadowEffect(ccdControls);
+		effect->setBlurRadius(6);
+		effect->setColor(QColor(0, 0, 0));
+		effect->setOffset(0,0);
+		ccdControls->setGraphicsEffect(effect);
+	}
+
 	telescopeControls = new QGraphicsWidget(this);
-	telescopeControls->setParentItem(this);
 	telescopeControls->setVisible(false);
+	if (shadowBackground)
+	{
+		QGraphicsDropShadowEffect *effect = new QGraphicsDropShadowEffect(telescopeControls);
+		effect->setBlurRadius(6);
+		effect->setColor(QColor(0, 0, 0));
+		effect->setOffset(0,0);
+		telescopeControls->setGraphicsEffect(effect);
+	}
 
 	fieldOcularName = new QGraphicsTextItem(ocularControls);
 	fieldOcularFl = new QGraphicsTextItem(ocularControls);
 	fieldOcularAfov = new QGraphicsTextItem(ocularControls);
 	fieldCcdName = new QGraphicsTextItem(ccdControls);
 	fieldCcdDimensions = new QGraphicsTextItem(ccdControls);
+	fieldCcdBinning = new QGraphicsTextItem(ccdControls);
 	fieldCcdHScale = new QGraphicsTextItem(ccdControls);
 	fieldCcdVScale = new QGraphicsTextItem(ccdControls);
 	fieldCcdRotation = new QGraphicsTextItem(ccdControls);
+	fieldPrismRotation = new QGraphicsTextItem(ccdControls);
 	fieldTelescopeName = new QGraphicsTextItem(telescopeControls);
 	fieldMagnification = new QGraphicsTextItem(telescopeControls);
 	fieldExitPupil = new QGraphicsTextItem(telescopeControls);
+	fieldTwilightFactor = new QGraphicsTextItem(telescopeControls);
+	fieldRelativeBrightness = new QGraphicsTextItem(telescopeControls);
+	fieldAdlerIndex = new QGraphicsTextItem(telescopeControls);
+	fieldBishopIndex = new QGraphicsTextItem(telescopeControls);
 	fieldFov = new QGraphicsTextItem(telescopeControls);
+	fieldRayleighCriterion = new QGraphicsTextItem(telescopeControls);
+	fieldDawesCriterion = new QGraphicsTextItem(telescopeControls);
+	fieldAbbeyCriterion = new QGraphicsTextItem(telescopeControls);
+	fieldSparrowCriterion = new QGraphicsTextItem(telescopeControls);
+	fieldVisualResolution = new QGraphicsTextItem(telescopeControls);
+	fieldLimitMagnitude = new QGraphicsTextItem(telescopeControls);
 
 	fieldLensName = new QGraphicsTextItem(lensControls);
 	fieldLensMultipler = new QGraphicsTextItem(lensControls);
 
 	QFont newFont = font();
-	// Font size is 12
-	newFont.setPixelSize(StelApp::getInstance().getBaseFontSize()-1);
+	newFont.setPixelSize(plugin->getGuiPanelFontSize());
 	setControlsFont(newFont);
-	//setControlsColor(QColor::fromRgbF(0.9, 0.91, 0.95, 0.9));
 
-	//Traditional field width from Ocular ;)
-	QFontMetrics fm(fieldOcularName->font());
-	int maxWidth = fm.width(QString("MMMMMMMMMMMMMMMMMMM"));
-	int lineHeight = fm.height();
-
-	fieldOcularName->setTextWidth(maxWidth);
-	fieldOcularFl->setTextWidth(maxWidth);
-	fieldOcularAfov->setTextWidth(maxWidth);
-	fieldCcdName->setTextWidth(maxWidth);
-	fieldCcdDimensions->setTextWidth(maxWidth);
-	fieldCcdHScale->setTextWidth(maxWidth);
-	fieldCcdVScale->setTextWidth(maxWidth);
-	fieldCcdRotation->setTextWidth(maxWidth);
-	fieldTelescopeName->setTextWidth(maxWidth);
-	fieldMagnification->setTextWidth(maxWidth);
-	fieldExitPupil->setTextWidth(maxWidth);
-	fieldFov->setTextWidth(maxWidth);
-
-	fieldLensName->setTextWidth(maxWidth);
-	fieldLensMultipler->setTextWidth(maxWidth);
-
-	float scale = lineHeight*1.5; // TODO: change hardcoded 1.5 to editable value of scaling coefficient
+	// Retrieve value from setting directly, because at this stage the plugin has not parsed it yet.
+	float scv = plugin->getSettings()->value("arrow_scale", 150.f).toFloat();
+	const int scale=static_cast<int>(0.14f * scv);
+	// TODO: change this load-once to interactively editable value of scaling coefficient
 	QPixmap pa(":/graphicGui/btTimeRewind-on.png");
-	QPixmap prevArrow = pa.scaledToHeight(scale, Qt::SmoothTransformation);
+	QPixmap prevArrow = pa.scaledToHeight(scale * StelButton::getInputPixmapsDevicePixelRatio(), Qt::SmoothTransformation);
 	QPixmap paOff(":/graphicGui/btTimeRewind-off.png");
-	QPixmap prevArrowOff = paOff.scaledToHeight(scale, Qt::SmoothTransformation);
+	QPixmap prevArrowOff = paOff.scaledToHeight(scale * StelButton::getInputPixmapsDevicePixelRatio(), Qt::SmoothTransformation);
 	QPixmap na(":/graphicGui/btTimeForward-on.png");
-	QPixmap nextArrow = na.scaledToHeight(scale, Qt::SmoothTransformation);
+	QPixmap nextArrow = na.scaledToHeight(scale * StelButton::getInputPixmapsDevicePixelRatio(), Qt::SmoothTransformation);
 	QPixmap naOff(":/graphicGui/btTimeForward-off.png");
-	QPixmap nextArrowOff = naOff.scaledToHeight(scale, Qt::SmoothTransformation);
+	QPixmap nextArrowOff = naOff.scaledToHeight(scale * StelButton::getInputPixmapsDevicePixelRatio(), Qt::SmoothTransformation);
 
-	StelActionMgr* actionMgr = StelApp::getInstance().getStelActionManager();
-	QString ocularsGroup = N_("Oculars"); // Possible group name: Oculars on-screen control panel
-	actionMgr->addAction("actionToggle_Oculars_Previous_Ocular", ocularsGroup, N_("Previous ocular"), this, "updateOcularControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Next_Ocular", ocularsGroup, N_("Next ocular"), this, "updateOcularControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Previous_Lens", ocularsGroup, N_("Previous lens"), this, "updateLensControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Next_Lens", ocularsGroup, N_("Next lens"), this, "updateLensControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Previous_CCD", ocularsGroup, N_("Previous CCD frame"), this, "updateCcdControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Next_CCD", ocularsGroup, N_("Next CCD frame"), this, "updateCcdControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Previous_Telescope", ocularsGroup, N_("Previous telescope"), this, "updateTelescopeControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Next_Telescope", ocularsGroup, N_("Next telescope"), this, "updateTelescopeControls()", "", "");
+	prevOcularButton = new StelButton(ocularControls, prevArrow, prevArrowOff, QPixmap(), "actionShow_Ocular_Decrement");
+	prevOcularButton->setToolTip(q_("Select previous eyepiece"));
+	nextOcularButton = new StelButton(ocularControls, nextArrow, nextArrowOff, QPixmap(), "actionShow_Ocular_Increment");
+	nextOcularButton->setToolTip(q_("Select next eyepiece"));
+	prevLensButton = new StelButton(lensControls, prevArrow, prevArrowOff, QPixmap(), "actionShow_Lens_Decrement");
+	prevLensButton->setToolTip(q_("Select previous lens"));
+	nextLensButton = new StelButton(lensControls, nextArrow, nextArrowOff, QPixmap(), "actionShow_Lens_Increment");
+	nextLensButton->setToolTip(q_("Select next lens"));
+	prevCcdButton = new StelButton(ccdControls, prevArrow, prevArrowOff, QPixmap(), "actionShow_CCD_Decrement");
+	prevCcdButton->setToolTip(q_("Select previous CCD frame"));
+	nextCcdButton = new StelButton(ccdControls, nextArrow, nextArrowOff, QPixmap(), "actionShow_CCD_Increment");
+	nextCcdButton->setToolTip(q_("Select next CCD frame"));
+	prevTelescopeButton = new StelButton(telescopeControls, prevArrow, prevArrowOff, QPixmap(), "actionShow_Telescope_Decrement");
+	prevTelescopeButton->setToolTip(q_("Select previous telescope"));
+	nextTelescopeButton = new StelButton(telescopeControls, nextArrow, nextArrowOff, QPixmap(), "actionShow_Telescope_Increment");
+	nextTelescopeButton->setToolTip(q_("Select next telescope"));
 
-	actionMgr->addAction("actionToggle_Oculars_Rotate_Frame_Reset", ocularsGroup, N_("Reset the sensor frame rotation"), this, "updateCcdControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Rotate_Frame_15_Counterclockwise", ocularsGroup, N_("Rotate the sensor frame 15 degrees counterclockwise"), this, "updateCcdControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Rotate_Frame_5_Counterclockwise", ocularsGroup, N_("Rotate the sensor frame 5 degrees counterclockwise"), this, "updateCcdControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Rotate_Frame_1_Counterclockwise", ocularsGroup, N_("Rotate the sensor frame 1 degree counterclockwise"), this, "updateCcdControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Rotate_Frame_15_Clockwise", ocularsGroup, N_("Rotate the sensor frame 15 degrees clockwise"), this, "updateCcdControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Rotate_Frame_5_Clockwise", ocularsGroup, N_("Rotate the sensor frame 5 degrees clockwise"), this, "updateCcdControls()", "", "");
-	actionMgr->addAction("actionToggle_Oculars_Rotate_Frame_1_Clockwise", ocularsGroup, N_("Rotate the sensor frame 1 degree clockwise"), this, "updateCcdControls()", "", "");
+	updateRotationButtons();
 
-	prevOcularButton = new StelButton(ocularControls,
-					  prevArrow,
-					  prevArrowOff,
-					  QPixmap(),
-					  "actionToggle_Oculars_Previous_Ocular");
-	prevOcularButton->setToolTip(q_("Previous ocular"));
-	nextOcularButton = new StelButton(ocularControls,
-					  nextArrow,
-					  nextArrowOff,
-					  QPixmap(),
-					  "actionToggle_Oculars_Next_Ocular");
-	nextOcularButton->setToolTip(q_("Next ocular"));
-	prevLensButton = new StelButton(lensControls,
-					prevArrow,
-					prevArrowOff,
-					QPixmap(),
-					"actionToggle_Oculars_Previous_Lens");
-	prevLensButton->setToolTip(q_("Previous lens"));
-	nextLensButton = new StelButton(lensControls,
-					nextArrow,
-					nextArrowOff,
-					QPixmap(),
-					"actionToggle_Oculars_Next_Lens");
-	nextLensButton->setToolTip(q_("Next lens"));
-	prevCcdButton = new StelButton(ccdControls,
-				       prevArrow,
-				       prevArrowOff,
-				       QPixmap(),
-				       "actionToggle_Oculars_Previous_CCD");
-	prevCcdButton->setToolTip(q_("Previous CCD frame"));
-	nextCcdButton = new StelButton(ccdControls,
-				       nextArrow,
-				       nextArrowOff,
-				       QPixmap(),
-				       "actionToggle_Oculars_Next_CCD");
-	nextCcdButton->setToolTip(q_("Next CCD frame"));
-	prevTelescopeButton = new StelButton(telescopeControls,
-					     prevArrow,
-					     prevArrowOff,
-					     QPixmap(),
-					     "actionToggle_Oculars_Previous_Telescope");
-	prevTelescopeButton->setToolTip(q_("Previous telescope"));
-	nextTelescopeButton = new StelButton(telescopeControls,
-					     nextArrow,
-					     nextArrowOff,
-					     QPixmap(),
-					     "actionToggle_Oculars_Next_Telescope");
-	nextTelescopeButton->setToolTip(q_("Next telescope"));
-
-	connect(nextOcularButton, SIGNAL(triggered()),
-		ocularsPlugin, SLOT(incrementOcularIndex()));
-	connect(nextCcdButton, SIGNAL(triggered()),
-		ocularsPlugin, SLOT(incrementCCDIndex()));
-	connect(nextTelescopeButton, SIGNAL(triggered()),
-		ocularsPlugin, SLOT(incrementTelescopeIndex()));
-	connect(prevOcularButton, SIGNAL(triggered()),
-		ocularsPlugin, SLOT(decrementOcularIndex()));
-	connect(prevCcdButton, SIGNAL(triggered()),
-		ocularsPlugin, SLOT(decrementCCDIndex()));
-	connect(prevTelescopeButton, SIGNAL(triggered()),
-		ocularsPlugin, SLOT(decrementTelescopeIndex()));
-	connect(nextLensButton, SIGNAL(triggered()),
-		ocularsPlugin, SLOT(incrementLensIndex()));
-	connect(prevLensButton, SIGNAL(triggered()),
-		ocularsPlugin, SLOT(decrementLensIndex()));
-
-	QColor cOn(255, 255, 255);
-	QColor cOff(102, 102, 102);
-	QColor cHover(162, 162, 162);
-	QString degrees = QString("-15%1").arg(QChar(0x00B0));
-	int degreesW = fm.width(degrees);
-	QPixmap pOn = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOn);
-	QPixmap pOff = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOff);
-	QPixmap pHover = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cHover);
-	rotateCcdMinus15Button = new StelButton(ccdControls,
-						pOn,
-						pOff,
-						pHover,
-						"actionToggle_Oculars_Rotate_Frame_15_Counterclockwise",
-						true);
-	rotateCcdMinus15Button->setToolTip(q_("Rotate the sensor frame 15 degrees counterclockwise"));
-
-	degrees = QString("-5%1").arg(QChar(0x00B0));
-	degreesW = fm.width(degrees);
-	pOn = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOn);
-	pOff = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOff);
-	pHover = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cHover);
-	rotateCcdMinus5Button = new StelButton(ccdControls,
-					       pOn,
-					       pOff,
-					       pHover,
-					       "actionToggle_Oculars_Rotate_Frame_5_Counterclockwise",
-					       true);
-	rotateCcdMinus5Button->setToolTip(q_("Rotate the sensor frame 5 degrees counterclockwise"));
-
-	degrees = QString("-1%1").arg(QChar(0x00B0));
-	degreesW = fm.width(degrees);
-	pOn = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOn);
-	pOff = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOff);
-	pHover = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cHover);
-	rotateCcdMinus1Button = new StelButton(ccdControls,
-					       pOn,
-					       pOff,
-					       pHover,
-					       "actionToggle_Oculars_Rotate_Frame_1_Counterclockwise",
-					       true);
-	rotateCcdMinus1Button->setToolTip(q_("Rotate the sensor frame 1 degree counterclockwise"));
-
-	degrees = QString("0%1").arg(QChar(0x00B0));
-	degreesW = fm.width(degrees);
-	pOn = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOn);
-	pOff = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOff);
-	pHover = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cHover);
-	resetCcdRotationButton = new StelButton(ccdControls,
-						pOn,
-						pOff,
-						pHover,
-						"actionToggle_Oculars_Rotate_Frame_Reset",
-						true);
-	resetCcdRotationButton->setToolTip(q_("Reset the sensor frame rotation"));
-
-	degrees = QString("+1%1").arg(QChar(0x00B0));
-	degreesW = fm.width(degrees);
-	pOn = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOn);
-	pOff = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOff);
-	pHover = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cHover);
-	rotateCcdPlus1Button = new StelButton(ccdControls,
-					      pOn,
-					      pOff,
-					      pHover,
-					      "actionToggle_Oculars_Rotate_Frame_1_Clockwise",
-					      true);
-	rotateCcdPlus1Button->setToolTip(q_("Rotate the sensor frame 1 degree clockwise"));
-
-	degrees = QString("+5%1").arg(QChar(0x00B0));
-	degreesW = fm.width(degrees);
-	pOn = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOn);
-	pOff = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOff);
-	pHover = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cHover);
-	rotateCcdPlus5Button = new StelButton(ccdControls,
-					      pOn,
-					      pOff,
-					      pHover,
-					      "actionToggle_Oculars_Rotate_Frame_5_Clockwise",
-					      true);
-	rotateCcdPlus5Button->setToolTip(q_("Rotate the sensor frame 5 degrees clockwise"));
-
-	degrees = QString("+15%1").arg(QChar(0x00B0));
-	degreesW = fm.width(degrees);
-	pOn = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOn);
-	pOff = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cOff);
-	pHover = createPixmapFromText(degrees, degreesW, lineHeight, newFont, cHover);
-	rotateCcdPlus15Button = new StelButton(ccdControls,
-					       pOn,
-					       pOff,
-					       pHover,
-					       "actionToggle_Oculars_Rotate_Frame_15_Clockwise",
-					       true);
-	rotateCcdPlus15Button->setToolTip(q_("Rotate the sensor frame 15 degrees clockwise"));
-
-	QSignalMapper* sm = ocularsPlugin->ccdRotationSignalMapper;
-	sm->setMapping(rotateCcdMinus15Button, QString("-15"));
-	sm->setMapping(rotateCcdMinus5Button, QString("-5"));
-	sm->setMapping(rotateCcdMinus1Button, QString("-1"));
-	sm->setMapping(rotateCcdPlus1Button, QString("1"));
-	sm->setMapping(rotateCcdPlus5Button, QString("5"));
-	sm->setMapping(rotateCcdPlus15Button, QString("15"));
-
-	connect(rotateCcdMinus15Button, SIGNAL(triggered()),
-		sm, SLOT(map()));
-	connect(rotateCcdMinus5Button, SIGNAL(triggered()),
-		sm, SLOT(map()));
-	connect(rotateCcdMinus1Button, SIGNAL(triggered()),
-		sm, SLOT(map()));
-	connect(rotateCcdPlus1Button, SIGNAL(triggered()),
-		sm, SLOT(map()));
-	connect(rotateCcdPlus5Button, SIGNAL(triggered()),
-		sm, SLOT(map()));
-	connect(rotateCcdPlus15Button, SIGNAL(triggered()),
-		sm, SLOT(map()));
-	connect(resetCcdRotationButton, SIGNAL(triggered()),
-		ocularsPlugin, SLOT(ccdRotationReset()));
-
-	connect(rotateCcdMinus15Button, SIGNAL(triggered()),
-		this, SLOT(updateCcdControls()));
-	connect(rotateCcdMinus5Button, SIGNAL(triggered()),
-		this, SLOT(updateCcdControls()));
-	connect(rotateCcdMinus1Button, SIGNAL(triggered()),
-		this, SLOT(updateCcdControls()));
-	connect(rotateCcdPlus1Button, SIGNAL(triggered()),
-		this, SLOT(updateCcdControls()));
-	connect(rotateCcdPlus5Button, SIGNAL(triggered()),
-		this, SLOT(updateCcdControls()));
-	connect(rotateCcdPlus15Button, SIGNAL(triggered()),
-		this, SLOT(updateCcdControls()));
-	connect(resetCcdRotationButton, SIGNAL(triggered()),
-		this, SLOT(updateCcdControls()));
-
-
-	//Set the layout and update the size
-	qreal width = 2*prevOcularButton->boundingRect().width() + maxWidth;
-	qreal left, right, top, bottom;
-	mainLayout->getContentsMargins(&left, &top, &right, &bottom);
-	ocularControls->setMaximumWidth(width);
-	ccdControls->setMaximumWidth(width);
-	telescopeControls->setMaximumWidth(width);
-	lensControls->setMaximumWidth(width);
-	resize(width + left + right, 10);
-	buttonBar->resize(width, size().height());
-	updateMainButtonsPositions();
-
-
-	//Border/background for the widget
-	borderPath = new QGraphicsPathItem();
+	borderPath = new QGraphicsPathItem(parentWidget);
 	borderPath->setZValue(100);
-	QBrush borderBrush(QColor::fromRgbF(0.22, 0.22, 0.23, 0.2));
-	borderPath->setBrush(borderBrush);
-	QPen borderPen = QPen(QColor::fromRgbF(0.7,0.7,0.7,0.5));
-	borderPen.setWidthF(1.);
-	borderPath->setPen(borderPen);
-	borderPath->setParentItem(parentWidget);
+
+	updateLayout();
 
 	updatePosition();
-	connect (parentWidget, SIGNAL(geometryChanged()),
-		 this, SLOT(updatePosition()));
+	connect(parentWidget, &QGraphicsWidget::geometryChanged, this, &OcularsGuiPanel::updatePosition);
 
 	//Connecting other slots
-	connect(ocularsPlugin, SIGNAL(selectedOcularChanged()),
-		this, SLOT(updateOcularControls()));
-	connect(ocularsPlugin, SIGNAL(selectedCCDChanged()),
-		this, SLOT(updateCcdControls()));
-	connect(ocularsPlugin, SIGNAL(selectedTelescopeChanged()),
-		this, SLOT(updateTelescopeControls()));
-	connect(ocularsPlugin, SIGNAL(selectedLensChanged()),
-		this, SLOT(updateTelescopeControls()));
+	connect(ocularsPlugin, &Oculars::selectedOcularChanged, this, &OcularsGuiPanel::updateOcularControls);
+	connect(ocularsPlugin, &Oculars::selectedCCDChanged, this, &OcularsGuiPanel::updateCcdControls);
+	connect(ocularsPlugin, &Oculars::selectedTelescopeChanged, this, &OcularsGuiPanel::updateTelescopeControls);
+	connect(ocularsPlugin, &Oculars::selectedLensChanged, this, &OcularsGuiPanel::updateTelescopeControls);
+	connect(ocularsPlugin, &Oculars::selectedCCDRotationAngleChanged, this, &OcularsGuiPanel::updateCcdControls);
+	connect(ocularsPlugin, &Oculars::selectedCCDPrismPositionAngleChanged, this,
+	        &OcularsGuiPanel::updateCcdControls);
 
 	//Night mode
-	connect(&stelApp, SIGNAL(colorSchemeChanged(const QString&)),
-		this, SLOT(setColorScheme(const QString&)));
+	connect(&stelApp, &StelApp::colorSchemeChanged, this, &OcularsGuiPanel::setColorScheme);
 	setColorScheme(stelApp.getCurrentStelStyle());
+
+	StelGui *gui=dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
+	connect(gui, &StelGui::toolbarCornerChanged, this, &OcularsGuiPanel::updatePosition);
 }
 
 OcularsGuiPanel::~OcularsGuiPanel()
 {
 	if (borderPath)
 		delete borderPath;
+
+	delete buttonCrosshairs; buttonCrosshairs = Q_NULLPTR;
+	delete buttonCcd; buttonCcd = Q_NULLPTR;
+	delete buttonTelrad;	buttonTelrad = Q_NULLPTR;
+	delete buttonConfiguration; buttonConfiguration = Q_NULLPTR;
+	delete fieldOcularFl; fieldOcularFl = Q_NULLPTR;
+	delete fieldOcularAfov; fieldOcularAfov = Q_NULLPTR;
+	delete fieldCcdName; fieldCcdName = Q_NULLPTR;
+	delete fieldCcdDimensions; fieldCcdDimensions = Q_NULLPTR;
+	delete fieldCcdBinning; fieldCcdBinning = Q_NULLPTR;
+	delete fieldCcdHScale; fieldCcdHScale = Q_NULLPTR;
+	delete fieldCcdVScale; fieldCcdVScale = Q_NULLPTR;
+	delete fieldCcdRotation; fieldCcdRotation = Q_NULLPTR;
+	delete fieldPrismRotation; fieldPrismRotation = Q_NULLPTR;
+	delete fieldTelescopeName; fieldTelescopeName = Q_NULLPTR;
+	delete fieldMagnification; fieldMagnification = Q_NULLPTR;
+	delete fieldExitPupil; fieldExitPupil = Q_NULLPTR;	
+	delete fieldTwilightFactor; fieldTwilightFactor = Q_NULLPTR;	
+	delete fieldRelativeBrightness; fieldRelativeBrightness = Q_NULLPTR;
+	delete fieldAdlerIndex; fieldAdlerIndex = Q_NULLPTR;
+	delete fieldBishopIndex; fieldBishopIndex = Q_NULLPTR;
+	delete fieldFov; fieldFov = Q_NULLPTR;
+	delete fieldRayleighCriterion; fieldRayleighCriterion = Q_NULLPTR;
+	delete fieldDawesCriterion; fieldDawesCriterion = Q_NULLPTR;
+	delete fieldAbbeyCriterion; fieldAbbeyCriterion = Q_NULLPTR;
+	delete fieldSparrowCriterion; fieldSparrowCriterion = Q_NULLPTR;
+	delete fieldVisualResolution; fieldVisualResolution = Q_NULLPTR;
+	delete fieldLimitMagnitude; fieldLimitMagnitude = Q_NULLPTR;
+	delete fieldLensName; fieldLensName = Q_NULLPTR;
+	delete fieldLensMultipler; fieldLensMultipler = Q_NULLPTR;
 }
 
 void OcularsGuiPanel::showOcularGui()
@@ -476,6 +317,7 @@ void OcularsGuiPanel::foldGui()
 
 void OcularsGuiPanel::updatePosition()
 {
+	const double cornerRadius = 12.0;
 	updateGeometry();
 	/*qDebug() << "Widget:" << size()
 		<< "Buttonbar:" << buttonBar->size()
@@ -485,13 +327,28 @@ void OcularsGuiPanel::updatePosition()
 		<< "Layout" << mainLayout->geometry();*/
 	qreal xPos = parentWidget->size().width() - size().width();
 	qreal yPos = 0;
+	const int buttonBarCorner=StelApp::getInstance().getStelPropertyManager()
+		->getStelPropertyValue("StelGui.toolbarCorner").toInt(); // (0=BL, 1=BR, 2=TL, 3=TR)
+	if (buttonBarCorner == 2)
+	{
+		SkyGui* skyGui = static_cast<SkyGui*>(parentWidget);
+		// Only push the panel below the toolbar if it would otherwise overlap it horizontally.
+		const QRectF barRect = skyGui->getBottomBarRect();
+		if (xPos < barRect.right() && (xPos + size().width()) > barRect.left())
+			yPos += (cornerRadius + skyGui->getBottomBarHeight());
+	}
+	else if (buttonBarCorner == 3)
+	{
+		SkyGui* skyGui = static_cast<SkyGui*>(parentWidget);
+		xPos -= (cornerRadius + skyGui->getLeftBarWidth());
+		yPos += (cornerRadius + skyGui->getBottomBarHeight());
+	}
 	setPos(xPos, yPos);
 
 	//Update border/shading
 	QPainterPath newBorderPath;
-	double cornerRadius = 12.0;
-	QPointF verticalBorderStart = geometry().topLeft();
-	QPointF horizontalBorderEnd = geometry().bottomRight();
+	QPointF verticalBorderStart = geometry().topLeft() + QPointF(-0.5,0.5);
+	QPointF horizontalBorderEnd = geometry().bottomRight() + QPointF(-0.5,0.5);
 	QPointF cornerArcStart(verticalBorderStart.x(),
 			       horizontalBorderEnd.y() - cornerRadius);
 	newBorderPath.moveTo(verticalBorderStart);
@@ -499,6 +356,7 @@ void OcularsGuiPanel::updatePosition()
 	newBorderPath.arcTo(cornerArcStart.x(), cornerArcStart.y(), cornerRadius, cornerRadius, 180, 90);
 	newBorderPath.lineTo(horizontalBorderEnd);
 	newBorderPath.lineTo(horizontalBorderEnd.x(), verticalBorderStart.y());
+	newBorderPath.closeSubpath();
 	borderPath->setPath(newBorderPath);
 }
 
@@ -512,13 +370,16 @@ void OcularsGuiPanel::updateOcularControls()
 	Q_ASSERT(ocular);
 	QString name = ocular->name();
 	QString fullName;
+	QString ocularI18n = q_("Ocular");
+	if (ocular->isBinoculars())
+		ocularI18n = q_("Binocular");
 	if (name.isEmpty())
 	{
-		fullName = QString(q_("Ocular #%1")).arg(index);
+		fullName = QString("%1 #%2").arg(ocularI18n).arg(index);
 	}
 	else
 	{
-		fullName = QString(q_("Ocular #%1: %2")).arg(index).arg(name);
+		fullName = QString("%1 #%2: %3").arg(ocularI18n).arg(index).arg(name);
 	}
 	fieldOcularName->setPlainText(fullName);
 
@@ -546,7 +407,7 @@ void OcularsGuiPanel::updateOcularControls()
 	posY += fieldOcularName->boundingRect().height();
 	widgetHeight += fieldOcularName->boundingRect().height();
 
-
+	buttonCrosshairs->setEnabled(!ocular->hasPermanentCrosshair());
 	if (ocular->isBinoculars())
 	{
 		fieldOcularFl->setVisible(false);
@@ -561,7 +422,7 @@ void OcularsGuiPanel::updateOcularControls()
 		posY += fieldOcularFl->boundingRect().height();
 		widgetHeight += fieldOcularFl->boundingRect().height();
 
-		QString apparentFovString = QString::number(ocular->appearentFOV(), 'f', 2);
+		QString apparentFovString = QString::number(ocular->apparentFOV(), 'f', 2);
 		apparentFovString.append(QChar(0x00B0));// Degree sign
 		QString apparentFovLabel = QString(q_("Ocular aFOV: %1"))
 				.arg(apparentFovString);
@@ -576,7 +437,7 @@ void OcularsGuiPanel::updateOcularControls()
 
 	ocularControls->setMinimumSize(widgetWidth, widgetHeight);
 	ocularControls->resize(widgetWidth, widgetHeight);
-	setOcularControlsVisible(true);
+	setOcularControlsVisible(ocularsPlugin->getEnableOcular());
 
 	updateTelescopeControls();//Contains a call to updatePosition()
 }
@@ -610,7 +471,7 @@ void OcularsGuiPanel::updateLensControls()
 	fieldLensName->setPlainText(fullName);
 	fieldLensMultipler->setPlainText(multiplerString);
 	fieldOcularFl->setToolTip(q_("Focal length of eyepiece"));
-	
+
 	qreal posX = 0.;
 	qreal posY = 0.;
 	qreal widgetWidth = 0.;
@@ -642,10 +503,15 @@ void OcularsGuiPanel::updateLensControls()
 
 	int oindex = ocularsPlugin->selectedOcularIndex;
 	Ocular* ocular = ocularsPlugin->oculars[oindex];
-	if (ocular->isBinoculars())
-		setLensControlsVisible(false);
+	if (ocularsPlugin->getEnableCCD() || ocularsPlugin->getEnableOcular())
+	{
+		if (ocular->isBinoculars() && ocularsPlugin->getEnableOcular()) // Hide the lens info for binoculars in eyepiece mode only
+			setLensControlsVisible(false);
+		else
+			setLensControlsVisible(true);
+	}
 	else
-		setLensControlsVisible(true);
+		setLensControlsVisible(false);
 }
 
 void OcularsGuiPanel::updateCcdControls()
@@ -654,8 +520,12 @@ void OcularsGuiPanel::updateCcdControls()
 
 	//Get the name
 	int index = ocularsPlugin->selectedCCDIndex;
-	CCD* ccd = ocularsPlugin->ccds[index];
+	CCD* ccd = ocularsPlugin->ccds[index];	
 	Q_ASSERT(ccd);
+	if (ccd->chipRotAngle()!=ocularsPlugin->getSelectedCCDRotationAngle())
+		ocularsPlugin->setSelectedCCDRotationAngle(ccd->chipRotAngle());
+	if (ccd->prismPosAngle()!=ocularsPlugin->getSelectedCCDPrismPositionAngle())
+		ocularsPlugin->setSelectedCCDPrismPositionAngle(ccd->prismPosAngle());
 	QString name = ccd->name();
 	QString fullName;
 	if (name.isEmpty())
@@ -705,20 +575,25 @@ void OcularsGuiPanel::updateCcdControls()
 	fieldCcdDimensions->setToolTip(q_("Dimensions field of view"));
 	fieldCcdDimensions->setPos(posX, posY);
 	posY += fieldCcdDimensions->boundingRect().height();
-	widgetHeight += fieldCcdDimensions->boundingRect().height();
-	//TRANSLATORS: Unit of measure for scale - arcseconds per pixel
+	widgetHeight += fieldCcdDimensions->boundingRect().height();	
+	QString binningLabel = QString("%1: %2 %4 %3").arg(q_("Binning")).arg(ccd->binningX()).arg(ccd->binningY()).arg(QChar(0x00D7));
+	fieldCcdBinning->setPlainText(binningLabel);
+	fieldCcdBinning->setPos(posX, posY);
+	posY += fieldCcdBinning->boundingRect().height();
+	widgetHeight += fieldCcdBinning->boundingRect().height();
+	//TRANSLATORS: Unit of measure for scale - arc-seconds per pixel
 	QString unit = q_("\"/px");
-	fieldCcdHScale->setPlainText(QString("%1: %2%3").arg(q_("X scale"), QString::number(fovX*3600*ccd->binningX()/ccd->resolutionX(), 'f', 4), unit));
+	fieldCcdHScale->setPlainText(QString("%1: %2%3").arg(q_("X scale"), QString::number(3600*ccd->getCentralAngularResolutionX(telescope, lens), 'f', 4), unit));
 	fieldCcdHScale->setToolTip(q_("Horizontal scale"));
 	fieldCcdHScale->setPos(posX, posY);
 	posY += fieldCcdHScale->boundingRect().height();
 	widgetHeight += fieldCcdHScale->boundingRect().height();
-	fieldCcdVScale->setPlainText(QString("%1: %2%3").arg(q_("Y scale"), QString::number(fovY*3600*ccd->binningY()/ccd->resolutionY(), 'f', 4), unit));
+	fieldCcdVScale->setPlainText(QString("%1: %2%3").arg(q_("Y scale"), QString::number(3600*ccd->getCentralAngularResolutionY(telescope, lens), 'f', 4), unit));
 	fieldCcdVScale->setToolTip(q_("Vertical scale"));
 	fieldCcdVScale->setPos(posX, posY);
 	posY += fieldCcdVScale->boundingRect().height();
 	widgetHeight += fieldCcdVScale->boundingRect().height();
-	QString rotation = QString::number(ocularsPlugin->ccdRotationAngle(), 'f', 0);
+	QString rotation = QString::number(ocularsPlugin->getSelectedCCDRotationAngle(), 'f', 0);
 	rotation.append(QChar(0x00B0));
 	QString rotationLabel = QString(q_("Rotation: %1")).arg(rotation);
 	fieldCcdRotation->setPlainText(rotationLabel);
@@ -726,15 +601,19 @@ void OcularsGuiPanel::updateCcdControls()
 	posY += fieldCcdRotation->boundingRect().height();
 	widgetHeight += fieldCcdRotation->boundingRect().height();
 
-	int rotationButtonsWidth = rotateCcdMinus15Button->boundingRect().width();
-	rotationButtonsWidth += rotateCcdMinus5Button->boundingRect().width();
-	rotationButtonsWidth += rotateCcdMinus1Button->boundingRect().width();
-	rotationButtonsWidth += resetCcdRotationButton->boundingRect().width();
-	rotationButtonsWidth += rotateCcdPlus1Button->boundingRect().width();
-	rotationButtonsWidth += rotateCcdPlus5Button->boundingRect().width();
-	rotationButtonsWidth += rotateCcdPlus15Button->boundingRect().width();
-	int spacing = (fieldCcdRotation->boundingRect().width() - rotationButtonsWidth) / 6;
+	int rotationButtonsWidth = rotateCcdMinus90Button->boundingRect().width()
+				 + rotateCcdMinus15Button->boundingRect().width()
+				 + rotateCcdMinus5Button->boundingRect().width()
+				 + rotateCcdMinus1Button->boundingRect().width()
+				 + resetCcdRotationButton->boundingRect().width()
+				 + rotateCcdPlus1Button->boundingRect().width()
+				 + rotateCcdPlus5Button->boundingRect().width()
+				 + rotateCcdPlus15Button->boundingRect().width()
+				 + rotateCcdPlus90Button->boundingRect().width();
+	int spacing = (fieldCcdRotation->boundingRect().width() - rotationButtonsWidth) / 8;
 	posX = fieldCcdRotation->x();
+	rotateCcdMinus90Button->setPos(posX, posY);
+	posX += rotateCcdMinus90Button->boundingRect().width() + spacing;
 	rotateCcdMinus15Button->setPos(posX, posY);
 	posX += rotateCcdMinus15Button->boundingRect().width() + spacing;
 	rotateCcdMinus5Button->setPos(posX, posY);
@@ -748,11 +627,83 @@ void OcularsGuiPanel::updateCcdControls()
 	rotateCcdPlus5Button->setPos(posX, posY);
 	posX += rotateCcdPlus5Button->boundingRect().width() + spacing;
 	rotateCcdPlus15Button->setPos(posX, posY);
-	widgetHeight += rotateCcdMinus15Button->boundingRect().height();
+	posX += rotateCcdPlus15Button->boundingRect().width() + spacing;
+	rotateCcdPlus90Button->setPos(posX, posY);
+	widgetHeight += rotateCcdMinus90Button->boundingRect().height();
+
+	if (ccd->hasOAG())
+	{
+		posX = fieldCcdRotation->x();
+		posY += rotateCcdMinus15Button->boundingRect().height();
+
+		QString positionAngle = QString::number(ocularsPlugin->getSelectedCCDPrismPositionAngle(), 'f', 0);
+		positionAngle.append(QChar(0x00B0));
+		// TRANSLATOR: PA = Position angle
+		QString positionAngleLabel = QString(q_("PA of prism: %1")).arg(positionAngle);
+		fieldPrismRotation->setPlainText(positionAngleLabel);
+		fieldPrismRotation->setPos(posX, posY);
+		fieldPrismRotation->setToolTip(q_("Position angle of the off-axis guider' prism"));
+		posY += fieldPrismRotation->boundingRect().height();
+		widgetHeight += fieldPrismRotation->boundingRect().height();
+
+		int positionAngleButtonsWidth = rotatePrismMinus90Button->boundingRect().width()
+					      + rotatePrismMinus15Button->boundingRect().width()
+					      + rotatePrismMinus5Button->boundingRect().width()
+					      + rotatePrismMinus1Button->boundingRect().width()
+					      + resetPrismRotationButton->boundingRect().width()
+					      + rotatePrismPlus1Button->boundingRect().width()
+					      + rotatePrismPlus5Button->boundingRect().width()
+					      + rotatePrismPlus15Button->boundingRect().width()
+					      + rotatePrismPlus90Button->boundingRect().width();
+		spacing = (fieldPrismRotation->boundingRect().width() - positionAngleButtonsWidth) / 8;
+		posX = fieldPrismRotation->x();
+		rotatePrismMinus90Button->setPos(posX, posY);
+		posX += rotatePrismMinus90Button->boundingRect().width() + spacing;
+		rotatePrismMinus15Button->setPos(posX, posY);
+		posX += rotatePrismMinus15Button->boundingRect().width() + spacing;
+		rotatePrismMinus5Button->setPos(posX, posY);
+		posX += rotatePrismMinus5Button->boundingRect().width() + spacing;
+		rotatePrismMinus1Button->setPos(posX, posY);
+		posX += rotatePrismMinus1Button->boundingRect().width() + spacing;
+		resetPrismRotationButton->setPos(posX, posY);
+		posX += resetPrismRotationButton->boundingRect().width() + spacing;
+		rotatePrismPlus1Button->setPos(posX, posY);
+		posX += rotatePrismPlus1Button->boundingRect().width() + spacing;
+		rotatePrismPlus5Button->setPos(posX, posY);
+		posX += rotatePrismPlus5Button->boundingRect().width() + spacing;
+		rotatePrismPlus15Button->setPos(posX, posY);
+		posX += rotatePrismPlus15Button->boundingRect().width() + spacing;
+		rotatePrismPlus90Button->setPos(posX, posY);
+		widgetHeight += rotatePrismMinus90Button->boundingRect().height();
+
+		fieldPrismRotation->setVisible(true);
+		rotatePrismMinus90Button->setVisible(true);
+		rotatePrismMinus15Button->setVisible(true);
+		rotatePrismMinus5Button->setVisible(true);
+		rotatePrismMinus1Button->setVisible(true);
+		resetPrismRotationButton->setVisible(true);
+		rotatePrismPlus1Button->setVisible(true);
+		rotatePrismPlus5Button->setVisible(true);
+		rotatePrismPlus15Button->setVisible(true);
+		rotatePrismPlus90Button->setVisible(true);
+	}
+	else
+	{
+		fieldPrismRotation->setVisible(false);
+		rotatePrismMinus90Button->setVisible(false);
+		rotatePrismMinus15Button->setVisible(false);
+		rotatePrismMinus5Button->setVisible(false);
+		rotatePrismMinus1Button->setVisible(false);
+		resetPrismRotationButton->setVisible(false);
+		rotatePrismPlus1Button->setVisible(false);
+		rotatePrismPlus5Button->setVisible(false);
+		rotatePrismPlus15Button->setVisible(false);
+		rotatePrismPlus90Button->setVisible(false);
+	}
 
 	ccdControls->setMinimumSize(widgetWidth, widgetHeight);
 	ccdControls->resize(widgetWidth, widgetHeight);
-	setCcdControlsVisible(true);
+	setCcdControlsVisible(ocularsPlugin->getEnableCCD());
 
 	updateTelescopeControls();//Contains a call to updatePosition()
 }
@@ -801,10 +752,12 @@ void OcularsGuiPanel::updateTelescopeControls()
 
 	Lens *lens = ocularsPlugin->selectedLens();
 
+	double mag = 0.0;
+
 	if (ocularsPlugin->flagShowCCD)
 	{
-		int index = ocularsPlugin->selectedCCDIndex;
-		CCD* ccd = ocularsPlugin->ccds[index];
+		int indexCCD = ocularsPlugin->selectedCCDIndex;
+		CCD* ccd = ocularsPlugin->ccds[indexCCD];
 		Q_ASSERT(ccd);
 
 		const double fovX = ccd->getActualFOVx(telescope, lens);
@@ -813,36 +766,54 @@ void OcularsGuiPanel::updateTelescopeControls()
 		fieldCcdDimensions->setPlainText(dimensionsLabel);
 		fieldCcdDimensions->setToolTip(q_("Dimensions field of view"));
 
-		//TRANSLATORS: Unit of measure for scale - arcseconds per pixel
+		QString binningLabel = QString("%1: %2 %4 %3").arg(q_("Binning")).arg(ccd->binningX()).arg(ccd->binningY()).arg(QChar(0x00D7));
+		fieldCcdBinning->setPlainText(binningLabel);
+
+		//TRANSLATORS: Unit of measure for scale - arc-seconds per pixel
 		QString unit = q_("\"/px");
-		fieldCcdHScale->setPlainText(QString("%1: %2%3").arg(q_("X scale"), QString::number(fovX*3600*ccd->binningX()/ccd->resolutionX(), 'f', 4), unit));
+		fieldCcdHScale->setPlainText(QString("%1: %2%3").arg(q_("X scale"), QString::number(3600*ccd->getCentralAngularResolutionX(telescope, lens), 'f', 4), unit));
 		fieldCcdHScale->setToolTip(q_("Horizontal scale"));
-		fieldCcdVScale->setPlainText(QString("%1: %2%3").arg(q_("Y scale"), QString::number(fovY*3600*ccd->binningY()/ccd->resolutionY(), 'f', 4), unit));
+		fieldCcdVScale->setPlainText(QString("%1: %2%3").arg(q_("Y scale"), QString::number(3600*ccd->getCentralAngularResolutionY(telescope, lens), 'f', 4), unit));
 		fieldCcdVScale->setToolTip(q_("Vertical scale"));
+
+		prevTelescopeButton->setVisible(true);
+		nextTelescopeButton->setVisible(true);
+		fieldTelescopeName->setVisible(true);
 
 		fieldMagnification->setVisible(false);
 		fieldExitPupil->setVisible(false);
-		fieldFov->setVisible(false);
+		fieldTwilightFactor->setVisible(false);
+		fieldRelativeBrightness->setVisible(false);
+		fieldAdlerIndex->setVisible(false);
+		fieldBishopIndex->setVisible(false);
+		fieldFov->setVisible(false);		
 	}
-	else if (ocularsPlugin->flagShowOculars)
+
+	bool isBinocular = false;
+	if (ocularsPlugin->flagShowOculars)
 	{
 		//We need the current ocular
-		int index = ocularsPlugin->selectedOcularIndex;
-		Ocular* ocular = ocularsPlugin->oculars[index];
+		int indexOcular = ocularsPlugin->selectedOcularIndex;
+		Ocular* ocular = ocularsPlugin->oculars[indexOcular];
+		bool showBinoFactors = false;
+		isBinocular = ocular->isBinoculars();
 		Q_ASSERT(ocular);
 
-		if (ocular->isBinoculars())
+		if (isBinocular)
 		{
 			prevTelescopeButton->setVisible(false);
 			nextTelescopeButton->setVisible(false);
-			fieldTelescopeName->setVisible(false);
-			fieldExitPupil->setVisible(false);
+			fieldTelescopeName->setVisible(false);			
 			posY = 0.;
 			widgetHeight = 0.;
 
 			fieldMagnification->setToolTip(q_("Magnification provided by these binoculars"));
 			fieldFov->setToolTip(q_("Actual field of view provided by these binoculars"));
 			fieldExitPupil->setToolTip(q_("Exit pupil provided by these binoculars"));
+			fieldTwilightFactor->setToolTip(q_("Twilight factor (or dusk index) provided by these binoculars"));
+			fieldRelativeBrightness->setToolTip(q_("Relative brightness provided by these binoculars"));
+			fieldAdlerIndex->setToolTip(q_("Alan Adler's Index (or Astro Index) provided by these binoculars"));
+			fieldBishopIndex->setToolTip(q_("Roy Bishop's Index (or Visibility Factor) provided by these binoculars"));
 		}
 		else
 		{
@@ -855,32 +826,60 @@ void OcularsGuiPanel::updateTelescopeControls()
 			fieldExitPupil->setToolTip(q_("Exit pupil provided by this ocular/lens/telescope combination"));
 		}
 
-		double mag = ocular->magnification(telescope, lens);
+		mag = ocular->magnification(telescope, lens);
+		double diameter = (isBinocular ? ocular->fieldStop() : telescope->diameter());
 		QString magnificationString = QString::number(mag, 'f', 1);
 		magnificationString.append(QChar(0x02E3)); // Was 0x00D7
-		magnificationString.append(QString(" (%1D)").arg(QString::number(mag/telescope->diameter(), 'f', 2)));
+		magnificationString.append(QString(" (%1D)").arg(QString::number(mag/diameter, 'f', 2)));
 		QString magnificationLabel = QString(q_("Magnification: %1")).arg(magnificationString);
 		fieldMagnification->setPlainText(magnificationLabel);
-		fieldMagnification->setPos(posX, posY);		
+		fieldMagnification->setPos(posX, posY);
 		posY += fieldMagnification->boundingRect().height();
 		widgetHeight += fieldMagnification->boundingRect().height();
 
 		if (mag>0)
 		{
-			double exitPupil = telescope->diameter()/mag;
-			if (ocular->isBinoculars())
-				exitPupil = ocular->fieldStop()/mag;
+			double exitPupil = diameter/mag;
 			QString exitPupilLabel = QString(q_("Exit pupil: %1 mm")).arg(QString::number(exitPupil, 'f', 2));
 			fieldExitPupil->setPlainText(exitPupilLabel);
 			fieldExitPupil->setPos(posX, posY);
 			posY += fieldExitPupil->boundingRect().height();
 			widgetHeight += fieldExitPupil->boundingRect().height();
+			if (isBinocular)
+			{
+				showBinoFactors = true;
+				QString twilightFactorLabel = QString("%1: %2").arg(q_("Twilight factor"), QString::number(::sqrt(mag*diameter), 'f', 2));
+				fieldTwilightFactor->setPlainText(twilightFactorLabel);
+				fieldTwilightFactor->setPos(posX, posY);
+				posY += fieldTwilightFactor->boundingRect().height();
+				widgetHeight += fieldTwilightFactor->boundingRect().height();
+
+				QString relativeBrightnessLabel = QString("%1: %2").arg(q_("Relative brightness"), QString::number(exitPupil*exitPupil, 'f', 2));
+				fieldRelativeBrightness->setPlainText(relativeBrightnessLabel);
+				fieldRelativeBrightness->setPos(posX, posY);
+				posY += fieldRelativeBrightness->boundingRect().height();
+				widgetHeight += fieldRelativeBrightness->boundingRect().height();
+
+				QString fieldAdlerIndexLabel = QString("%1: %2").arg(q_("Adler index"), QString::number(::sqrt(diameter)*mag, 'f', 2));
+				fieldAdlerIndex->setPlainText(fieldAdlerIndexLabel);
+				fieldAdlerIndex->setPos(posX, posY);
+				posY += fieldAdlerIndex->boundingRect().height();
+				widgetHeight += fieldAdlerIndex->boundingRect().height();
+
+				QString fieldBishopIndexLabel = QString("%1: %2").arg(q_("Bishop index"), QString::number(diameter*mag, 'f', 2));
+				fieldBishopIndex->setPlainText(fieldBishopIndexLabel);
+				fieldBishopIndex->setPos(posX, posY);
+				posY += fieldBishopIndex->boundingRect().height();
+				widgetHeight += fieldBishopIndex->boundingRect().height();
+			}
 		}
 
-		QString fovString = QString::number(ocular->actualFOV(telescope, lens), 'f', 1) + QChar(0x00B0);
-		QString fovLabel = QString(q_("FOV: %1")).arg(fovString);
+		QString fovString = QString::number(ocular->actualFOV(telescope, lens), 'f', 4) + QChar(0x00B0);
+		// TRANSLATIONS: Label in Oculars plug-in
+		QString fovLabel = QString("%1: %2").arg(qc_("FOV", "field of view"), fovString);
 		fieldFov->setPlainText(fovLabel);
 		fieldFov->setPos(posX, posY);
+		posY += fieldFov->boundingRect().height();
 		widgetHeight += fieldFov->boundingRect().height();
 
 		fieldMagnification->setVisible(true);
@@ -889,21 +888,101 @@ void OcularsGuiPanel::updateTelescopeControls()
 			fieldExitPupil->setVisible(true);
 		else
 			fieldExitPupil->setVisible(false);
+		fieldTwilightFactor->setVisible(showBinoFactors);
+		fieldRelativeBrightness->setVisible(showBinoFactors);
+		fieldAdlerIndex->setVisible(showBinoFactors);
+		fieldBishopIndex->setVisible(showBinoFactors);
+	}	
+
+	double diameter = telescope->diameter();
+	if (diameter>0.0 && ocularsPlugin->getFlagShowResolutionCriteria() && !isBinocular)
+	{
+		QString rayleighLabel = QString("%1: %2\"").arg(q_("Rayleigh criterion"), QString::number(138/diameter, 'f', 2));
+		fieldRayleighCriterion->setPlainText(rayleighLabel);
+		fieldRayleighCriterion->setToolTip(q_("The Rayleigh resolution criterion"));
+		fieldRayleighCriterion->setPos(posX, posY);
+		posY += fieldRayleighCriterion->boundingRect().height();
+		widgetHeight += fieldRayleighCriterion->boundingRect().height();
+
+		QString dawesLabel = QString("%1: %2\"").arg(q_("Dawes' limit"), QString::number(116/diameter, 'f', 2));
+		fieldDawesCriterion->setPlainText(dawesLabel);
+		fieldDawesCriterion->setToolTip(q_("Dawes' resolution criterion"));
+		fieldDawesCriterion->setPos(posX, posY);
+		posY += fieldDawesCriterion->boundingRect().height();
+		widgetHeight += fieldDawesCriterion->boundingRect().height();
+
+		QString abbeyLabel = QString("%1: %2\"").arg(q_("Abbe's limit"), QString::number(113/diameter, 'f', 2));
+		fieldAbbeyCriterion->setPlainText(abbeyLabel);
+		fieldAbbeyCriterion->setToolTip(q_("Abbe’s diffraction resolution limit"));
+		fieldAbbeyCriterion->setPos(posX, posY);
+		posY += fieldAbbeyCriterion->boundingRect().height();
+		widgetHeight += fieldAbbeyCriterion->boundingRect().height();
+
+		QString sparrowLabel = QString("%1: %2\"").arg(q_("Sparrow's limit"), QString::number(108/diameter, 'f', 2));
+		fieldSparrowCriterion->setPlainText(sparrowLabel);
+		fieldSparrowCriterion->setToolTip(q_("Sparrow's resolution limit"));
+		fieldSparrowCriterion->setPos(posX, posY);
+		posY += fieldSparrowCriterion->boundingRect().height();
+		widgetHeight += fieldSparrowCriterion->boundingRect().height();
+
+
+		fieldRayleighCriterion->setVisible(true);
+		fieldDawesCriterion->setVisible(true);
+		fieldAbbeyCriterion->setVisible(true);
+		fieldSparrowCriterion->setVisible(true);
 	}
 	else
 	{
-		prevTelescopeButton->setVisible(true);
-		nextTelescopeButton->setVisible(true);
-		fieldTelescopeName->setVisible(true);
-
-		fieldMagnification->setVisible(false);
-		fieldFov->setVisible(false);
-		fieldExitPupil->setVisible(false);
+		fieldRayleighCriterion->setVisible(false);
+		fieldDawesCriterion->setVisible(false);
+		fieldAbbeyCriterion->setVisible(false);
+		fieldSparrowCriterion->setVisible(false);
 	}
+
+	// Visual resolution
+	if (ocularsPlugin->flagShowOculars && ocularsPlugin->getFlagShowResolutionCriteria() && diameter>0.0 && !isBinocular)
+	{
+		double rayleigh = 138/diameter;
+		double vres = 60/mag;
+		if (vres<rayleigh)
+			vres = rayleigh;
+		QString visualResolutionLabel = QString("%1: %2\"").arg(q_("Visual resolution"), QString::number(vres, 'f', 2));
+		fieldVisualResolution->setPlainText(visualResolutionLabel);
+		fieldVisualResolution->setToolTip(q_("Visual resolution is based on eye properties and magnification"));
+		fieldVisualResolution->setPos(posX, posY);
+		posY += fieldVisualResolution->boundingRect().height();
+		widgetHeight += fieldVisualResolution->boundingRect().height();
+
+		fieldVisualResolution->setVisible(true);
+	}
+	else
+		fieldVisualResolution->setVisible(false);
+
+	// Limiting magnitude of binocular or ocular/lens/telescope combination
+	if (ocularsPlugin->flagShowOculars && ocularsPlugin->getFlagAutoLimitMagnitude())
+	{
+		Ocular* ocular = ocularsPlugin->oculars[ocularsPlugin->selectedOcularIndex];
+		QString limitMagnitudeLabel = QString("%1: %2").arg(qc_("Limiting magnitude", "Limiting magnitude of device"), QString::number(ocularsPlugin->getLimitMagnitude(ocular, telescope), 'f', 2));
+		fieldLimitMagnitude->setPlainText(limitMagnitudeLabel);
+		if (isBinocular)
+			fieldLimitMagnitude->setToolTip(q_("Approximate limiting magnitude of this binocular"));
+		else
+			fieldLimitMagnitude->setToolTip(q_("Approximate limiting magnitude of this ocular/lens/telescope combination"));
+		fieldLimitMagnitude->setPos(posX, posY);
+		//posY += fieldLimitMagnitude->boundingRect().height();
+		widgetHeight += fieldLimitMagnitude->boundingRect().height();
+
+		fieldLimitMagnitude->setVisible(true);
+	}
+	else
+		fieldLimitMagnitude->setVisible(false);
 
 	telescopeControls->setMinimumSize(widgetWidth, widgetHeight);
 	telescopeControls->resize(widgetWidth, widgetHeight);
-	setTelescopeControlsVisible(true);
+	if (ocularsPlugin->getEnableCCD() || ocularsPlugin->getEnableOcular())
+		setTelescopeControlsVisible(true);
+	else
+		setTelescopeControlsVisible(false);
 
 	updateLensControls();
 	updatePosition();
@@ -929,8 +1008,7 @@ void OcularsGuiPanel::setLensControlsVisible(bool show)
 	}
 	mainLayout->invalidate();
 	mainLayout->activate();
-	resize(mainLayout->geometry().width(),
-	       mainLayout->geometry().height());
+	resize(mainLayout->geometry().width(), mainLayout->geometry().height());
 }
 
 void OcularsGuiPanel::setOcularControlsVisible(bool show)
@@ -995,8 +1073,7 @@ void OcularsGuiPanel::setTelescopeControlsVisible(bool show)
 	}
 	mainLayout->invalidate();
 	mainLayout->activate();
-	resize(mainLayout->geometry().width(),
-	       mainLayout->geometry().height());
+	resize(mainLayout->geometry().width(), mainLayout->geometry().height());
 }
 
 void OcularsGuiPanel::updateMainButtonsPositions()
@@ -1010,6 +1087,12 @@ void OcularsGuiPanel::updateMainButtonsPositions()
 	int n = buttonCrosshairs->isVisible() ? 5 : 4;
 	qreal width = n * buttonOcular->getButtonPixmapWidth();
 
+	{
+		double left, top, right, bottom;
+		mainLayout->getContentsMargins(&left,&top,&right,&bottom);
+		width += left + right;
+	}
+
 	//Relative position inside the parent widget
 	qreal posX = 0.;
 	qreal posY = 0.;
@@ -1019,9 +1102,9 @@ void OcularsGuiPanel::updateMainButtonsPositions()
 		width += 2 * prevTelescopeButton->getButtonPixmapWidth();
 		posX = prevTelescopeButton->getButtonPixmapWidth();
 	}
-	if (buttonOcular->parentItem())
+	if (buttonBar->parentItem())
 	{
-		qreal parentWidth = buttonOcular->parentItem()->boundingRect().width();
+		qreal parentWidth = buttonBar->parentItem()->boundingRect().width();
 		int nGaps = n - 1;//n buttons have n-1 gaps
 		spacing = qRound((parentWidth-width)/nGaps);
 	}
@@ -1046,13 +1129,25 @@ void OcularsGuiPanel::setControlsColor(const QColor& color)
 	Q_ASSERT(fieldOcularAfov);
 	Q_ASSERT(fieldCcdName);
 	Q_ASSERT(fieldCcdDimensions);
+	Q_ASSERT(fieldCcdBinning);
 	Q_ASSERT(fieldCcdHScale);
 	Q_ASSERT(fieldCcdVScale);
 	Q_ASSERT(fieldCcdRotation);
+	Q_ASSERT(fieldPrismRotation);
 	Q_ASSERT(fieldTelescopeName);
 	Q_ASSERT(fieldMagnification);
 	Q_ASSERT(fieldExitPupil);
+	Q_ASSERT(fieldTwilightFactor);
+	Q_ASSERT(fieldRelativeBrightness);
+	Q_ASSERT(fieldAdlerIndex);
+	Q_ASSERT(fieldBishopIndex);
 	Q_ASSERT(fieldFov);
+	Q_ASSERT(fieldRayleighCriterion);
+	Q_ASSERT(fieldDawesCriterion);
+	Q_ASSERT(fieldAbbeyCriterion);
+	Q_ASSERT(fieldSparrowCriterion);
+	Q_ASSERT(fieldVisualResolution);
+	Q_ASSERT(fieldLimitMagnitude);
 	Q_ASSERT(fieldLensName);
 	Q_ASSERT(fieldLensMultipler);
 
@@ -1061,13 +1156,25 @@ void OcularsGuiPanel::setControlsColor(const QColor& color)
 	fieldOcularAfov->setDefaultTextColor(color);
 	fieldCcdName->setDefaultTextColor(color);
 	fieldCcdDimensions->setDefaultTextColor(color);
+	fieldCcdBinning->setDefaultTextColor(color);
 	fieldCcdHScale->setDefaultTextColor(color);
 	fieldCcdVScale->setDefaultTextColor(color);
 	fieldCcdRotation->setDefaultTextColor(color);
+	fieldPrismRotation->setDefaultTextColor(color);
 	fieldTelescopeName->setDefaultTextColor(color);
 	fieldMagnification->setDefaultTextColor(color);
 	fieldFov->setDefaultTextColor(color);
 	fieldExitPupil->setDefaultTextColor(color);
+	fieldTwilightFactor->setDefaultTextColor(color);
+	fieldRelativeBrightness->setDefaultTextColor(color);
+	fieldAdlerIndex->setDefaultTextColor(color);
+	fieldBishopIndex->setDefaultTextColor(color);
+	fieldRayleighCriterion->setDefaultTextColor(color);
+	fieldDawesCriterion->setDefaultTextColor(color);
+	fieldAbbeyCriterion->setDefaultTextColor(color);
+	fieldSparrowCriterion->setDefaultTextColor(color);
+	fieldVisualResolution->setDefaultTextColor(color);
+	fieldLimitMagnitude->setDefaultTextColor(color);
 	fieldLensName->setDefaultTextColor(color);
 	fieldLensMultipler->setDefaultTextColor(color);
 }
@@ -1079,13 +1186,25 @@ void OcularsGuiPanel::setControlsFont(const QFont& font)
 	Q_ASSERT(fieldOcularAfov);
 	Q_ASSERT(fieldCcdName);
 	Q_ASSERT(fieldCcdDimensions);
+	Q_ASSERT(fieldCcdBinning);
 	Q_ASSERT(fieldCcdHScale);
 	Q_ASSERT(fieldCcdVScale);
 	Q_ASSERT(fieldCcdRotation);
+	Q_ASSERT(fieldPrismRotation);
 	Q_ASSERT(fieldTelescopeName);
 	Q_ASSERT(fieldMagnification);
 	Q_ASSERT(fieldExitPupil);
+	Q_ASSERT(fieldTwilightFactor);
+	Q_ASSERT(fieldRelativeBrightness);
+	Q_ASSERT(fieldAdlerIndex);
+	Q_ASSERT(fieldBishopIndex);
 	Q_ASSERT(fieldFov);
+	Q_ASSERT(fieldRayleighCriterion);
+	Q_ASSERT(fieldDawesCriterion);
+	Q_ASSERT(fieldAbbeyCriterion);
+	Q_ASSERT(fieldSparrowCriterion);
+	Q_ASSERT(fieldVisualResolution);
+	Q_ASSERT(fieldLimitMagnitude);
 	Q_ASSERT(fieldLensName);
 	Q_ASSERT(fieldLensMultipler);
 
@@ -1094,23 +1213,238 @@ void OcularsGuiPanel::setControlsFont(const QFont& font)
 	fieldOcularAfov->setFont(font);
 	fieldCcdName->setFont(font);
 	fieldCcdDimensions->setFont(font);
+	fieldCcdBinning->setFont(font);
 	fieldCcdHScale->setFont(font);
 	fieldCcdVScale->setFont(font);
 	fieldCcdRotation->setFont(font);
+	fieldPrismRotation->setFont(font);
 	fieldTelescopeName->setFont(font);
 	fieldMagnification->setFont(font);
 	fieldFov->setFont(font);
 	fieldExitPupil->setFont(font);
+	fieldTwilightFactor->setFont(font);
+	fieldRelativeBrightness->setFont(font);
+	fieldAdlerIndex->setFont(font);
+	fieldBishopIndex->setFont(font);
+	fieldRayleighCriterion->setFont(font);
+	fieldDawesCriterion->setFont(font);
+	fieldAbbeyCriterion->setFont(font);
+	fieldSparrowCriterion->setFont(font);
+	fieldVisualResolution->setFont(font);
+	fieldLimitMagnitude->setFont(font);
 	fieldLensName->setFont(font);
 	fieldLensMultipler->setFont(font);
 }
 
 void OcularsGuiPanel::setColorScheme(const QString &schemeName)
 {
-	Q_UNUSED(schemeName);
+	Q_UNUSED(schemeName)
 	borderPath->setPen(QColor::fromRgbF(0.7,0.7,0.7,0.5));
 	borderPath->setBrush(QColor::fromRgbF(0.15, 0.16, 0.19, 0.2));
 	setControlsColor(QColor::fromRgbF(0.9, 0.91, 0.95, 0.9));
+}
+
+void OcularsGuiPanel::updateRotationButtons()
+{
+	const auto font = fieldOcularName->font();
+	QFontMetrics fm(font);
+	const int lineHeight = fm.height();
+
+	// NOTE: actions for rotation in Oculars.cpp file
+	QColor cOn(255, 255, 255);
+	QColor cOff(102, 102, 102);
+	QColor cHover(162, 162, 162);
+	QString degrees = QString("-90%1").arg(QChar(0x00B0));
+	int degreesW = fm.boundingRect(degrees).width();
+	QPixmap pOn    = createPixmapFromText(degrees, degreesW, lineHeight, font, cOn);
+	QPixmap pOff   = createPixmapFromText(degrees, degreesW, lineHeight, font, cOff);
+	QPixmap pHover = createPixmapFromText(degrees, degreesW, lineHeight, font, cHover);
+	delete rotateCcdMinus90Button;
+	rotateCcdMinus90Button = new StelButton(ccdControls, pOn,  pOff, pHover, "actionToggle_Oculars_Rotate_Frame_90_Counterclockwise", true);
+	rotateCcdMinus90Button->setToolTip(q_("Rotate the sensor frame 90 degrees counterclockwise"));
+	delete rotatePrismMinus90Button;
+	rotatePrismMinus90Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Prism_90_Counterclockwise", true);
+	rotatePrismMinus90Button->setToolTip(q_("Rotate the prism 90 degrees counterclockwise"));
+
+	degrees = QString("-15%1").arg(QChar(0x00B0));
+	degreesW = fm.boundingRect(degrees).width();
+	pOn    = createPixmapFromText(degrees, degreesW, lineHeight, font, cOn);
+	pOff   = createPixmapFromText(degrees, degreesW, lineHeight, font, cOff);
+	pHover = createPixmapFromText(degrees, degreesW, lineHeight, font, cHover);
+	delete rotateCcdMinus15Button;
+	rotateCcdMinus15Button = new StelButton(ccdControls, pOn,  pOff, pHover, "actionToggle_Oculars_Rotate_Frame_15_Counterclockwise", true);
+	rotateCcdMinus15Button->setToolTip(q_("Rotate the sensor frame 15 degrees counterclockwise"));
+	delete rotatePrismMinus15Button;
+	rotatePrismMinus15Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Prism_15_Counterclockwise", true);
+	rotatePrismMinus15Button->setToolTip(q_("Rotate the prism 15 degrees counterclockwise"));
+
+	degrees  = QString("-5%1").arg(QChar(0x00B0));
+	degreesW = fm.boundingRect(degrees).width();
+	pOn    = createPixmapFromText(degrees, degreesW, lineHeight, font, cOn);
+	pOff   = createPixmapFromText(degrees, degreesW, lineHeight, font, cOff);
+	pHover = createPixmapFromText(degrees, degreesW, lineHeight, font, cHover);
+	delete rotateCcdMinus5Button;
+	rotateCcdMinus5Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Frame_5_Counterclockwise", true);
+	rotateCcdMinus5Button->setToolTip(q_("Rotate the sensor frame 5 degrees counterclockwise"));
+	delete rotatePrismMinus5Button;
+	rotatePrismMinus5Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Prism_5_Counterclockwise", true);
+	rotatePrismMinus5Button->setToolTip(q_("Rotate the prism 5 degrees counterclockwise"));
+
+	degrees  = QString("-1%1").arg(QChar(0x00B0));
+	degreesW = fm.boundingRect(degrees).width();
+	pOn    = createPixmapFromText(degrees, degreesW, lineHeight, font, cOn);
+	pOff   = createPixmapFromText(degrees, degreesW, lineHeight, font, cOff);
+	pHover = createPixmapFromText(degrees, degreesW, lineHeight, font, cHover);
+	delete rotateCcdMinus1Button;
+	rotateCcdMinus1Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Frame_1_Counterclockwise", true);
+	rotateCcdMinus1Button->setToolTip(q_("Rotate the sensor frame 1 degree counterclockwise"));
+	delete rotatePrismMinus1Button;
+	rotatePrismMinus1Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Prism_1_Counterclockwise", true);
+	rotatePrismMinus1Button->setToolTip(q_("Rotate the prism 1 degree counterclockwise"));
+
+	degrees  = QString("0%1").arg(QChar(0x00B0));
+	degreesW = fm.boundingRect(degrees).width();
+	pOn    = createPixmapFromText(degrees, degreesW, lineHeight, font, cOn);
+	pOff   = createPixmapFromText(degrees, degreesW, lineHeight, font, cOff);
+	pHover = createPixmapFromText(degrees, degreesW, lineHeight, font, cHover);
+	delete resetCcdRotationButton;
+	resetCcdRotationButton = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Frame_Reset", true);
+	resetCcdRotationButton->setToolTip(q_("Reset the sensor frame rotation"));
+	delete resetPrismRotationButton;
+	resetPrismRotationButton = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Prism_Reset", true);
+	resetPrismRotationButton->setToolTip(q_("Reset the prism rotation"));
+
+	degrees  = QString("+1%1").arg(QChar(0x00B0));
+	degreesW = fm.boundingRect(degrees).width();
+	pOn    = createPixmapFromText(degrees, degreesW, lineHeight, font, cOn);
+	pOff   = createPixmapFromText(degrees, degreesW, lineHeight, font, cOff);
+	pHover = createPixmapFromText(degrees, degreesW, lineHeight, font, cHover);
+	delete rotateCcdPlus1Button;
+	rotateCcdPlus1Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Frame_1_Clockwise", true);
+	rotateCcdPlus1Button->setToolTip(q_("Rotate the sensor frame 1 degree clockwise"));
+	delete rotatePrismPlus1Button;
+	rotatePrismPlus1Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Prism_1_Clockwise", true);
+	rotatePrismPlus1Button->setToolTip(q_("Rotate the prism 1 degree clockwise"));
+
+	degrees  = QString("+5%1").arg(QChar(0x00B0));
+	degreesW = fm.boundingRect(degrees).width();
+	pOn    = createPixmapFromText(degrees, degreesW, lineHeight, font, cOn);
+	pOff   = createPixmapFromText(degrees, degreesW, lineHeight, font, cOff);
+	pHover = createPixmapFromText(degrees, degreesW, lineHeight, font, cHover);
+	delete rotateCcdPlus5Button;
+	rotateCcdPlus5Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Frame_5_Clockwise", true);
+	rotateCcdPlus5Button->setToolTip(q_("Rotate the sensor frame 5 degrees clockwise"));
+	delete rotatePrismPlus5Button;
+	rotatePrismPlus5Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Prism_5_Clockwise", true);
+	rotatePrismPlus5Button->setToolTip(q_("Rotate the prism 5 degrees clockwise"));
+
+	degrees  = QString("+15%1").arg(QChar(0x00B0));
+	degreesW = fm.boundingRect(degrees).width();
+	pOn    = createPixmapFromText(degrees, degreesW, lineHeight, font, cOn);
+	pOff   = createPixmapFromText(degrees, degreesW, lineHeight, font, cOff);
+	pHover = createPixmapFromText(degrees, degreesW, lineHeight, font, cHover);
+	delete rotateCcdPlus15Button;
+	rotateCcdPlus15Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Frame_15_Clockwise", true);
+	rotateCcdPlus15Button->setToolTip(q_("Rotate the sensor frame 15 degrees clockwise"));
+	delete rotatePrismPlus15Button;
+	rotatePrismPlus15Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Prism_15_Clockwise", true);
+	rotatePrismPlus15Button->setToolTip(q_("Rotate the prism 15 degrees clockwise"));
+
+	degrees  = QString("+90%1").arg(QChar(0x00B0));
+	degreesW = fm.boundingRect(degrees).width();
+	pOn    = createPixmapFromText(degrees, degreesW, lineHeight, font, cOn);
+	pOff   = createPixmapFromText(degrees, degreesW, lineHeight, font, cOff);
+	pHover = createPixmapFromText(degrees, degreesW, lineHeight, font, cHover);
+	delete rotateCcdPlus90Button;
+	rotateCcdPlus90Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Frame_90_Clockwise", true);
+	rotateCcdPlus90Button->setToolTip(q_("Rotate the sensor frame 90 degrees clockwise"));
+	delete rotatePrismPlus90Button;
+	rotatePrismPlus90Button = new StelButton(ccdControls, pOn, pOff, pHover, "actionToggle_Oculars_Rotate_Prism_90_Clockwise", true);
+	rotatePrismPlus90Button->setToolTip(q_("Rotate the prism 90 degrees clockwise"));
+}
+
+void OcularsGuiPanel::updateLayout()
+{
+	const qreal buttonHeight = buttonOcular->boundingRect().height();
+	buttonBar->setMinimumHeight(buttonHeight);
+	buttonBar->setMaximumHeight(buttonHeight);
+
+	//Traditional field width from Ocular ;)
+	QFontMetrics fm(fieldOcularName->font());
+	int maxWidth = fm.boundingRect(QString("MMMMMMMMMMMMMMMMMMMMMM")).width();
+
+	fieldOcularName->setTextWidth(maxWidth);
+	fieldOcularFl->setTextWidth(maxWidth);
+	fieldOcularAfov->setTextWidth(maxWidth);
+	fieldCcdName->setTextWidth(maxWidth);
+	fieldCcdDimensions->setTextWidth(maxWidth);
+	fieldCcdBinning->setTextWidth(maxWidth);
+	fieldCcdHScale->setTextWidth(maxWidth);
+	fieldCcdVScale->setTextWidth(maxWidth);
+	fieldCcdRotation->setTextWidth(maxWidth);
+	fieldPrismRotation->setTextWidth(maxWidth);
+	fieldTelescopeName->setTextWidth(maxWidth);
+	fieldMagnification->setTextWidth(maxWidth);
+	fieldExitPupil->setTextWidth(maxWidth);
+	fieldTwilightFactor->setTextWidth(maxWidth);
+	fieldRelativeBrightness->setTextWidth(maxWidth);
+	fieldAdlerIndex->setTextWidth(maxWidth);
+	fieldBishopIndex->setTextWidth(maxWidth);
+	fieldFov->setTextWidth(maxWidth);
+	fieldRayleighCriterion->setTextWidth(maxWidth);
+	fieldDawesCriterion->setTextWidth(maxWidth);
+	fieldAbbeyCriterion->setTextWidth(maxWidth);
+	fieldSparrowCriterion->setTextWidth(maxWidth);
+	fieldVisualResolution->setTextWidth(maxWidth);
+	fieldLensName->setTextWidth(maxWidth);
+	fieldLensMultipler->setTextWidth(maxWidth);
+
+	//Set the layout and update the size
+	qreal width = 2*prevOcularButton->boundingRect().width() + maxWidth;
+	qreal left, right, top, bottom;
+	mainLayout->getContentsMargins(&left, &top, &right, &bottom);
+	ocularControls->setMaximumWidth(width);
+	ccdControls->setMaximumWidth(width);
+	telescopeControls->setMaximumWidth(width);
+	lensControls->setMaximumWidth(width);
+	resize(width + left + right, std::max(size().height(), 1.));
+	buttonBar->resize(width, size().height());
+	updateMainButtonsPositions();
+}
+
+void OcularsGuiPanel::setFontSize(const int size)
+{
+	QFont newFont = font();
+	newFont.setPixelSize(size);
+	setControlsFont(newFont);
+
+	for (const auto button : {buttonOcular,
+	                          buttonCrosshairs,
+	                          buttonCcd,
+	                          buttonTelrad,
+	                          buttonConfiguration,
+	                          prevOcularButton,
+	                          nextOcularButton,
+	                          prevLensButton,
+	                          nextLensButton,
+	                          prevCcdButton,
+	                          nextCcdButton,
+	                          prevTelescopeButton,
+	                          nextTelescopeButton})
+	{
+		button->updateIcon();
+	}
+
+	const bool ocularsVisible = ocularControls->isVisible();
+	const bool ccdVisible = ccdControls->isVisible();
+	foldGui(); // This will force reshaping of mainLayout
+	updateRotationButtons();
+	updateLayout();
+	if (ocularsVisible)
+		updateOcularControls();
+	if (ccdVisible)
+		updateCcdControls();
+	updatePosition();
 }
 
 QPixmap OcularsGuiPanel::createPixmapFromText(const QString& text,
@@ -1120,23 +1454,29 @@ QPixmap OcularsGuiPanel::createPixmapFromText(const QString& text,
 					      const QColor& textColor,
 					      const QColor& backgroundColor)
 {
-	if (width <= 0 || height <=0) {
+	if (width <= 0 || height <=0)
+	{
 		return QPixmap();
 	}
 
+	const auto ratio = StelButton::getInputPixmapsDevicePixelRatio() / StelApp::getInstance().screenFontSizeRatio();
+	width  *= ratio;
+	height *= ratio;
+
 	QPixmap pixmap(width, height);
 	pixmap.fill(backgroundColor);
+	auto scaledFont(font);
+	scaledFont.setPixelSize(font.pixelSize() * ratio);
 
-	if (text.isEmpty()) {
+	if (text.isEmpty())
+	{
 		return pixmap;
 	}
 
 	QPainter painter(&pixmap);
-	painter.setFont(font);
+	painter.setFont(scaledFont);
 	painter.setPen(QPen(textColor));
-	painter.drawText(0, 0, width, height,
-			 Qt::AlignHCenter | Qt::AlignVCenter | Qt::TextSingleLine,
-			 text);
+	painter.drawText(0, 0, width, height, Qt::AlignHCenter | Qt::AlignVCenter | Qt::TextSingleLine, text);
 
 	return pixmap;
 }

@@ -18,8 +18,8 @@
 
 // AW: Methods copied largely from AddRemoveLandscapesDialog
 
-#ifndef _CUSTOMDELTATEQUATIONDIALOG_HPP_
-#define _CUSTOMDELTATEQUATIONDIALOG_HPP_
+#ifndef CUSTOMDELTATEQUATIONDIALOG_HPP
+#define CUSTOMDELTATEQUATIONDIALOG_HPP
 
 #include "StelDialog.hpp"
 #include "StelCore.hpp"
@@ -36,20 +36,18 @@ class CustomDeltaTEquationDialog : public StelDialog
 
 public:
 	CustomDeltaTEquationDialog();
-	virtual ~CustomDeltaTEquationDialog();
+	~CustomDeltaTEquationDialog() override;
 
 public slots:
-	void retranslate();
-	void setVisible(bool);
+	void retranslate() override;
 
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots.
-	virtual void createDialogContent();
+	void createDialogContent() override;
 	Ui_customDeltaTEquationDialogForm *ui;
 
 private slots:
 	void saveSettings(void) const;
-
 	void setNDot(const QString& v);
 	void setYear(const QString& v);
 	void setCoeffA(const QString& v);
@@ -60,12 +58,11 @@ private:
 	QSettings* conf;
 	StelCore* core;
 
-	float year;
-	float ndot;
-	Vec3f coeff;
+	double year;
+	double ndot;
+	Vec3d coeff;
 
 	void setDescription(void) const;
-
 };
 
-#endif // _CUSTOMDELTATEQUATIONDIALOG_HPP_
+#endif // CUSTOMDELTATEQUATIONDIALOG_HPP

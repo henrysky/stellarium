@@ -16,8 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
  
-#ifndef _TUINODEDATETIME_HPP_
-#define _TUINODEDATETIME_HPP_ 1
+#ifndef TUINODEDATETIME_HPP
+#define TUINODEDATETIME_HPP
 
 #include "TuiNodeEditable.hpp"
 #include <QObject>
@@ -30,18 +30,29 @@
 class TuiNodeDateTime : public TuiNodeEditable
 {
 	Q_OBJECT
+
 public:
 	//! Create a TuiNodeDateTime node.
 	//! @param text the text to be displayed for this node
 	//! @param receiver a QObject which will receive a signal when the value is changed
-	//! @param method the method in the receiver which will be called when the value is changed.  Note that this should be passed using the SLOT() macro.
+	//! @param method the method that will be called when the value is changed.
 	//! @param defValue the default value for the node
 	//! @param parent the node for the parent menu item
 	//! @param prev the previous node in the current menu (typically 
 	//! shares the same parent)
-	TuiNodeDateTime(const QString& text, QObject* receiver, const char* method, double defValue, TuiNode* parent=Q_NULLPTR, TuiNode* prev=Q_NULLPTR);
-	virtual TuiNodeResponse handleEditingKey(int key);
-	virtual QString getDisplayText() const;
+	template<typename PointerToMethod, typename Receiver>
+	TuiNodeDateTime(const QString& text, Receiver* receiver, PointerToMethod method,
+	                double defValue, TuiNode* parent=nullptr, TuiNode* prev=nullptr)
+		: TuiNodeEditable(text, parent, prev)
+		, value(defValue)
+		, editingPart(0)
+		, typing(false)
+	{
+		this->connect(this, &TuiNodeDateTime::setValue, receiver, method);
+	}
+
+	TuiNodeResponse handleEditingKey(int key) override;
+	QString getDisplayText() const override;
 
 signals:
 	void setValue(double d);
@@ -53,8 +64,7 @@ private:
 	void incPart(int part, bool add);
 	QList<int> getParts(double jd) const;
 	bool setPart(int part, int val);
-
 };
 
-#endif /*_TUINODEDATETIME_HPP_*/
+#endif /*TUINODEDATETIME_HPP*/
 

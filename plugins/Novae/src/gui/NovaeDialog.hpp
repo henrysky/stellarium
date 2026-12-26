@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
  
-#ifndef _NOVAEDIALOG_HPP_
-#define _NOVAEDIALOG_HPP_
+#ifndef NOVAEDIALOG_HPP
+#define NOVAEDIALOG_HPP
 
 #include <QObject>
 #include "StelDialog.hpp"
@@ -36,14 +36,14 @@ class NovaeDialog : public StelDialog
 
 public:
 	NovaeDialog();
-	~NovaeDialog();
+	~NovaeDialog() override;
 
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots
-	void createDialogContent();
+	void createDialogContent() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 	void refreshUpdateValues(void);
 
 private slots:
@@ -61,7 +61,6 @@ private:
 	void setAboutHtml(void);
 	void updateGuiFromSettings(void);
 	QTimer* updateTimer;
-
 };
 
-#endif // _NOVAEDIALOG_HPP_
+#endif // NOVAEDIALOG_HPP

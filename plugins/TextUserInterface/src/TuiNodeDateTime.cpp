@@ -24,12 +24,6 @@
 #include <QDebug>
 #include <QStringList>
 
-TuiNodeDateTime::TuiNodeDateTime(const QString& text, QObject* receiver, const char* method, double defValue, TuiNode* parent, TuiNode* prev)
-	: TuiNodeEditable(text, parent, prev), value(defValue), editingPart(0), typing(false)
-{
-	this->connect(this, SIGNAL(setValue(double)), receiver, method);
-}
-
 TuiNodeResponse TuiNodeDateTime::handleEditingKey(int key)
 {
 	TuiNodeResponse response;
@@ -49,7 +43,7 @@ TuiNodeResponse TuiNodeDateTime::handleEditingKey(int key)
 		response.accepted = true;
 		if (!editing)
 		{
-			emit(setValue(value));
+			emit setValue(value);
 		}
 		return response;
 	}
@@ -59,7 +53,7 @@ TuiNodeResponse TuiNodeDateTime::handleEditingKey(int key)
 		editing = false;
 		editingPart = 0;
 		response.accepted = true;
-		emit(setValue(value));
+		emit setValue(value);
 		return response;
 	}
 	if (key==Qt::Key_Right)
@@ -77,7 +71,7 @@ TuiNodeResponse TuiNodeDateTime::handleEditingKey(int key)
 		typing = false;
 		incPart(editingPart, true);
 		response.accepted = true;
-		emit(setValue(value));
+		emit setValue(value);
 		return response;
 	}
 	if (key==Qt::Key_Down)
@@ -85,7 +79,7 @@ TuiNodeResponse TuiNodeDateTime::handleEditingKey(int key)
 		typing = false;
 		incPart(editingPart, false);
 		response.accepted = true;
-		emit(setValue(value));
+		emit setValue(value);
 		return response;
 	}
 	if (key>=Qt::Key_0 && key<=Qt::Key_9 && editingPart==0)
@@ -104,7 +98,7 @@ TuiNodeResponse TuiNodeDateTime::handleEditingKey(int key)
 		response.newNode = this;
 		if (setPart(editingPart, s.toInt()))
 		{
-			emit(setValue(value));
+			emit setValue(value);
 		}
 		return response;
 	}
@@ -144,6 +138,7 @@ QString TuiNodeDateTime::getDisplayText() const
 				break;
 			case 5:
 				formatString = ":  %1-%2-%3 %4:%5:>%6< UTC"; //Second
+				break;
 			default:
 				break;
 		}
@@ -155,7 +150,7 @@ QString TuiNodeDateTime::getDisplayText() const
 
 void TuiNodeDateTime::incPart(int part, bool add)
 {
-	Q_UNUSED(part);
+	Q_UNUSED(part)
 	int diff = 1;
 	if (!add)
 		diff *= -1;

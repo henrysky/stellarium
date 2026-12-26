@@ -7,7 +7,7 @@ SET(SimpleDrawLine_SRCS
      SimpleDrawLine.cpp
 )
 
-SET(SimpleDrawLine_Qt_Libraries Qt5::Core Qt5::Gui)
+SET(SimpleDrawLine_Qt_Libraries Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Gui)
 
 ############### For building the dynamic library ######################
 IF(BUILD_DYNAMIC_PLUGIN)
@@ -36,3 +36,5 @@ ELSE()
      SET_TARGET_PROPERTIES(SimpleDrawLine-static PROPERTIES COMPILE_FLAGS "-DQT_STATICPLUGIN")
      ADD_DEPENDENCIES(AllStaticPlugins SimpleDrawLine-static)
 ENDIF()
+
+SET_TARGET_PROPERTIES(SimpleDrawLine-static PROPERTIES FOLDER "plugins/SimpleDrawLine")

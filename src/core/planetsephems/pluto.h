@@ -3,7 +3,7 @@ Copyright (C) 2001 Liam Girdwood <liam@nova-ioe.org>
 Copyright (C) 2003 Fabien Chereau
 
 This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU Libary General Public License as published by
+it under the terms of the GNU Library General Public License as published by
 the Free Software Foundation; either version 2 of the License, or
 (at your option) any later version.
 
@@ -17,8 +17,8 @@ along with this program; if not, write to the Free Software
 Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
 
-#ifndef LN_PLUTO_H
-#define LN_PLUTO_H
+#ifndef PLUTO_H
+#define PLUTO_H
 
 #ifdef __cplusplus
 extern "C" {

@@ -16,8 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef OCULAR_HPP_
-#define OCULAR_HPP_
+#ifndef OCULAR_HPP
+#define OCULAR_HPP
 
 #include <QDebug>
 #include <QObject>
@@ -31,17 +31,17 @@ class Lens;
 class Ocular : public QObject
 {
 	Q_OBJECT
-	Q_PROPERTY(bool binoculars READ isBinoculars WRITE setBinoculars)
-	Q_PROPERTY(bool permanentCrosshair READ hasPermanentCrosshair WRITE setPermanentCrosshair)
-	Q_PROPERTY(double appearentFOV READ appearentFOV WRITE setAppearentFOV)
-	Q_PROPERTY(double effectiveFocalLength READ effectiveFocalLength WRITE setEffectiveFocalLength)
-	Q_PROPERTY(double fieldStop READ fieldStop WRITE setFieldStop)
-	Q_PROPERTY(QString name READ name WRITE setName)
-	Q_PROPERTY(QString reticlePath READ reticlePath WRITE setReticlePath)
+	Q_PROPERTY(bool binoculars             READ isBinoculars          WRITE setBinoculars)
+	Q_PROPERTY(bool permanentCrosshair     READ hasPermanentCrosshair WRITE setPermanentCrosshair)
+	Q_PROPERTY(double apparentFOV          READ apparentFOV           WRITE setApparentFOV)
+	Q_PROPERTY(double effectiveFocalLength READ effectiveFocalLength  WRITE setEffectiveFocalLength)
+	Q_PROPERTY(double fieldStop            READ fieldStop             WRITE setFieldStop)
+	Q_PROPERTY(QString name                READ name                  WRITE setName)
+	Q_PROPERTY(QString reticlePath         READ reticlePath           WRITE setReticlePath)
 public:
 	Ocular();
 	Q_INVOKABLE Ocular(const QObject& other);
-	virtual ~Ocular();
+	~Ocular() override;
 	static Ocular * ocularFromSettings(const QSettings * theSettings, const int ocularIndex);
 	void writeToSettings(QSettings * settings, const int index);
 	static Ocular * ocularModel(void);
@@ -50,16 +50,16 @@ public:
 	void setBinoculars(const bool flag);
 	bool hasPermanentCrosshair(void) const;
 	void setPermanentCrosshair(const bool flag);
-	double appearentFOV(void) const;
-	void setAppearentFOV(const double fov);
+	double apparentFOV(void) const;
+	void setApparentFOV(const double fov);
 	double effectiveFocalLength(void) const;
 	void setEffectiveFocalLength(const double fl);
 	double fieldStop(void) const;
 	void setFieldStop(const double fs);
 	QString name(void) const;
-	void setName(const QString aName);
+	void setName(const QString &aName);
 	QString reticlePath(void) const;
-	void setReticlePath(const QString path);
+	void setReticlePath(const QString &path);
 
 	double actualFOV(const Telescope * telescope, const Lens *lens) const;
 	double magnification(const Telescope * telescope, const Lens *lens) const;
@@ -67,13 +67,14 @@ public:
 
 private:
 	bool m_binoculars;
-	bool m_permanetCrosshair;
-	double m_appearentFOV;
+	bool m_permanentCrosshair;
+	double m_apparentFOV;
 	double m_effectiveFocalLength;
 	double m_fieldStop;
 	QString m_name;
-	QString m_reticlePath;	
+	QString m_reticlePath;
+	static const QMap<int, QString> mapping;
 };
 
 
-#endif /* OCULAR_HPP_ */
+#endif /* OCULAR_HPP */

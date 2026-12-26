@@ -28,24 +28,24 @@
 #include <QJsonObject>
 #include <QStringList>
 
-StelActionService::StelActionService(QObject *parent) : AbstractAPIService(parent)
+StelActionService::StelActionService(QObject *parent) : AbstractAPIService(parent),
+	actionMgr(StelApp::getInstance().getStelActionManager())
 {
 	//this is run in the main thread
-	actionMgr = StelApp::getInstance().getStelActionManager();
 }
 
 void StelActionService::get(const QByteArray& operation, const APIParameters &parameters, APIServiceResponse &response)
 {
-	Q_UNUSED(parameters);
+	Q_UNUSED(parameters)
 
 	if(operation=="list")
 	{
 		//list all registered StelActions, this should be thread safe
 		QJsonObject groupObject;
-		foreach(QString group, actionMgr->getGroupList())
+		for (auto &group : actionMgr->getGroupList())
 		{
 			QJsonArray itemArray;
-			foreach(StelAction* action, actionMgr->getActionList(group))
+			for (const auto* action : actionMgr->getActionList(group))
 			{
 				QJsonObject item;
 				item.insert("id",action->getId());
@@ -69,7 +69,7 @@ void StelActionService::get(const QByteArray& operation, const APIParameters &pa
 
 void StelActionService::post(const QByteArray& operation, const APIParameters &parameters, const QByteArray &data, APIServiceResponse &response)
 {
-	Q_UNUSED(data);
+	Q_UNUSED(data)
 
 	if(operation == "do")
 	{

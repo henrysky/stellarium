@@ -21,38 +21,41 @@
 #include "AsterismMgr.hpp"
 #include "Asterism.hpp"
 #include "StarMgr.hpp"
-#include "StelUtils.hpp"
 #include "StelApp.hpp"
 #include "StelProjector.hpp"
 #include "StelObjectMgr.hpp"
 #include "StelLocaleMgr.hpp"
 #include "StelSkyCultureMgr.hpp"
 #include "StelModuleMgr.hpp"
-#include "StelMovementMgr.hpp"
-#include "StelFileMgr.hpp"
 #include "StelCore.hpp"
 #include "StelPainter.hpp"
-#include "StelSkyDrawer.hpp"
-#include "SolarSystem.hpp"
+#include "Planet.hpp"
 
-#include <vector>
+//#include <vector>
 #include <QDebug>
 #include <QFile>
 #include <QSettings>
-#include <QRegExp>
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 #include <QDir>
-
-using namespace std;
+#include <QFont>
 
 // constructor which loads all data from appropriate files
 AsterismMgr::AsterismMgr(StarMgr *_hip_stars)
-	: hipStarMgr(_hip_stars),
-	  linesDisplayed(0),
-	  namesDisplayed(0),
-	  hasAsterism(0),
-	  asterismLineThickness(1.)
+	: hipStarMgr(_hip_stars)
+	, isolateSelected(false)
+	, flagAsterismPick(false)
+	, linesDisplayed(false)
+	, rayHelpersDisplayed(false)
+	, namesDisplayed(false)
+	, hasAsterism(false)
+        , linesFadeDuration(1.f)
+        , namesFadeDuration(1.f)
+        , rayHelpersFadeDuration(1.f)
+	, fontSize(14)
+        , asterismLineThickness(1)
+        , rayHelperThickness(1)
 {
 	setObjectName("AsterismMgr");
 	Q_ASSERT(hipStarMgr);
@@ -60,11 +63,9 @@ AsterismMgr::AsterismMgr(StarMgr *_hip_stars)
 
 AsterismMgr::~AsterismMgr()
 {
-	std::vector<Asterism *>::iterator iter;
-
-	for (iter = asterisms.begin(); iter != asterisms.end(); iter++)
+	for (auto* asterism : std::as_const(asterisms))
 	{
-		delete(*iter);
+		delete asterism;
 	}
 }
 
@@ -73,26 +74,41 @@ void AsterismMgr::init()
 	QSettings* conf = StelApp::getInstance().getSettings();
 	Q_ASSERT(conf);
 
-	lastLoadedSkyCulture = "dummy";
-	asterFont.setPixelSize(conf->value("viewing/asterism_font_size", 14).toInt());
+	setFontSize(conf->value("viewing/asterism_font_size", 14).toInt());
 	setFlagLines(conf->value("viewing/flag_asterism_drawing").toBool());
+	setFlagRayHelpers(conf->value("viewing/flag_rayhelper_drawing").toBool());
 	setFlagLabels(conf->value("viewing/flag_asterism_name").toBool());
-	setAsterismLineThickness(conf->value("viewing/asterism_line_thickness", 1.f).toFloat());
+	setAsterismLineThickness(conf->value("viewing/asterism_line_thickness", 1).toInt());
+	setRayHelperThickness(conf->value("viewing/rayhelper_line_thickness", 1).toInt());
+	setFlagIsolateSelected(conf->value("viewing/flag_asterism_isolate_selected", false).toBool());
+	setFlagAsterismPick(conf->value("viewing/flag_asterism_pick", false).toBool());
+	setLinesFadeDuration(conf->value("viewing/asterism_lines_fade_duration", 1.0f).toFloat());
+	setLabelsFadeDuration(conf->value("viewing/asterism_labels_fade_duration", 1.0f).toFloat());
+	setRayHelpersFadeDuration(conf->value("viewing/rayhelper_lines_fade_duration", 1.0f).toFloat());
 
 	// Load colors from config file
 	QString defaultColor = conf->value("color/default_color").toString();
-	setLinesColor(StelUtils::strToVec3f(conf->value("color/asterism_lines_color", defaultColor).toString()));
-	setLabelsColor(StelUtils::strToVec3f(conf->value("color/asterism_names_color", defaultColor).toString()));
+	setLinesColor(Vec3f(conf->value("color/asterism_lines_color", defaultColor).toString()));
+	setLabelsColor(Vec3f(conf->value("color/asterism_names_color", defaultColor).toString()));
+	setRayHelpersColor(Vec3f(conf->value("color/rayhelper_lines_color", defaultColor).toString()));
 
 	StelObjectMgr *objectManager = GETSTELMODULE(StelObjectMgr);
 	objectManager->registerStelObjectMgr(this);
+	connect(objectManager, &StelObjectMgr::selectedObjectChanged, this, &AsterismMgr::selectedObjectChange);
 	StelApp *app = &StelApp::getInstance();
-	connect(app, SIGNAL(languageChanged()), this, SLOT(updateI18n()));
-	connect(&app->getSkyCultureMgr(), SIGNAL(currentSkyCultureChanged(QString)), this, SLOT(updateSkyCulture(const QString&)));
+	connect(app, &StelApp::languageChanged, this, &AsterismMgr::updateI18n);
+	connect(&app->getSkyCultureMgr(), &StelSkyCultureMgr::currentSkyCultureChanged, this, &AsterismMgr::updateSkyCulture);
+	connect(this, &AsterismMgr::hasUpdatedSkyCulture, &app->getSkyCultureMgr(), &StelSkyCultureMgr::getCurrentSkyCultureHtmlDescription);
+
 
 	QString displayGroup = N_("Display Options");
-	addAction("actionShow_Asterism_Lines", displayGroup, N_("Asterism lines"), "linesDisplayed", "Alt+A");
+	addAction("actionShow_Asterism_Lines", displayGroup, N_("Asterism lines"), "linesDisplayed", "Alt+A");	
 	addAction("actionShow_Asterism_Labels", displayGroup, N_("Asterism labels"), "namesDisplayed", "Alt+V");
+	//addAction("actionShow_Asterism_Isolated", displayGroup, N_("Toggle single asterism selection mode"), "switchSelectionMode()");
+	addAction("actionShow_Asterism_Isolated", displayGroup, N_("Toggle single asterism selection mode"), "isolateSelected");
+	// We need a shortcut like ConstellationMgr's W, but we are running out of keys. Grab D from NebulaMgr...
+	addAction("actionShow_Asterism_Deselect", displayGroup, N_("Remove selection of asterisms"), this, "deselectAsterisms()", "D");
+	addAction("actionShow_Ray_Helpers", displayGroup, N_("Ray helpers"), "rayHelpersDisplayed", "Alt+R");
 }
 
 /*************************************************************************
@@ -105,35 +121,90 @@ double AsterismMgr::getCallOrder(StelModuleActionName actionName) const
 	return 0;
 }
 
-void AsterismMgr::updateSkyCulture(const QString& skyCultureDir)
+void AsterismMgr::updateSkyCulture(const StelSkyCulture& skyCulture)
 {
-	currentSkyCultureID = skyCultureDir;
+	static QSettings *conf=StelApp::getInstance().getSettings();
+	currentSkyCultureID = skyCulture.id;
 
-	// Check if the sky culture changed since last load, if not don't load anything
-	if (lastLoadedSkyCulture == skyCultureDir)
-		return;
+	StelObjectMgr* objMgr = GETSTELMODULE(StelObjectMgr);
+	const QList<StelObjectP> selectedObject = objMgr->getSelectedObject("Asterism");
+	if (!selectedObject.isEmpty()) // Unselect asterism
+		objMgr->unSelect();
 
-	QString fic = StelFileMgr::findFile("skycultures/"+skyCultureDir+"/asterismship.fab");
-	if (fic.isEmpty())
+	if (skyCulture.asterisms.isEmpty())
 	{
+		// No data!
+		asterisms.clear();
+		selected.clear();
 		hasAsterism = false;
-		qWarning() << "No asterisms for skyculture" << currentSkyCultureID;
+		qInfo() << "No asterisms for skyculture" << currentSkyCultureID;
 	}
 	else
 	{
 		hasAsterism = true;
-		loadLines(fic);
-	}
+		for(auto* asterism : std::as_const(asterisms))
+			delete asterism;
+		asterisms.clear();
+		asterisms.resize(skyCulture.asterisms.size());
+		unsigned readOK = 0;
 
-	// load asterism names
-	fic = StelFileMgr::findFile("skycultures/" + skyCultureDir + "/asterism_names.eng.fab");
-	if (!fic.isEmpty())
-		loadNames(fic);
+		// Configure exclusion by user preference!
+		QString exclude=conf->value(QString("SCExcludeReferences/%1").arg(currentSkyCultureID), QString()).toString();
+		QSet<int>excludeRefs;
+		if (!exclude.isEmpty())
+		{
+	#if  (QT_VERSION<QT_VERSION_CHECK(5,14,0))
+			QStringList excludeRefStrings=exclude.split(',', QString::SkipEmptyParts);
+	#else
+			QStringList excludeRefStrings=exclude.split(',', Qt::SkipEmptyParts);
+	#endif
+			QMutableListIterator<QString> it(excludeRefStrings);
+			while (it.hasNext())
+			{
+				bool ok;
+				int numRef=it.next().toInt(&ok); // ok=false for strings e.g. from asterisms
+				if (ok)
+				{
+					excludeRefs.insert(numRef);
+					it.remove();
+				}
+			}
+			qInfo() << "AsterismMgr: Skyculture" << currentSkyCultureID << "configured to exclude asterisms referenced from" << excludeRefs;
+		}
+
+		for (unsigned n = 0, m=0; n < asterisms.size(); ++n, ++m)
+		{
+			auto& aster = asterisms[n];
+			aster = new Asterism;
+			if (aster->read(skyCulture.asterisms[m].toObject(), hipStarMgr, excludeRefs))
+			{
+				aster->lineFader.setDuration(static_cast<int>(linesFadeDuration * 1000.f));
+				aster->rayHelperFader.setDuration(static_cast<int>(rayHelpersFadeDuration * 1000.f));
+				aster->nameFader.setDuration(static_cast<int>(namesFadeDuration * 1000.f));
+				aster->setFlagLines(linesDisplayed);
+				aster->setFlagLabels(namesDisplayed);
+				aster->setFlagRayHelpers(rayHelpersDisplayed);
+				++readOK;
+			}
+			else
+			{
+				delete asterisms[n];
+				asterisms.erase(asterisms.begin() + n);
+				--n;
+			}
+		}
+		qInfo().noquote() << "Loaded" << readOK << "/" << skyCulture.asterisms.size()
+				  << "asterism records successfully for culture" << currentSkyCultureID;
+
+		// Set current states
+		setFlagLines(linesDisplayed);
+		setFlagLabels(namesDisplayed);
+		setFlagRayHelpers(rayHelpersDisplayed);
+	}
 
 	// Translate asterism names for the new sky culture
 	updateI18n();
-
-	lastLoadedSkyCulture = skyCultureDir;
+	emit hasUpdatedSkyCulture();
 }
 
 void AsterismMgr::setLinesColor(const Vec3f& color)
@@ -150,6 +221,21 @@ Vec3f AsterismMgr::getLinesColor() const
 	return Asterism::lineColor;
 }
 
+void AsterismMgr::setRayHelpersColor(const Vec3f& color)
+{
+	if (color != Asterism::rayHelperColor)
+	{
+		Asterism::rayHelperColor = color;
+		emit rayHelpersColorChanged(color);
+	}
+}
+
+Vec3f AsterismMgr::getRayHelpersColor() const
+{
+	return Asterism::rayHelperColor;
+}
+
+
 void AsterismMgr::setLabelsColor(const Vec3f& color)
 {
 	if (Asterism::labelColor != color)
@@ -164,99 +250,62 @@ Vec3f AsterismMgr::getLabelsColor() const
 	return Asterism::labelColor;
 }
 
-void AsterismMgr::setFontSize(const float newFontSize)
+void AsterismMgr::setFontSize(const int newFontSize)
 {
-	if (asterFont.pixelSize() != newFontSize)
-	{
-		asterFont.setPixelSize(newFontSize);
-		emit fontSizeChanged(newFontSize);
-	}
+	fontSize=newFontSize;
+	StelApp::immediateSave("viewing/asterism_font_size", newFontSize);
+	emit fontSizeChanged(newFontSize);
 }
 
-float AsterismMgr::getFontSize() const
+int AsterismMgr::getFontSize() const
 {
-	return asterFont.pixelSize();
+	return fontSize;
 }
 
-void AsterismMgr::setAsterismLineThickness(const float thickness)
+void AsterismMgr::setAsterismLineThickness(const int thickness)
 {
 	if(thickness!=asterismLineThickness)
 	{
 		asterismLineThickness = thickness;
-		if (asterismLineThickness<=0.f) // The line can not be negative or zero thickness
-			asterismLineThickness = 1.f;
+		if (asterismLineThickness<=0) // The line can not be negative or zero thickness
+			asterismLineThickness = 1;
 
+		StelApp::immediateSave("viewing/asterism_line_thickness", thickness);
 		emit asterismLineThicknessChanged(thickness);
 	}
 }
 
-void AsterismMgr::loadLines(const QString &fileName)
+void AsterismMgr::setRayHelperThickness(const int thickness)
 {
-	QFile in(fileName);
-	if (!in.open(QIODevice::ReadOnly | QIODevice::Text))
+	if(thickness!=rayHelperThickness)
 	{
-		qWarning() << "Can't open asterism data file" << QDir::toNativeSeparators(fileName)  << "for culture" << currentSkyCultureID;
-		Q_ASSERT(0);
+		rayHelperThickness = thickness;
+		if (rayHelperThickness<=0) // The line can not be negative or zero thickness
+			rayHelperThickness = 1;
+
+		StelApp::immediateSave("viewing/rayhelper_line_thickness", thickness);
+		emit rayHelperThicknessChanged(thickness);
 	}
-
-	int totalRecords=0;
-	QString record;
-	QRegExp commentRx("^(\\s*#.*|\\s*)$");
-	while (!in.atEnd())
-	{
-		record = QString::fromUtf8(in.readLine());
-		if (!commentRx.exactMatch(record))
-			totalRecords++;
-	}
-	in.seek(0);
-
-	// delete existing data, if any
-	vector < Asterism * >::iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
-		delete(*iter);
-
-	asterisms.clear();
-	Asterism *aster = Q_NULLPTR;
-
-	// read the file of line patterns, adding a record per non-comment line
-	int currentLineNumber = 0;	// line in file
-	int readOk = 0;			// count of records processed OK
-	while (!in.atEnd())
-	{
-		record = QString::fromUtf8(in.readLine());
-		currentLineNumber++;
-		if (commentRx.exactMatch(record))
-			continue;
-
-		aster = new Asterism;
-		if(aster->read(record, hipStarMgr))
-		{
-			aster->setFlagLines(linesDisplayed);
-			aster->setFlagLabels(namesDisplayed);
-			asterisms.push_back(aster);
-			++readOk;
-		}
-		else
-		{
-			qWarning() << "ERROR reading asterism lines record at line " << currentLineNumber << "for culture" << currentSkyCultureID;
-			delete aster;
-		}
-	}
-	in.close();
-	qDebug() << "Loaded" << readOk << "/" << totalRecords << "asterism records successfully for culture" << currentSkyCultureID;
-
-	// Set current states
-	setFlagLines(linesDisplayed);
-	setFlagLabels(namesDisplayed);
 }
 
 void AsterismMgr::draw(StelCore* core)
 {
+	if (!core->getFlagClearSky())
+		return;
+
 	const StelProjectorP prj = core->getProjection(StelCore::FrameJ2000);
 	StelPainter sPainter(prj);
-	sPainter.setFont(asterFont);
+	QFont font=QGuiApplication::font();
+	font.setPixelSize(fontSize);
+	sPainter.setFont(font);
 	drawLines(sPainter, core);
-	drawNames(sPainter);	
+	drawRayHelpers(sPainter, core);
+	Vec3d vel(0.);
+	if (core->getUseAberration())
+	{
+		vel = core->getAberrationVec(core->getJDE());
+	}
+	drawNames(sPainter, vel);
 }
 
 // Draw asterisms lines
@@ -265,166 +314,120 @@ void AsterismMgr::drawLines(StelPainter& sPainter, const StelCore* core) const
 	if (!hasAsterism)
 		return;
 
+	const float ppx = static_cast<float>(sPainter.getProjector()->getDevicePixelsPerPixel());
 	sPainter.setBlending(true);
-	if (asterismLineThickness>1.f)
-		sPainter.setLineWidth(asterismLineThickness); // set line thickness
+	if (asterismLineThickness>1 || ppx>1.f)
+		sPainter.setLineWidth(asterismLineThickness*ppx); // set line thickness
 	sPainter.setLineSmooth(true);
 
 	const SphericalCap& viewportHalfspace = sPainter.getProjector()->getBoundingCap();
-	vector < Asterism * >::const_iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
+	for (auto* asterism : asterisms)
 	{
-		(*iter)->drawOptim(sPainter, core, viewportHalfspace);
+		if (asterism->isAsterism())
+			asterism->drawOptim(sPainter, core, viewportHalfspace);
 	}
-	if (asterismLineThickness>1.f)
-		sPainter.setLineWidth(1.f); // restore line thickness
+	if (asterismLineThickness>1 || ppx>1.f)
+		sPainter.setLineWidth(1); // restore line thickness
+	sPainter.setLineSmooth(false);
+}
+
+// Draw asterisms lines
+void AsterismMgr::drawRayHelpers(StelPainter& sPainter, const StelCore* core) const
+{
+	if (!hasAsterism)
+		return;
+
+	const float ppx = static_cast<float>(sPainter.getProjector()->getDevicePixelsPerPixel());
+	sPainter.setBlending(true);
+	if (rayHelperThickness>1 || ppx>1.f)
+		sPainter.setLineWidth(rayHelperThickness*ppx); // set line thickness
+	sPainter.setLineSmooth(true);
+
+	const SphericalCap& viewportHalfspace = sPainter.getProjector()->getBoundingCap();
+	for (auto* asterism : asterisms)
+	{
+		if (!asterism->isAsterism())
+			asterism->drawOptim(sPainter, core, viewportHalfspace);
+	}
+	if (rayHelperThickness>1 || ppx>1.f)
+		sPainter.setLineWidth(1); // restore line thickness
 	sPainter.setLineSmooth(false);
 }
 
 // Draw the names of all the asterisms
-void AsterismMgr::drawNames(StelPainter& sPainter) const
+void AsterismMgr::drawNames(StelPainter& sPainter, const Vec3d &obsVelocity) const
 {
 	if (!hasAsterism)
 		return;
 
 	sPainter.setBlending(true);
-	vector < Asterism * >::const_iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); iter++)
+	for (auto* asterism : asterisms)
 	{
-		// Check if in the field of view
-		if (sPainter.getProjector()->projectCheck((*iter)->XYZname, (*iter)->XYname))
-			(*iter)->drawName(sPainter);
-	}
-}
+		if (!asterism->flagAsterism) continue;
 
-Asterism *AsterismMgr::isStarIn(const StelObject* s) const
-{
-	vector < Asterism * >::const_iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
-	{
-		if ((*iter)->isStarIn(s))
+		for (int i=0; i<asterism->XYZname.size(); ++i)
 		{
-			return (*iter);
+			Vec3d XYZname=asterism->XYZname.at(i);
+			XYZname.normalize();
+			XYZname+=obsVelocity;
+			XYZname.normalize();
+
+			Vec3d xyName;
+			// Check if in the field of view
+			if (sPainter.getProjector()->projectCheck(XYZname, xyName))
+				asterism->drawName(xyName, sPainter);
 		}
 	}
-	return Q_NULLPTR;
 }
 
 Asterism* AsterismMgr::findFromAbbreviation(const QString& abbreviation) const
 {
-	vector < Asterism * >::const_iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
+	for (auto* asterism : asterisms)
 	{
-		if ((*iter)->abbreviation.compare(abbreviation, Qt::CaseInsensitive) == 0)
-			return (*iter);
+		if (asterism->abbreviation.compare(abbreviation, Qt::CaseInsensitive) == 0)
+			return asterism;
 	}
-	return Q_NULLPTR;
-}
-
-
-// Can't find asterism from a position because it's not well localized
-QList<StelObjectP> AsterismMgr::searchAround(const Vec3d&, double, const StelCore*) const
-{
-	return QList<StelObjectP>();
-}
-
-void AsterismMgr::loadNames(const QString& namesFile)
-{
-	// Asterism not loaded yet
-	if (asterisms.empty()) return;
-
-	// clear previous names
-	vector < Asterism * >::const_iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
-	{
-		(*iter)->englishName.clear();
-	}
-
-	// Open file
-	QFile commonNameFile(namesFile);
-	if (!commonNameFile.open(QIODevice::ReadOnly | QIODevice::Text))
-	{
-		qDebug() << "Cannot open file" << QDir::toNativeSeparators(namesFile);
-		return;
-	}
-
-	// Now parse the file
-	// lines to ignore which start with a # or are empty
-	QRegExp commentRx("^(\\s*#.*|\\s*)$");
-	QRegExp recRx("^\\s*(\\w+)\\s+_[(]\"(.*)\"[)]\\n");
-	QRegExp ctxRx("(.*)\",\\s*\"(.*)");
-
-	// Some more variables to use in the parsing
-	Asterism *aster;
-	QString record, shortName, ctxt;
-
-	// keep track of how many records we processed.
-	int totalRecords=0;
-	int readOk=0;
-	int lineNumber=0;
-	while (!commonNameFile.atEnd())
-	{
-		record = QString::fromUtf8(commonNameFile.readLine());
-		lineNumber++;
-
-		// Skip comments
-		if (commentRx.exactMatch(record))
-			continue;
-
-		totalRecords++;
-
-		if (!recRx.exactMatch(record))
-		{
-			qWarning() << "ERROR - cannot parse record at line" << lineNumber << "in asterism names file" << QDir::toNativeSeparators(namesFile) << ":" << record;
-		}
-		else
-		{
-			shortName = recRx.capturedTexts().at(1);
-			aster = findFromAbbreviation(shortName);
-			// If the asterism exists, set the English name
-			if (aster != Q_NULLPTR)
-			{
-				ctxt = recRx.capturedTexts().at(2);
-				if (ctxRx.exactMatch(ctxt))
-				{
-					aster->englishName = ctxRx.capturedTexts().at(1);
-					aster->context = ctxRx.capturedTexts().at(2);
-				}
-				else
-				{
-					aster->englishName = ctxt;
-					aster->context = "";
-				}
-				readOk++;
-			}
-			else
-			{
-				qWarning() << "WARNING - asterism abbreviation" << shortName << "not found when loading asterism names";
-			}
-		}
-	}
-	commonNameFile.close();
-	qDebug() << "Loaded" << readOk << "/" << totalRecords << "asterism names";
+	return nullptr;
 }
 
 void AsterismMgr::updateI18n()
 {
 	const StelTranslator& trans = StelApp::getInstance().getLocaleMgr().getSkyTranslator();
-	vector < Asterism * >::const_iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
+	for (auto* asterism : std::as_const(asterisms))
 	{
-		(*iter)->nameI18 = trans.qtranslate((*iter)->englishName, (*iter)->context);
+		const QString context = asterism->context;
+		asterism->culturalName.translatedI18n = trans.tryQtranslate(asterism->culturalName.translated, context);
+		if (asterism->culturalName.translatedI18n.isEmpty())
+		{
+			if (context.isEmpty())
+				asterism->culturalName.translatedI18n = q_(asterism->culturalName.translated);
+			else
+				asterism->culturalName.translatedI18n = qc_(asterism->culturalName.translated, context);
+		}
+		asterism->culturalName.pronounceI18n = trans.tryQtranslate(asterism->culturalName.pronounce, context);
+		if (asterism->culturalName.pronounceI18n.isEmpty())
+		{
+			if (context.isEmpty())
+				asterism->culturalName.pronounceI18n = q_(asterism->culturalName.pronounce);
+			else
+				asterism->culturalName.pronounceI18n = qc_(asterism->culturalName.pronounce, context);
+		}
+		const QString abbrContext = "abbreviation"; // fixed context for all abbreviations
+		asterism->abbreviationI18n = trans.tryQtranslate(asterism->abbreviation, abbrContext);
+		if (asterism->abbreviationI18n.isEmpty())
+		{
+			asterism->abbreviationI18n = qc_(asterism->abbreviation, abbrContext);
+		}
 	}
 }
 
 // update faders
 void AsterismMgr::update(double deltaTime)
 {
-	vector < Asterism * >::const_iterator iter;
-	const int delta = (int)(deltaTime*1000);
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
+	const int delta = static_cast<int>(deltaTime*1000);
+	for (auto* asterism : std::as_const(asterisms))
 	{
-		(*iter)->update(delta);
+		asterism->update(delta);
 	}
 }
 
@@ -433,11 +436,17 @@ void AsterismMgr::setFlagLines(const bool displayed)
 	if(linesDisplayed != displayed)
 	{
 		linesDisplayed = displayed;
-		vector < Asterism * >::const_iterator iter;
-		for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
+		if (!selected.empty() && getFlagIsolateSelected())
 		{
-			(*iter)->setFlagLines(linesDisplayed);
+			for (auto* asterism : std::as_const(asterisms))
+				asterism->setFlagLines(linesDisplayed);
 		}
+		else
+		{
+			for (auto* asterism : std::as_const(asterisms))
+				asterism->setFlagLines(linesDisplayed);
+		}
+		StelApp::immediateSave("viewing/flag_asterism_drawing", displayed);
 		emit linesDisplayedChanged(displayed);
 	}
 }
@@ -447,15 +456,41 @@ bool AsterismMgr::getFlagLines(void) const
 	return linesDisplayed;
 }
 
+void AsterismMgr::setFlagRayHelpers(const bool displayed)
+{
+	if(rayHelpersDisplayed != displayed)
+	{
+		rayHelpersDisplayed = displayed;
+		for (auto* asterism : std::as_const(asterisms))
+		{
+			asterism->setFlagRayHelpers(rayHelpersDisplayed);
+		}
+		StelApp::immediateSave("viewing/flag_rayhelper_drawing", displayed);
+		emit rayHelpersDisplayedChanged(displayed);
+	}
+}
+
+bool AsterismMgr::getFlagRayHelpers(void) const
+{
+	return rayHelpersDisplayed;
+}
+
 void AsterismMgr::setFlagLabels(const bool displayed)
 {
 	if (namesDisplayed != displayed)
 	{
 		namesDisplayed = displayed;
-		vector < Asterism * >::const_iterator iter;
-		for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
-			(*iter)->setFlagLabels(namesDisplayed);
-
+		if (!selected.empty() && getFlagIsolateSelected())
+		{
+			for (auto* asterism : std::as_const(asterisms))
+				asterism->setFlagLabels(namesDisplayed);
+		}
+		else
+		{
+			for (auto* asterism : std::as_const(asterisms))
+				asterism->setFlagLabels(namesDisplayed);
+		}
+		StelApp::immediateSave("viewing/flag_asterism_name", displayed);
 		emit namesDisplayedChanged(displayed);
 	}
 }
@@ -467,75 +502,46 @@ bool AsterismMgr::getFlagLabels(void) const
 
 StelObjectP AsterismMgr::searchByNameI18n(const QString& nameI18n) const
 {
-	QString objw = nameI18n.toUpper();
-
-	vector <Asterism*>::const_iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
+	QString nameI18nUpper = nameI18n.toUpper();
+	for (auto* asterism : asterisms)
 	{
-		QString objwcap = (*iter)->nameI18.toUpper();
-		if (objwcap==objw) return *iter;
+		if (asterism->culturalName.translatedI18n.toUpper() == nameI18nUpper) return asterism;
+		if (asterism->culturalName.pronounceI18n.toUpper()  == nameI18nUpper) return asterism;
 	}
-	return Q_NULLPTR;
+	return nullptr;
 }
 
 StelObjectP AsterismMgr::searchByName(const QString& name) const
 {
-	QString objw = name.toUpper();
-	vector <Asterism*>::const_iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
+	QString nameUpper = name.toUpper();
+	for (auto* asterism : asterisms)
 	{
-		QString objwcap = (*iter)->englishName.toUpper();
-		if (objwcap==objw) return *iter;
-
-		objwcap = (*iter)->abbreviation.toUpper();
-		if (objwcap==objw) return *iter;
+		if (asterism->culturalName.translated.toUpper()      == nameUpper) return asterism;
+		if (asterism->culturalName.native.toUpper()          == nameUpper) return asterism;
+		if (asterism->culturalName.pronounce.toUpper()       == nameUpper) return asterism;
+		if (asterism->culturalName.transliteration.toUpper() == nameUpper) return asterism;
+		if (asterism->abbreviation.toUpper() == nameUpper)                 return asterism;
 	}
-	return Q_NULLPTR;
+	return nullptr;
 }
 
-QStringList AsterismMgr::listMatchingObjects(const QString& objPrefix, int maxNbItem, bool useStartOfWords, bool inEnglish) const
+QVector<QPair<QString,StelObjectP>> AsterismMgr::listAllObjects(bool inEnglish) const
 {
-	QStringList result;
-	if (maxNbItem <= 0)
-	{
-		return result;
-	}
-
-	vector<Asterism*>::const_iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
-	{
-		QString name = inEnglish ? (*iter)->getEnglishName() : (*iter)->getNameI18n();
-		if (!matchObjectName(name, objPrefix, useStartOfWords))
-		{
-			continue;
-		}
-
-		result.append(name);
-		if (result.size() >= maxNbItem)
-		{
-			break;
-		}
-	}
-
-	result.sort();
-	return result;
-}
-
-QStringList AsterismMgr::listAllObjects(bool inEnglish) const
-{
-	QStringList result;
+	QVector<QPair<QString,StelObjectP>> result;
 	if (inEnglish)
 	{
-		foreach(Asterism* asterism, asterisms)
+		for (auto* asterism : asterisms)
 		{
-			result << asterism->getEnglishName();
+			if (asterism->isAsterism())
+				result.append({asterism->getEnglishName(), StelObjectP(asterism)});
 		}
 	}
 	else
 	{
-		foreach(Asterism* asterism, asterisms)
+		for (auto* asterism : asterisms)
 		{
-			result << asterism->getNameI18n();
+			if (asterism->isAsterism())
+				result.append({asterism->getNameI18n(), StelObjectP(asterism)});
 		}
 	}
 	return result;
@@ -543,15 +549,433 @@ QStringList AsterismMgr::listAllObjects(bool inEnglish) const
 
 StelObjectP AsterismMgr::searchByID(const QString &id) const
 {
-	vector <Asterism*>::const_iterator iter;
-	for (iter = asterisms.begin(); iter != asterisms.end(); ++iter)
+	for (auto* asterism : asterisms)
 	{
-		if ((*iter)->getID() == id) return *iter;
+		if (asterism->getID() == id) return asterism;
 	}
-	return Q_NULLPTR;
+	return nullptr;
 }
 
 QString AsterismMgr::getStelObjectType() const
 {
 	return Asterism::ASTERISM_TYPE;
+}
+
+void AsterismMgr::setFlagIsolateSelected(const bool isolate)
+{
+	if (isolateSelected != isolate)
+	{
+		isolateSelected = isolate;
+
+		// when turning off isolated selection mode, clear existing isolated selections.
+		if (!isolateSelected)
+		{
+			for (auto& asterism : std::as_const(asterisms))
+			{
+				asterism->setFlagLines(getFlagLines());
+				asterism->setFlagLabels(getFlagLabels());
+			}
+		}
+		StelApp::immediateSave("viewing/flag_asterism_isolate_selected", isolate);
+		emit isolateSelectedChanged(isolate);
+	}
+}
+
+bool AsterismMgr::getFlagIsolateSelected(void) const
+{
+	return isolateSelected;
+}
+
+void AsterismMgr::setFlagAsterismPick(const bool mode)
+{
+	StelApp::immediateSave("viewing/flag_asterism_pick", mode);
+	flagAsterismPick = mode;
+	emit flagAsterismPickChanged(mode);
+}
+
+bool AsterismMgr::getFlagAsterismPick(void) const
+{
+	return flagAsterismPick;
+}
+
+QList<Asterism *> AsterismMgr::getSelected(void) const
+{
+	return selected;
+}
+
+void AsterismMgr::setSelected(const StelObject *s)
+{
+	if (!s)
+		setSelectedAsterism(QList<Asterism*>()); // actually deselect...
+	else
+		setSelectedAsterism(isObjectIn(s));
+}
+
+// Return a QList<Asterism*>, will allow result from overlapping asterisms
+QList<Asterism*> AsterismMgr::isObjectIn(const StelObject *s) const
+{
+	QList<Asterism*> result;
+	for (auto* asterism : asterisms)
+	{
+		// Check if the object is in the constellation
+		if(asterism->isStarIn(s))
+			result.append(asterism);
+	}
+	return result;
+}
+
+void AsterismMgr::setSelected(const QString& abbreviation)
+{
+	Asterism * c = findFromAbbreviation(abbreviation);
+	if(c != nullptr)
+	{
+		QList<Asterism *>cList;
+		cList.append(c);
+		setSelectedAsterism(cList);
+	}
+}
+
+StelObjectP AsterismMgr::setSelectedStar(const QString& abbreviation)
+{
+	Asterism * c = findFromAbbreviation(abbreviation);
+	if(c != nullptr)
+	{
+		QList<Asterism *>cList;
+		cList.append(c);
+		setSelectedAsterism(cList);
+		return c->getBrightestStarInAsterism();
+	}
+	return nullptr;
+}
+
+void AsterismMgr::setSelectedAsterism(QList<Asterism *> aList)
+{
+	// update states for other asterisms to fade them out
+	if (aList.length() > 0)
+	{
+		selected.append(aList);
+
+		if (isolateSelected)
+		{
+			if (!getFlagAsterismPick())
+			{
+				// Propagate current settings to newly selected asterism
+				aList.at(0)->setFlagLines(getFlagLines());
+				aList.at(0)->setFlagLabels(getFlagLabels());
+
+				for (auto& asterism : std::as_const(asterisms))
+				{
+					bool match = false;
+					for (auto& selected_asterism : std::as_const(selected))
+					{
+						if (asterism == selected_asterism)
+						{
+							match=true; // this is a selected asterism
+							break;
+						}
+					}
+
+					if(!match)
+					{
+						// Not selected asterism
+						asterism->setFlagLines(false);
+						asterism->setFlagLabels(false);
+					}
+				}
+			}
+			else // getFlagAsterismPick()
+			{
+				for (auto& asterism : std::as_const(asterisms))
+				{
+					asterism->setFlagLines(false);
+					asterism->setFlagLabels(false);
+				}
+
+				// Propagate current settings to newly selected asterism
+				aList.at(0)->setFlagLines(getFlagLines());
+				aList.at(0)->setFlagLabels(getFlagLabels());
+			}
+		}
+		//else
+		//{
+		//	for (auto& asterism : std::as_const(asterisms))
+		//	{
+		//		asterism->setFlagLines(false);
+		//		asterism->setFlagLabels(false);
+		//	}
+
+		//	// Propagate current settings to newly selected asterism
+		//	aList.at(0)->setFlagLines(getFlagLines());
+		//	aList.at(0)->setFlagLabels(getFlagLabels());
+		//}
+	}
+	else
+	{
+		if (selected.empty()) return;
+
+		// Otherwise apply standard flags to all asterisms
+		for (auto& asterism : std::as_const(asterisms))
+		{
+			asterism->setFlagLines(getFlagLines());
+			asterism->setFlagLabels(getFlagLabels());
+		}
+
+		// And remove all selections
+		selected.clear();
+	}
+}
+
+//! Remove a asterism from the selected asterism list
+void AsterismMgr::unsetSelectedAsterism(Asterism *a)
+{
+	if (a != nullptr)
+	{
+		for (auto iter = selected.begin(); iter != selected.end();)
+		{
+			if( (*iter)->getEnglishName().toLower() == a->getEnglishName().toLower() )
+				iter = selected.erase(iter);
+			else
+				++iter;
+		}
+
+		// If no longer any selection, restore all flags on all asterisms
+		if (selected.empty())
+		{
+			// Otherwise apply standard flags to all asterisms
+			for (auto& asterism : std::as_const(asterisms))
+			{
+				asterism->setFlagLines(getFlagLines());
+				asterism->setFlagLabels(getFlagLabels());
+			}
+		}
+		else if(isolateSelected)
+		{
+			// No longer selected asterism
+			a->setFlagLines(false);
+			a->setFlagLabels(false);
+		}
+	}
+}
+
+void AsterismMgr::selectAsterism(const QString &englishName)
+{
+	if (!getFlagIsolateSelected())
+		setFlagIsolateSelected(true); // Enable isolated selection
+
+	bool found = false;
+	QList<Asterism *>aList;
+	for (auto& asterism : asterisms)
+	{
+		if (asterism->getEnglishName().toLower()==englishName.toLower())
+		{
+			aList.append(asterism);
+			setSelectedAsterism(aList);
+			found = true;
+			break;
+		}
+	}
+	if (!found)
+		qDebug() << "The asterism" << englishName << "was not found";
+}
+
+void AsterismMgr::selectAsterismByObjectName(const QString& englishName)
+{
+	if (!getFlagIsolateSelected())
+		setFlagIsolateSelected(true); // Enable isolated selection
+
+	setSelectedAsterism(isObjectIn(GETSTELMODULE(StelObjectMgr)->searchByName(englishName).data()));
+}
+
+void AsterismMgr::deselectAsterism(const QString &englishName)
+{
+	if (!getFlagIsolateSelected())
+		setFlagIsolateSelected(true); // Enable isolated selection
+
+	bool found = false;
+	for (auto& asterism : asterisms)
+	{
+		if (asterism->getEnglishName().toLower()==englishName.toLower())
+		{
+			unsetSelectedAsterism(asterism);
+			found = true;
+			break;
+		}
+	}
+
+	if (selected.size()==0 && found)
+	{
+		// Let's remove the selection for all asterisms if the list of selected asterisms is empty
+		for (auto& asterism : asterisms)
+		{
+			asterism->setFlagLines(false);
+			asterism->setFlagLabels(false);
+		}
+	}
+
+	if (!found)
+		qDebug() << "The asterism" << englishName << "was not found";
+}
+
+void AsterismMgr::deselectAsterisms(void)
+{
+	static StelObjectMgr* omgr = GETSTELMODULE(StelObjectMgr);
+	Q_ASSERT(omgr);
+	if (getFlagIsolateSelected())
+	{
+		// The list of selected asterisms is empty, but...
+		if (selected.size()==0)
+		{
+			// ...let's unselect all asterisms for guarantee
+			for (auto& asterism : asterisms)
+			{
+				asterism->setFlagLines(false);
+				asterism->setFlagLabels(false);
+			}
+		}
+
+		// If any asterism is selected at the moment, then let's do not touch to it!
+		if (omgr->getWasSelected() && !selected.empty())
+			selected.pop_back();
+
+		// Let's hide all previously selected asterisms
+		for (auto& asterism : selected)
+		{
+			asterism->setFlagLines(false);
+			asterism->setFlagLabels(false);
+		}
+	}
+	else
+	{
+		const QList<StelObjectP> newSelectedConst = omgr->getSelectedObject("Asterism");
+		if (!newSelectedConst.empty())
+			omgr->unSelect();
+	}
+	selected.clear();
+}
+
+void AsterismMgr::selectAllAsterisms()
+{
+	for (auto* asterism : std::as_const(asterisms))
+	{
+		QList<Asterism *>aList;
+		aList.append((asterism));
+		setSelectedAsterism(aList);
+	}
+}
+
+void AsterismMgr::selectedObjectChange(StelModule::StelModuleSelectAction action)
+{
+	static StelObjectMgr* omgr = GETSTELMODULE(StelObjectMgr);
+	Q_ASSERT(omgr);
+	const QList<StelObjectP> newSelected = omgr->getSelectedObject();
+	if (newSelected.empty())
+	{
+		// Even if do not have anything selected, KEEP asterism selection intact
+		// (allows viewing asterisms without distraction from star pointer animation)
+		// setSelected(nullptr);
+		return;
+	}
+#ifndef NDEBUG
+	else
+	{
+		qDebug() << "AsterismMgr::selectedObjectChange(): selected objects:";
+		foreach (StelObjectP obj, newSelected)
+			qDebug() << "   " << obj->getID();
+	}
+#endif
+
+	const QList<StelObjectP> newSelectedAsterisms = omgr->getSelectedObject("Asterism");
+	if (!newSelectedAsterisms.empty())
+	{
+		// If removing this selection
+		if(action == StelModule::RemoveFromSelection)
+			unsetSelectedAsterism(static_cast<Asterism *>(newSelectedAsterisms[0].data()));
+		else
+		{
+			// Add asterism to selected list (do not select a star, just the asterism)
+			QList<Asterism*>list;
+			list.append(static_cast<Asterism *>(newSelectedAsterisms[0].data()));
+			setSelectedAsterism(list);
+		}
+	}
+	else
+	{
+		QList<StelObjectP> newSelectedObject = omgr->getSelectedObject();
+		if (!newSelectedObject.empty())
+		{
+			setSelected(newSelectedObject[0].data());
+		}
+		else
+		{
+			setSelected(nullptr);
+		}
+	}
+}
+
+//void AsterismMgr::switchSelectionMode()
+//{
+//	bool state = getFlagIsolateSelected();
+//	setFlagIsolateSelected(!state);
+//	if (!state)
+//		deselectAsterisms();
+//}
+
+void AsterismMgr::setLinesFadeDuration(const float duration)
+{
+	if (!qFuzzyCompare(linesFadeDuration, duration))
+	{
+		linesFadeDuration = duration;
+
+		for (auto* asterism : std::as_const(asterisms))
+		{
+			asterism->lineFader.setDuration(static_cast<int>(duration * 1000.f));
+		}
+		StelApp::immediateSave("viewing/asterism_lines_fade_duration", duration);
+		emit linesFadeDurationChanged(duration);
+	}
+}
+
+float AsterismMgr::getLinesFadeDuration() const
+{
+	return linesFadeDuration;
+}
+
+void AsterismMgr::setLabelsFadeDuration(const float duration)
+{
+	if (!qFuzzyCompare(namesFadeDuration, duration))
+	{
+		namesFadeDuration = duration;
+
+		for (auto* asterism : std::as_const(asterisms))
+		{
+			asterism->nameFader.setDuration(static_cast<int>(duration * 1000.f));
+		}
+		StelApp::immediateSave("viewing/asterism_labels_fade_duration", duration);
+		emit namesFadeDurationChanged(duration);
+	}
+}
+
+float AsterismMgr::getLabelsFadeDuration() const
+{
+	return namesFadeDuration;
+}
+
+void AsterismMgr::setRayHelpersFadeDuration(const float duration)
+{
+	if (!qFuzzyCompare(rayHelpersFadeDuration, duration))
+	{
+		rayHelpersFadeDuration = duration;
+
+		for (auto* asterism : std::as_const(asterisms))
+		{
+			asterism->rayHelperFader.setDuration(static_cast<int>(duration * 1000.f));
+		}
+		StelApp::immediateSave("viewing/rayhelper_lines_fade_duration", duration);
+		emit rayHelpersFadeDurationChanged(duration);
+	}
+}
+
+float AsterismMgr::getRayHelpersFadeDuration() const
+{
+	return rayHelpersFadeDuration;
 }

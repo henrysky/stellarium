@@ -9,11 +9,11 @@
 HttpConnectionHandler::HttpConnectionHandler(const HttpConnectionHandlerSettings& settings, HttpRequestHandler* requestHandler, HttpSslConfiguration *sslConfiguration)
     : QThread()
 {
-    Q_ASSERT(requestHandler!=0);
+    Q_ASSERT(requestHandler!=Q_NULLPTR);
     this->settings=settings;
     this->requestHandler=requestHandler;
     this->sslConfiguration=sslConfiguration;
-    currentRequest=0;
+    currentRequest=Q_NULLPTR;
     busy=false;
 
     // Create TCP or SSL socket
@@ -25,9 +25,9 @@ HttpConnectionHandler::HttpConnectionHandler(const HttpConnectionHandlerSettings
     readTimer.moveToThread(this);
 
     // Connect signals
-    connect(socket, SIGNAL(readyRead()), SLOT(read()));
-    connect(socket, SIGNAL(disconnected()), SLOT(disconnected()));
-    connect(&readTimer, SIGNAL(timeout()), SLOT(readTimeout()));
+    connect(socket, &QTcpSocket::readyRead, this, &HttpConnectionHandler::read);
+    connect(socket, &QTcpSocket::disconnected, this, &HttpConnectionHandler::disconnected);
+    connect(&readTimer, &QTimer::timeout, this, &HttpConnectionHandler::readTimeout);
     readTimer.setSingleShot(true);
 
 #ifndef NDEBUG
@@ -124,7 +124,7 @@ void HttpConnectionHandler::handleConnection(tSocketDescriptor socketDescriptor)
     readTimer.start(readTimeout);
     // delete previous request
     delete currentRequest;
-    currentRequest=0;
+    currentRequest=Q_NULLPTR;
 }
 
 
@@ -142,7 +142,7 @@ void HttpConnectionHandler::setBusy()
 void HttpConnectionHandler::readTimeout()
 {
 #ifndef NDEBUG
-    qDebug("HttpConnectionHandler (%p): read timeout occured",this);
+    qDebug("HttpConnectionHandler (%p): read timeout occurred",this);
 #endif
     //Commented out because QWebView cannot handle this.
     //socket->write("HTTP/1.1 408 request timeout\r\nConnection: close\r\n\r\n408 request timeout\r\n");
@@ -150,7 +150,7 @@ void HttpConnectionHandler::readTimeout()
     socket->flush();
     socket->disconnectFromHost();
     delete currentRequest;
-    currentRequest=0;
+    currentRequest=Q_NULLPTR;
 }
 
 
@@ -199,7 +199,7 @@ void HttpConnectionHandler::read()
             socket->flush();
             socket->disconnectFromHost();
             delete currentRequest;
-            currentRequest=0;
+	    currentRequest=Q_NULLPTR;
             return;
         }
 
@@ -220,7 +220,7 @@ void HttpConnectionHandler::read()
             }
 
             // In case of HTTP 1.0 protocol add the Connection:close header.
-            // This ensures that the HttpResponse does not activate chunked mode, which is not spported by HTTP 1.0.
+            // This ensures that the HttpResponse does not activate chunked mode, which is not supported by HTTP 1.0.
             else
             {
                 bool http1_0=QString::compare(currentRequest->getVersion(),"HTTP/1.0",Qt::CaseInsensitive)==0;
@@ -238,7 +238,7 @@ void HttpConnectionHandler::read()
             }
             catch (...)
             {
-                qCritical("HttpConnectionHandler (%p): An uncatched exception occured in the request handler",this);
+                qCritical("HttpConnectionHandler (%p): An uncatched exception occurred in the request handler",this);
             }
 
             // Finalize sending the response if not already done
@@ -289,7 +289,7 @@ void HttpConnectionHandler::read()
                 readTimer.start(readTimeout);
             }
             delete currentRequest;
-            currentRequest=0;
+	    currentRequest=Q_NULLPTR;
         }
     }
 }

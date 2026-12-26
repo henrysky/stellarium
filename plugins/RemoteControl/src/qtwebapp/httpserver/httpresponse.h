@@ -34,8 +34,8 @@
 
 class DECLSPEC HttpResponse {
     Q_DISABLE_COPY(HttpResponse)
-public:
 
+public:
     /**
       Constructor.
       @param socket used to write the response
@@ -58,7 +58,7 @@ public:
     */
     void setHeader(QByteArray name, int value);
 
-    /** Returns wether this header has already been set */
+    /** Returns whether this header has already been set */
     bool hasHeader(const QByteArray name) const;
 
     /** Get the map of HTTP response headers */
@@ -123,7 +123,6 @@ public:
     bool isConnected() const;
 
 private:
-
     /** Request headers */
     QMap<QByteArray,QByteArray> headers;
 
@@ -157,7 +156,6 @@ private:
       it automatically when required.
     */
     void writeHeaders();
-
 };
 
 #endif // HTTPRESPONSE_H

@@ -18,9 +18,11 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELOBJ_HPP_
-#define _STELOBJ_HPP_
+#ifndef STELOBJ_HPP
+#define STELOBJ_HPP
 
+#include <vector>
+#include <string_view>
 #include "GeomMath.hpp"
 
 #include <qopengl.h>
@@ -76,7 +78,6 @@ public:
 			  Ka(-1.0f,-1.0f,-1.0f),Kd(-1.0f,-1.0f,-1.0f),Ks(-1.0f,-1.0f,-1.0f),Ke(-1.0f,-1.0f,-1.0f),
 			  Ns(8.0f), d(-1.0f)
 		{
-
 		}
 
 		//! Name of the material as defined in the .mtl, default empty
@@ -96,24 +97,24 @@ public:
 		//! Note that both the \c d and \c Tr statements can change this value
 		float d;
 
-		//! The ambient map path
+		//! The ambient texture map file path
 		QString map_Ka;
-		//! The diffuse map path
+		//! The diffuse texture map file path
 		QString map_Kd;
-		//! The specular map path
+		//! The specular texture map file path
 		QString map_Ks;
-		//! The emissive map path
+		//! The emissive texture map file path
 		QString map_Ke;
-		//! The bump/normal map path
+		//! The bump/normal texture map file path
 		QString map_bump;
-		//! The height map path
+		//! The height map texture file path
 		QString map_height;
 
 
 		typedef QMap<QString,QStringList> ParamsMap;
 		//! Contains all other material parameters that are not recognized by this class,
 		//! but can still be accessed by class users this way.
-		//! The key is the statement name (like are \c Ka, \c map_bump etc.), the value is the list of
+		//! The key is the statement name (e.g. \c Ka, \c map_bump etc.), the value is the list of
 		//! space-separated parameters to this statement
 		ParamsMap additionalParams;
 
@@ -121,6 +122,7 @@ public:
 		//! Does not check if the texture map files exist.
 		//! @return empty vector on error
 		static QVector<Material> loadFromFile(const QString& filename);
+
 	protected:
 		//! Parses a bool from a parameter list (like included in the ::additionalParams)
 		//! using the same logic StelOBJ uses internally
@@ -197,6 +199,7 @@ public:
 
 		//! The list of material groups in this object
 		MaterialGroupList groups;
+
 	private:
 		void postprocess(const StelOBJ& obj, Vec3d& centroid);
 		friend class StelOBJ;
@@ -221,7 +224,7 @@ public:
 
 	//! Returns the number of faces. We only use triangle faces, so this is
 	//! always the index count divided by 3.
-	inline unsigned int getFaceCount() const { return m_indices.size() / 3; }
+	inline unsigned int getFaceCount() const { return static_cast<unsigned int>(m_indices.size()) / 3; }
 
 	//! Returns an vertex list, suitable for loading into OpenGL arrays
 	inline const VertexList& getVertexList() const { return m_vertices; }
@@ -244,13 +247,14 @@ public:
 	//! Loads an .obj file by name. Supports .gz decompression, and
 	//! then calls load(QIODevice) for the actual loading.
 	//! @return true if load was successful
-	bool load(const QString& filename, const VertexOrder vertexOrder = VertexOrder::XYZ);
+	bool load(const QString& filename, const VertexOrder vertexOrder = VertexOrder::XYZ, const bool forceCreateNormals=false);
 	//! Loads an .obj file from the specified device.
 	//! @param device The device to load OBJ data from
 	//! @param basePath The path to use to find additional files (like material definitions)
 	//! @param vertexOrder The order to use for vertex positions
+	//! @param forceCreateNormals set true to force creation of normals even if they exist
 	//! @return true if load was successful
-	bool load(QIODevice& device, const QString& basePath, const VertexOrder vertexOrder = VertexOrder::XYZ);
+	bool load(QIODevice& device, const QString& basePath, const VertexOrder vertexOrder = VertexOrder::XYZ, const bool forceCreateNormals=false);
 
 	//! Returns true if this object contains valid data from a load() method
 	bool isLoaded() const { return m_isLoaded; }
@@ -297,7 +301,8 @@ public:
 	//! This is intended to be used together with splitVertexData(), when you want your own vertex format.
 	void clearVertexData();
 private:
-	typedef QVector<QStringRef> ParseParams;
+	typedef std::string_view ParseParam;
+	typedef std::vector<std::string_view> ParseParams;
 	typedef QHash<Vertex, int> VertexCache;
 
 	struct CurrentParserState
@@ -332,6 +337,7 @@ private:
 	//! Parse a single bool
 	inline static bool parseBool(const ParseParams& params, bool& out, int paramsStart=1);
 	//! Parse a single int
+	inline static bool parseInt(const std::string_view& str, int& out);
 	inline static bool parseInt(const ParseParams& params, int& out, int paramsStart=1);
 	//! Parse a single string
 	inline static bool parseString(const ParseParams &params, QString &out, int paramsStart=1);
@@ -370,16 +376,8 @@ private:
 //! Implements the qHash method for the Vertex type
 inline uint qHash(const StelOBJ::Vertex& key, uint seed)
 {
-#if (QT_VERSION >= QT_VERSION_CHECK(5,4,0))
 	//hash the whole vertex raw memory directly
 	return qHashBits(&key, sizeof(StelOBJ::Vertex), seed);
-#else
-	//no qHashBits, hash just the position and first uv coord
-	uint h1 = qHash(reinterpret_cast<const quint64*>(key.position)[0], seed);
-	uint h2 = qHash(reinterpret_cast<const quint64*>(key.position)[1], seed);
-
-	return ((h1 << 16) | (h1 >> 16)) ^ h2 ^ seed;
-#endif
 }
 
-#endif // _STELOBJ_HPP_
+#endif // STELOBJ_HPP

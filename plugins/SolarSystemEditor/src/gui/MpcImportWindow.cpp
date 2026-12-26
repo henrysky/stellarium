@@ -25,6 +25,7 @@
 
 #include "StelApp.hpp"
 #include "StelFileMgr.hpp"
+#include "StelMainView.hpp"
 #include "StelJsonParser.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelTranslator.hpp"
@@ -32,6 +33,7 @@
 #include "StelProgressController.hpp"
 #include "SearchDialog.hpp"
 #include "StelUtils.hpp"
+#include "StelVersion.hpp"
 
 #include <QGuiApplication>
 #include <QClipboard>
@@ -50,20 +52,24 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QDir>
+#include <QRegularExpression>
+#include <stdexcept>
 
 MpcImportWindow::MpcImportWindow()
 	: StelDialog("SolarSystemEditorMPCimport")
+	, filterProxyModel(nullptr)
 	, importType(ImportType())
-	, downloadReply(Q_NULLPTR)
-	, queryReply(Q_NULLPTR)
-	, downloadProgressBar(Q_NULLPTR)
-	, queryProgressBar(Q_NULLPTR)
+	, downloadReply(nullptr)
+	, queryReply(nullptr)
+	, downloadProgressBar(nullptr)
+	, queryProgressBar(nullptr)
 	, countdown(0)
 {
 	ui = new Ui_mpcImportWindow();
 	ssoManager = GETSTELMODULE(SolarSystemEditor);
 
-	networkManager = StelApp::getInstance().getNetworkAccessManager();
+	//networkManager = StelApp::getInstance().getNetworkAccessManager();
+	networkManager = new QNetworkAccessManager(this);
 
 	countdownTimer = new QTimer(this);
 
@@ -96,54 +102,40 @@ void MpcImportWindow::createDialogContent()
 	ui->setupUi(dialog);
 
 	//Signals
-	connect(&StelApp::getInstance(), SIGNAL(languageChanged()), this, SLOT(retranslate()));
-	connect(ui->closeStelWindow, SIGNAL(clicked()), this, SLOT(close()));
-	connect(ui->TitleBar, SIGNAL(movedTo(QPoint)), this, SLOT(handleMovedTo(QPoint)));
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &MpcImportWindow::retranslate);
+	connect(ui->titleBar,            &TitleBar::closeClicked,   this, &StelDialog::close);
+	connect(ui->titleBar,            &TitleBar::movedTo,   this, &StelDialog::handleMovedTo);
 
-	connect(ui->pushButtonAcquire, SIGNAL(clicked()),
-	        this, SLOT(acquireObjectData()));
-	connect(ui->pushButtonAbortDownload, SIGNAL(clicked()),
-	        this, SLOT(abortDownload()));
-	connect(ui->pushButtonAdd, SIGNAL(clicked()), this, SLOT(addObjects()));
-	connect(ui->pushButtonDiscard, SIGNAL(clicked()),
-	        this, SLOT(discardObjects()));
+	connect(ui->pushButtonAcquire,       &QPushButton::clicked, this, &MpcImportWindow::acquireObjectData);
+	connect(ui->pushButtonAbortDownload, &QPushButton::clicked, this, &MpcImportWindow::abortDownload);
+	connect(ui->pushButtonAdd,           &QPushButton::clicked, this, &MpcImportWindow::addObjects);
+	connect(ui->pushButtonDiscard,       &QPushButton::clicked, this, &MpcImportWindow::discardObjects);
 
-	connect(ui->pushButtonBrowse, SIGNAL(clicked()), this, SLOT(selectFile()));
-	connect(ui->comboBoxBookmarks, SIGNAL(currentIndexChanged(QString)),
-	        this, SLOT(bookmarkSelected(QString)));
+	connect(ui->pushButtonBrowse,        &QPushButton::clicked, this, &MpcImportWindow::selectFile);
+	connect(ui->comboBoxBookmarks,       qOverload<int>(&QComboBox::currentIndexChanged), this, &MpcImportWindow::bookmarkSelected);
 
-	connect(ui->radioButtonFile, SIGNAL(toggled(bool)),
-	        ui->frameFile, SLOT(setVisible(bool)));
-	connect(ui->radioButtonURL, SIGNAL(toggled(bool)),
-	        ui->frameURL, SLOT(setVisible(bool)));
+	connect(ui->radioButtonFile,         &QRadioButton::toggled, ui->frameFile, &QFrame::setVisible);
+	connect(ui->radioButtonURL,          &QRadioButton::toggled, ui->frameURL,  &QFrame::setVisible);
 
-	connect(ui->radioButtonAsteroids, SIGNAL(toggled(bool)),
-	        this, SLOT(switchImportType(bool)));
-	connect(ui->radioButtonComets, SIGNAL(toggled(bool)),
-	        this, SLOT(switchImportType(bool)));
+	connect(ui->radioButtonAsteroids,    &QRadioButton::toggled, this, &MpcImportWindow::switchImportType);
+	connect(ui->radioButtonComets,       &QRadioButton::toggled, this, &MpcImportWindow::switchImportType);
 
-	connect(ui->pushButtonMarkAll, SIGNAL(clicked()),
-	        this, SLOT(markAll()));
-	connect(ui->pushButtonMarkNone, SIGNAL(clicked()),
-	        this, SLOT(unmarkAll()));
+	connect(ui->pushButtonMarkAll,       &QPushButton::clicked, this, &MpcImportWindow::markAll);
+	connect(ui->pushButtonMarkNone,      &QPushButton::clicked, this, &MpcImportWindow::unmarkAll);
 
-	connect(ui->pushButtonSendQuery, SIGNAL(clicked()),
-	        this, SLOT(sendQuery()));
-	connect(ui->lineEditQuery, SIGNAL(returnPressed()),
-		this, SLOT(sendQuery()));
-	connect(ui->pushButtonAbortQuery, SIGNAL(clicked()),
-	        this, SLOT(abortQuery()));
-	connect(ui->lineEditQuery, SIGNAL(textEdited(QString)),
-	        this, SLOT(resetNotFound()));
-	//connect(ui->lineEditQuery, SIGNAL(editingFinished()), this, SLOT(sendQuery()));
-	connect(countdownTimer, SIGNAL(timeout()), this, SLOT(updateCountdown()));
+	connect(ui->pushButtonSendQuery,     &QPushButton::clicked,     this, &MpcImportWindow::sendQuery);
+	connect(ui->lineEditQuery,           &QLineEdit::returnPressed, this, &MpcImportWindow::sendQuery);
+	connect(ui->pushButtonAbortQuery,    &QPushButton::clicked,     this, &MpcImportWindow::abortQuery);
+	connect(ui->lineEditQuery,           &QLineEdit::textEdited,    this, &MpcImportWindow::resetNotFound);
+	//connect(ui->lineEditQuery,           &QLineEdit::editingFinished, this, &MpcImportWindow::sendQuery);
+	connect(countdownTimer,              &QTimer::timeout,          this, &MpcImportWindow::updateCountdown);
 
-	QSortFilterProxyModel * filterProxyModel = new QSortFilterProxyModel(this);
+	filterProxyModel = new QSortFilterProxyModel(this);
 	filterProxyModel->setSourceModel(candidateObjectsModel);
 	filterProxyModel->setFilterCaseSensitivity(Qt::CaseInsensitive);
 	ui->listViewObjects->setModel(filterProxyModel);
-	connect(ui->lineEditSearch, SIGNAL(textChanged(const QString&)),
-	        filterProxyModel, SLOT(setFilterFixedString(const QString&)));
+	connect(ui->lineEditSearch, &QLineEdit::textChanged,
+	        filterProxyModel, &QSortFilterProxyModel::setFilterFixedString);
 
 	loadBookmarks();
 	updateTexts();
@@ -154,13 +146,13 @@ void MpcImportWindow::createDialogContent()
 
 void MpcImportWindow::updateTexts()
 {
-	QString linkText("<a href=\"http://www.minorplanetcenter.net/iau/MPEph/MPEph.html\">Minor Planet &amp; Comet Ephemeris Service</a>");
+	QString linkText("<a href=\"https://www.minorplanetcenter.net/iau/MPEph/MPEph.html\">Minor Planet &amp; Comet Ephemeris Service</a>");
 	// TRANSLATORS: A link showing the text "Minor Planet & Comet Ephemeris Service" is inserted.
 	QString queryString(q_("Query the MPC's %1:"));
 	ui->labelQueryLink->setText(QString(queryString).arg(linkText));
 	
 	QString firstLine(q_("Only one result will be returned if the query is successful."));
-	QString secondLine(q_("Both comets and asteroids can be identified with their number, name (in English) or provisional designation."));
+	QString secondLine(q_("Both comets and asteroids can be identified with their number, name (in English) or IAU designation."));
 	QString cPrefix("<b>C/</b>");
 	QString pPrefix("<b>P/</b>");
 	QString cometQuery("<tt>C/Halley</tt>");
@@ -168,9 +160,7 @@ void MpcImportWindow::updateTexts()
 	QString asteroidQuery("<tt>Halley</tt>");
 	QString asteroidName("(2688) Halley");
 	QString nameWarning(q_("Comet <i>names</i> need to be prefixed with %1 or %2. If more than one comet matches a name, only the first result will be returned. For example, searching for \"%3\" will return %4, Halley's Comet, but a search for \"%5\" will return the asteroid %6."));
-	QString thirdLine = QString(nameWarning).arg(cPrefix, pPrefix, cometQuery,
-	                                             cometName, asteroidQuery,
-	                                             asteroidName);
+	QString thirdLine = QString(nameWarning).arg(cPrefix, pPrefix, cometQuery, cometName, asteroidQuery, asteroidName);
 	ui->labelQueryInstructions->setText(QString("%1<br/>%2<br/>%3").arg(firstLine, secondLine, thirdLine));
 }
 
@@ -187,7 +177,7 @@ void MpcImportWindow::resetDialog()
 
 	ui->lineEditFilePath->clear();
 	ui->lineEditQuery->clear();
-	ui->lineEditURL->setText("http://");
+	ui->lineEditURL->setText("https://");
 	ui->checkBoxAddBookmark->setChecked(false);
 	ui->frameBookmarkTitle->setVisible(false);
 	ui->comboBoxBookmarks->setCurrentIndex(0);
@@ -251,11 +241,11 @@ void MpcImportWindow::acquireObjectData()
 
 void MpcImportWindow::addObjects()
 {
-	disconnect(ssoManager, SIGNAL(solarSystemChanged()), this, SLOT(resetDialog()));
+	disconnect(ssoManager, &SolarSystemEditor::solarSystemChanged, this, &MpcImportWindow::resetDialog);
 
 	QList<QString> checkedObjectsNames;
 
-	//Extract the marked objects
+	// Collect names of marked objects
 	//TODO: Something smarter?
 	for (int row = 0; row < candidateObjectsModel->rowCount(); row++)
 	{
@@ -269,39 +259,55 @@ void MpcImportWindow::addObjects()
 	}
 	//qDebug() << "Checked:" << checkedObjectsNames;
 
+	// collect from candidatesForAddition all candidates that were selected by the user into `approvedForAddition` ...
 	QList<SsoElements> approvedForAddition;
 	for (int i = 0; i < candidatesForAddition.count(); i++)
 	{
-		QString name = candidatesForAddition.at(i).value("name").toString();
+		auto candidate = candidatesForAddition.at(i);
+		QString name = candidate.value("name").toString();
 		if (checkedObjectsNames.contains(name))
-			approvedForAddition.append(candidatesForAddition.at(i));
+			approvedForAddition.append(candidate);
 	}
 
+	//qDebug() << "Approved for addition:" << approvedForAddition;
+
+	// collect all new (!!!) candidates that were selected by the user into `approvedForUpdate`
+	// if the user opted to overwrite, those candidates are added to `approvedForAddition` instead
 	bool overwrite = ui->radioButtonOverwrite->isChecked();
 	QList<SsoElements> approvedForUpdate;
 	for (int j = 0; j < candidatesForUpdate.count(); j++)
 	{
-		QString name = candidatesForUpdate.at(j).value("name").toString();
+		auto candidate = candidatesForUpdate.at(j);
+		QString name = candidate.value("name").toString();
 		if (checkedObjectsNames.contains(name))
 		{
+			// XXX: odd... if "overwrite" is false, data is overwritten anyway.
 			if (overwrite)
 			{
-				approvedForAddition.append(candidatesForUpdate.at(j));
+				approvedForAddition.append(candidate);
 			}
 			else
 			{
-				approvedForUpdate.append(candidatesForUpdate.at(j));
+				approvedForUpdate.append(candidate);
 			}
 		}
 	}
 
-	//Write to file
+	//qDebug() << "Approved for updates:" << approvedForUpdate;
+
+	// append *** + update *** the approvedForAddition candidates to custom solar system config
 	ssoManager->appendToSolarSystemConfigurationFile(approvedForAddition);
 
-	if (ui->radioButtonUpdate->isChecked())
+	// if instead "update existing objects" was selected, update existing candidates from `approvedForUpdate` in custom solar system config
+	// update name, MPC number, orbital elements
+	// if the user asked more to update, include type (asteroid, comet, plutino, cubewano, ...) and magnitude parameters
+	bool update = ui->radioButtonUpdate->isChecked();
+	// ASSERT(update != overwrite); // because of radiobutton behaviour. TODO this UI is not very clear anyway.
+	if (update) 
 	{
 		SolarSystemEditor::UpdateFlags flags(SolarSystemEditor::UpdateNameAndNumber | SolarSystemEditor::UpdateOrbitalElements);
-		if (!ui->checkBoxOnlyOrbitalElements->isChecked())
+		bool onlyorbital = ui->checkBoxOnlyOrbitalElements->isChecked();
+		if (!onlyorbital)
 		{
 			flags |= SolarSystemEditor::UpdateType;
 			flags |= SolarSystemEditor::UpdateMagnitudeParameters;
@@ -329,14 +335,17 @@ void MpcImportWindow::pasteClipboardURL()
 
 void MpcImportWindow::selectFile()
 {
-	QStringList directories = QStandardPaths::standardLocations(QStandardPaths::DesktopLocation) +
-							  QStandardPaths::standardLocations(QStandardPaths::HomeLocation) << "/";
-	QString filePath = QFileDialog::getOpenFileName(Q_NULLPTR, "Select a text file", directories[0]);
+	QString filter = q_("Plain Text File");
+	filter.append(" (*.txt);;");
+	filter.append(q_("All Files"));
+	filter.append(" (*.*)");
+	QString filePath = QFileDialog::getOpenFileName(&StelMainView::getInstance(), q_("Select a file"), QDir::homePath(), filter);
 	ui->lineEditFilePath->setText(filePath);
 }
 
-void MpcImportWindow::bookmarkSelected(QString bookmarkTitle)
+void MpcImportWindow::bookmarkSelected(int bookmarkIndex)
 {
+	const QString bookmarkTitle=ui->comboBoxBookmarks->itemText(bookmarkIndex);
 	if (bookmarkTitle.isEmpty() || bookmarks.value(importType).value(bookmarkTitle).isEmpty())
 	{
 		ui->lineEditURL->clear();
@@ -348,23 +357,28 @@ void MpcImportWindow::bookmarkSelected(QString bookmarkTitle)
 
 void MpcImportWindow::populateCandidateObjects(QList<SsoElements> objects)
 {
-	candidatesForAddition.clear();
+	candidatesForAddition.clear();	// new objects
+	candidatesForUpdate.clear();	// existing objects
 
 	//Get a list of the current objects
-	QHash<QString,QString> defaultSsoIdentifiers = ssoManager->getDefaultSsoIdentifiers();
+	//QHash<QString,QString> defaultSsoIdentifiers = ssoManager->getDefaultSsoIdentifiers();
 	QHash<QString,QString> loadedSsoIdentifiers = ssoManager->listAllLoadedSsoIdentifiers();
 
-	//Separating the objects into visual groups in the list
-	int newDefaultSsoIndex = 0;
-	int newLoadedSsoIndex = 0;
-	int newNovelSsoIndex = 0;
-	int insertionIndex = 0;
+	//Separate the objects into visual (internally unsorted, anyone?) groups in the list
+
+	//int newDefaultSsoIndex = 0;
+	int newLoadedSsoIndex = 0; // existing objects
+	int newNovelSsoIndex = 0; // new objects
+
+	int insertionIndex = 0; // index of object to be inserted next
 
 	QStandardItemModel * model = candidateObjectsModel;
 	model->clear();
 	model->setColumnCount(1);
 
-	foreach (SsoElements object, objects)
+	ui->labelNumberOfObjects->setText(QString("%1: %2").arg(q_("Total objects in selected source"), QString::number(objects.count())));
+
+	for (auto object : objects)
 	{
 		QString name = object.value("name").toString();
 		if (name.isEmpty())
@@ -389,21 +403,24 @@ void MpcImportWindow::populateCandidateObjects(QList<SsoElements> objects)
 		item->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled);
 		item->setCheckState(Qt::Unchecked);
 
-		if (defaultSsoIdentifiers.contains(name))
-		{
-			//Duplicate of a default solar system object
-			QFont itemFont(item->font());
-			itemFont.setBold(true);
-			item->setFont(itemFont);
+//		if (defaultSsoIdentifiers.contains(name))
+//		{
+//			//Duplicate of a default solar system object
+//			QFont itemFont(item->font());
+//			itemFont.setBold(true);
+//			item->setFont(itemFont);
 
-			candidatesForUpdate.append(object);
+//			candidatesForUpdate.append(object);
 
-			insertionIndex = newDefaultSsoIndex;
-			newDefaultSsoIndex++;
-			newLoadedSsoIndex++;
-			newNovelSsoIndex++;
-		}
-		else if (loadedSsoIdentifiers.contains(name))
+//			insertionIndex = newDefaultSsoIndex;
+//			newDefaultSsoIndex++;
+//			newLoadedSsoIndex++;
+//			newNovelSsoIndex++;
+//		}
+//		else
+
+		// identify existing (in italic) and new objects
+		if (loadedSsoIdentifiers.contains(name))
 		{
 			//Duplicate of another existing object
 			QFont itemFont(item->font());
@@ -444,7 +461,7 @@ void MpcImportWindow::enableInterface(bool enable)
 	ui->pushButtonAcquire->setEnabled(enable);
 }
 
-SsoElements MpcImportWindow::readElementsFromString (QString elements)
+SsoElements MpcImportWindow::readElementsFromString(const QString &elements)
 {
 	Q_ASSERT(ssoManager);
 
@@ -458,7 +475,7 @@ SsoElements MpcImportWindow::readElementsFromString (QString elements)
 	}
 }
 
-QList<SsoElements> MpcImportWindow::readElementsFromFile(ImportType type, QString filePath)
+QList<SsoElements> MpcImportWindow::readElementsFromFile(ImportType type, const QString &filePath)
 {
 	Q_ASSERT(ssoManager);
 
@@ -494,41 +511,35 @@ void MpcImportWindow::switchImportType(bool)
 	ui->groupBoxSource->setVisible(true);
 }
 
-void MpcImportWindow::markAll()
+void MpcImportWindow::setCheckState(Qt::CheckState state)
 {
-	int rowCount = candidateObjectsModel->rowCount();
+	int rowCount = filterProxyModel->rowCount();
 	if (rowCount < 1)
 		return;
 
 	for (int row = 0; row < rowCount; row++)
 	{
-		QStandardItem * item = candidateObjectsModel->item(row);
+		QModelIndex proxyIndex = filterProxyModel->index(row, 0);
+		QModelIndex index = filterProxyModel->mapToSource(proxyIndex);
+		QStandardItem * item = candidateObjectsModel->itemFromIndex(index);
 		if (item)
-		{
-			item->setCheckState(Qt::Checked);
-		}
+			item->setCheckState(state);
 	}
+}
+
+void MpcImportWindow::markAll()
+{
+	setCheckState(Qt::Checked);
 }
 
 void MpcImportWindow::unmarkAll()
 {
-	int rowCount = candidateObjectsModel->rowCount();
-	if (rowCount < 1)
-		return;
-
-	for (int row = 0; row < rowCount; row++)
-	{
-		QStandardItem * item = candidateObjectsModel->item(row);
-		if (item)
-		{
-			item->setCheckState(Qt::Unchecked);
-		}
-	}
+	setCheckState(Qt::Unchecked);
 }
 
 void MpcImportWindow::updateDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
 {
-	if (downloadProgressBar == Q_NULLPTR)
+	if (downloadProgressBar == nullptr)
 		return;
 
 	int currentValue = 0;
@@ -539,11 +550,11 @@ void MpcImportWindow::updateDownloadProgress(qint64 bytesReceived, qint64 bytesT
 		//Round to the greatest possible derived unit
 		while (bytesTotal > 1024)
 		{
-			bytesReceived = std::floor(bytesReceived / 1024.);
-			bytesTotal    = std::floor(bytesTotal / 1024.);
+			bytesReceived >>= 10;
+			bytesTotal    >>= 10;
 		}
-		currentValue = bytesReceived;
-		endValue = bytesTotal;
+		currentValue = static_cast<int>(bytesReceived);
+		endValue = static_cast<int>(bytesTotal);
 	}
 
 	downloadProgressBar->setValue(currentValue);
@@ -552,7 +563,7 @@ void MpcImportWindow::updateDownloadProgress(qint64 bytesReceived, qint64 bytesT
 
 void MpcImportWindow::updateQueryProgress(qint64, qint64)
 {
-	if (queryProgressBar == Q_NULLPTR)
+	if (queryProgressBar == nullptr)
 		return;
 
 	//Just show activity
@@ -560,7 +571,7 @@ void MpcImportWindow::updateQueryProgress(qint64, qint64)
 	queryProgressBar->setRange(0, 0);
 }
 
-void MpcImportWindow::startDownload(QString urlString)
+void MpcImportWindow::startDownload(const QString &urlString)
 {
 	if (downloadReply)
 	{
@@ -570,7 +581,7 @@ void MpcImportWindow::startDownload(QString urlString)
 	}
 
 	QUrl url(urlString);
-	if (!url.isValid() || url.isRelative() || url.scheme() != "http")
+	if (!url.isValid())
 	{
 		qWarning() << "Invalid URL:" << urlString;
 		return;
@@ -588,24 +599,30 @@ void MpcImportWindow::startDownload(QString urlString)
 	enableInterface(false);
 	ui->pushButtonAbortDownload->setVisible(true);
 
-	connect(networkManager, SIGNAL(finished(QNetworkReply*)), this, SLOT(downloadComplete(QNetworkReply*)));
-	downloadReply = networkManager->get(QNetworkRequest(url));
-	connect(downloadReply, SIGNAL(downloadProgress(qint64,qint64)), this, SLOT(updateDownloadProgress(qint64,qint64)));
+	connect(networkManager, &QNetworkAccessManager::finished, this, &MpcImportWindow::downloadComplete);
+	QNetworkRequest request;
+	request.setUrl(QUrl(url));
+	request.setRawHeader("User-Agent", StelUtils::getUserAgentString().toUtf8());
+#if (QT_VERSION<QT_VERSION_CHECK(6,0,0))
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, true);
+#endif
+	downloadReply = networkManager->get(request);
+	connect(downloadReply, &QNetworkReply::downloadProgress, this, &MpcImportWindow::updateDownloadProgress);
 }
 
 void MpcImportWindow::abortDownload()
 {
-	if (downloadReply == Q_NULLPTR || downloadReply->isFinished())
+	if (downloadReply == nullptr || downloadReply->isFinished())
 		return;
 
 	qDebug() << "Aborting download...";
 
-	disconnect(networkManager, SIGNAL(finished(QNetworkReply*)), this, SLOT(downloadComplete(QNetworkReply*)));
+	disconnect(networkManager, &QNetworkAccessManager::finished, this, &MpcImportWindow::downloadComplete);
 	deleteDownloadProgressBar();
 
 	downloadReply->abort();
 	downloadReply->deleteLater();
-	downloadReply = Q_NULLPTR;
+	downloadReply = nullptr;
 
 	enableInterface(true);
 	ui->pushButtonAbortDownload->setVisible(false);
@@ -613,7 +630,7 @@ void MpcImportWindow::abortDownload()
 
 void MpcImportWindow::downloadComplete(QNetworkReply *reply)
 {
-	disconnect(networkManager, SIGNAL(finished(QNetworkReply*)), this, SLOT(downloadComplete(QNetworkReply*)));
+	disconnect(networkManager, &QNetworkAccessManager::finished, this, &MpcImportWindow::downloadComplete);
 	deleteDownloadProgressBar();
 	ui->pushButtonAbortDownload->setVisible(false);
 
@@ -623,15 +640,15 @@ void MpcImportWindow::downloadComplete(QNetworkReply *reply)
 		<< "reply->isFinished():" << reply->isFinished();
 	*/
 
-	if(reply->error())
+	if(reply->error() || reply->bytesAvailable()==0)
 	{
 		qWarning() << "Download error: While downloading"
 		           << reply->url().toString()
-				   << "the following error occured:"
+				   << "the following error occurred:"
 				   << reply->errorString();
 		enableInterface(true);
 		reply->deleteLater();
-		downloadReply = Q_NULLPTR;
+		downloadReply = nullptr;
 		return;
 	}
 
@@ -673,30 +690,28 @@ void MpcImportWindow::downloadComplete(QNetworkReply *reply)
 	}
 
 	reply->deleteLater();
-	downloadReply = Q_NULLPTR;
+	downloadReply = nullptr;
 
 	//Temporary, until the slot/socket mechanism is ready
 	populateCandidateObjects(objects);
 	ui->stackedWidget->setCurrentIndex(1);
 	//As this window is persistent, if the Solar System is changed
 	//while there is a list, it should be reset.
-	connect(ssoManager, SIGNAL(solarSystemChanged()), this, SLOT(resetDialog()));
+	connect(ssoManager, &SolarSystemEditor::solarSystemChanged, this, &MpcImportWindow::resetDialog);
 }
 
 void MpcImportWindow::deleteDownloadProgressBar()
 {
-	disconnect(this, SLOT(updateDownloadProgress(qint64,qint64)));
-
 	if (downloadProgressBar)
 	{
 		StelApp::getInstance().removeProgressBar(downloadProgressBar);
-		downloadProgressBar = Q_NULLPTR;
+		downloadProgressBar = nullptr;
 	}
 }
 
 void MpcImportWindow::sendQuery()
 {
-	if (queryReply != 0)
+	if (queryReply != nullptr)
 		return;
 
 	query = ui->lineEditQuery->text().trimmed();
@@ -707,7 +722,7 @@ void MpcImportWindow::sendQuery()
 	queryProgressBar = StelApp::getInstance().addProgressBar();
 	queryProgressBar->setValue(0);
 	queryProgressBar->setRange(0, 0);
-	queryProgressBar->setFormat("Searching...");
+	queryProgressBar->setFormat(q_("Searching..."));
 
 	//TODO: Better handling of the interface
 	enableInterface(false);
@@ -719,7 +734,7 @@ void MpcImportWindow::sendQuery()
 	//sendQueryToUrl(QUrl("http://stellarium.org/mpc-mpeph"));
 	//sendQueryToUrl(QUrl("http://scully.cfa.harvard.edu/cgi-bin/mpeph2.cgi"));
 	// MPC requirements now :(
-	sendQueryToUrl(QUrl("http://www.minorplanetcenter.net/cgi-bin/mpeph2.cgi"));
+	sendQueryToUrl(QUrl("https://www.minorplanetcenter.net/cgi-bin/mpeph2.cgi"));
 }
 
 void MpcImportWindow::sendQueryToUrl(QUrl url)
@@ -754,28 +769,31 @@ void MpcImportWindow::sendQueryToUrl(QUrl url)
 	q.addQueryItem("js", "f");
 	url.setQuery(q);
 
-	QNetworkRequest request(url);
-	request.setHeader(QNetworkRequest::ContentTypeHeader,
-	                  "application/x-www-form-urlencoded");//Is this really necessary?
-	request.setHeader(QNetworkRequest::ContentLengthHeader,
-	                  url.query(QUrl::FullyEncoded).length());
+	QNetworkRequest request;
+	request.setUrl(QUrl(url));
+	request.setRawHeader("User-Agent", StelUtils::getUserAgentString().toUtf8());
+	request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded"); //Is this really necessary?
+	request.setHeader(QNetworkRequest::ContentLengthHeader, url.query(QUrl::FullyEncoded).length());
+#if (QT_VERSION<QT_VERSION_CHECK(6,0,0))
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, true);
+#endif
 
-	connect(networkManager, SIGNAL(finished(QNetworkReply*)), this, SLOT(receiveQueryReply(QNetworkReply*)));
+	connect(networkManager, &QNetworkAccessManager::finished, this, &MpcImportWindow::receiveQueryReply);
 	queryReply = networkManager->post(request, url.query(QUrl::FullyEncoded).toUtf8());	
-	connect(queryReply, SIGNAL(downloadProgress(qint64,qint64)), this, SLOT(updateQueryProgress(qint64,qint64)));
+	connect(queryReply, &QNetworkReply::downloadProgress, this, &MpcImportWindow::updateQueryProgress);
 }
 
 void MpcImportWindow::abortQuery()
 {
-	if (queryReply == 0)
+	if (queryReply == nullptr)
 		return;
 
-	disconnect(networkManager, SIGNAL(finished(QNetworkReply*)), this, SLOT(receiveQueryReply(QNetworkReply*)));
+	disconnect(networkManager, &QNetworkAccessManager::finished, this, &MpcImportWindow::receiveQueryReply);
 	deleteQueryProgressBar();
 
 	queryReply->abort();
 	queryReply->deleteLater();
-	queryReply = 0;
+	queryReply = nullptr;
 
 	//resetCountdown();
 	enableInterface(true);
@@ -784,10 +802,10 @@ void MpcImportWindow::abortQuery()
 
 void MpcImportWindow::receiveQueryReply(QNetworkReply *reply)
 {
-	if (reply == 0)
+	if (reply == nullptr)
 		return;
 
-	disconnect(networkManager, SIGNAL(finished(QNetworkReply*)), this, SLOT(receiveQueryReply(QNetworkReply*)));
+	disconnect(networkManager, &QNetworkAccessManager::finished, this, &MpcImportWindow::receiveQueryReply);
 
 	int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 	if (statusCode == 301 || statusCode == 302 || statusCode == 307)
@@ -799,7 +817,7 @@ void MpcImportWindow::receiveQueryReply(QNetworkReply *reply)
 		//TODO: Add counter and cycle check.
 
 		reply->deleteLater();
-		queryReply = 0;
+		queryReply = nullptr;
 		sendQueryToUrl(redirectUrl);
 		return;
 	}
@@ -809,18 +827,18 @@ void MpcImportWindow::receiveQueryReply(QNetworkReply *reply)
 	//Hide the abort button - a reply has been received
 	ui->pushButtonAbortQuery->setVisible(false);
 
-	if (reply->error())
+	if (reply->error() || reply->bytesAvailable()==0)
 	{
 		qWarning() << "Download error: While trying to access"
 		           << reply->url().toString()
-			   << "the following error occured:"
+			   << "the following error occurred:"
 		           << reply->errorString();
 		ui->labelQueryMessage->setText(reply->errorString());//TODO: Decide if this is a good idea
 		ui->labelQueryMessage->setVisible(true);
 		enableInterface(true);
 
 		reply->deleteLater();
-		queryReply = 0;
+		queryReply = nullptr;
 		return;
 	}
 
@@ -839,7 +857,7 @@ void MpcImportWindow::receiveQueryReply(QNetworkReply *reply)
 	}
 
 	reply->deleteLater();
-	queryReply = 0;
+	queryReply = nullptr;
 }
 
 void MpcImportWindow::readQueryReply(QNetworkReply * reply)
@@ -853,11 +871,11 @@ void MpcImportWindow::readQueryReply(QNetworkReply * reply)
 		file.write(reply->readAll());		
 		file.close();
 
-		QRegExp cometProvisionalDesignation("[PCDX]/");
-		QRegExp cometDesignation("(\\d)+[PCDX]/");
+		static const QRegularExpression cometIAUDesignation("[PCDXI]/");
+		static const QRegularExpression cometDesignation("(\\d)+[PCDXI]/");
 		QString queryData = ui->lineEditQuery->text().trimmed();
 
-		if (cometDesignation.indexIn(queryData) == 0 || cometProvisionalDesignation.indexIn(queryData) == 0)
+		if (queryData.indexOf(cometDesignation) == 0 || queryData.indexOf(cometIAUDesignation) == 0)
 			objects = readElementsFromFile(MpcComets, file.fileName());
 		else
 			objects = readElementsFromFile(MpcMinorPlanets, file.fileName());
@@ -902,11 +920,10 @@ void MpcImportWindow::readQueryReply(QNetworkReply * reply)
 
 void MpcImportWindow::deleteQueryProgressBar()
 {
-	disconnect(this, SLOT(updateQueryProgress(qint64,qint64)));
 	if (queryProgressBar)
 	{
 		StelApp::getInstance().removeProgressBar(queryProgressBar);
-		queryProgressBar = Q_NULLPTR;
+		queryProgressBar = nullptr;
 	}
 }
 
@@ -928,7 +945,7 @@ void MpcImportWindow::resetCountdown()
 		countdownTimer->stop();
 
 		//If the query is still active, kill it
-		if (queryReply != 0 && queryReply->isRunning())
+		if (queryReply != nullptr && queryReply->isRunning())
 		{
 			abortQuery();
                         ui->labelQueryMessage->setText("The query timed out. You can try again, now or later.");
@@ -952,7 +969,7 @@ void MpcImportWindow::updateCountdown()
 		resetCountdown();
 	}
 	//If there has been an answer
-	else if (countdown > 50 && queryReply == 0)
+	else if (countdown > 50 && queryReply == nullptr)
 	{
 		resetCountdown();
 	}
@@ -969,56 +986,126 @@ void MpcImportWindow::loadBookmarks()
 	bookmarks[MpcMinorPlanets].clear();
 
 	QString bookmarksFilePath(StelFileMgr::getUserDir() + "/modules/SolarSystemEditor/bookmarks.json");
+	bool outdated = false;
 	if (StelFileMgr::isReadable(bookmarksFilePath))
 	{
 		QFile bookmarksFile(bookmarksFilePath);
 		if (bookmarksFile.open(QFile::ReadOnly | QFile::Text))
 		{
-			QVariantMap jsonRoot = StelJsonParser::parse(bookmarksFile.readAll()).toMap();
+			QVariantMap jsonRoot;
+			QString fileVersion = "0.0.0";
+			try
+			{
+				jsonRoot = StelJsonParser::parse(bookmarksFile.readAll()).toMap();
+				bookmarksFile.close();
 
-			QString fileVersion = jsonRoot.value("version").toString();
-			if (fileVersion.isEmpty())
-				fileVersion = "0.0.0";
-			loadBookmarksGroup(jsonRoot.value("mpcMinorPlanets").toMap(), bookmarks[MpcMinorPlanets]);
-			loadBookmarksGroup(jsonRoot.value("mpcComets").toMap(), bookmarks[MpcComets]);
+				fileVersion = jsonRoot.value("version").toString();
+				if (fileVersion.isEmpty())
+					fileVersion = "0.0.0";
 
-			bookmarksFile.close();
+				loadBookmarksGroup(jsonRoot.value("mpcMinorPlanets").toMap(), bookmarks[MpcMinorPlanets]);
+				loadBookmarksGroup(jsonRoot.value("mpcComets").toMap(), bookmarks[MpcComets]);
+			}
+			catch (std::runtime_error &e)
+			{
+				qDebug() << "File format is wrong! Error: " << e.what();
+				outdated = true;
+			}
+
+			if (StelUtils::compareVersions(fileVersion, PACKAGE_VERSION)<0)
+				outdated = true; // Oops... the list is outdated!
 
 			//If nothing was read, continue
-			if (!bookmarks.value(MpcComets).isEmpty() && !bookmarks[MpcMinorPlanets].isEmpty() && StelUtils::compareVersions(fileVersion, SOLARSYSTEMEDITOR_VERSION)==0)
+			if (!bookmarks.value(MpcComets).isEmpty() && !bookmarks[MpcMinorPlanets].isEmpty() && !outdated)
 				return;
 		}
 	}
 
-	qDebug() << "Bookmarks file can't be read. Hard-coded bookmarks will be used.";
+	if (outdated)
+		qDebug() << "Bookmarks file is outdated! The list will be upgraded by hard-coded bookmarks.";
+	else
+		qDebug() << "Bookmarks file can't be read. Hard-coded bookmarks will be used.";
+
+	// Remove outdated bookmarks for minor planets
+	QHashIterator<QString, QString> it(bookmarks[MpcMinorPlanets]);
+	while (it.hasNext())
+	{
+		it.next();
+		if (it.value().contains("dss.stellarium.org") || it.value().contains("2018/Soft00Bright.txt") || it.value().contains("2023/Soft00Bright.txt") || it.value().contains("2024/Soft00Bright.txt") || it.value().contains("2025/Soft00Bright.txt") || it.value().contains("iau/ECS/MPCAT/mpn.txt"))
+			bookmarks[MpcMinorPlanets].remove(it.key());
+	}
 
 	//Initialize with hard-coded values
-	bookmarks[MpcMinorPlanets].insert("MPC's list of bright minor planets at opposition in 2016", "http://www.minorplanetcenter.net/iau/Ephemerides/Bright/2016/Soft00Bright.txt");
-	bookmarks[MpcMinorPlanets].insert("MPC's list of observable distant minor planets", "http://www.minorplanetcenter.net/iau/Ephemerides/Distant/Soft00Distant.txt");
-	bookmarks[MpcMinorPlanets].insert("MPCORB: near-Earth asteroids (NEAs)", "http://www.minorplanetcenter.net/iau/MPCORB/NEA.txt");
-	bookmarks[MpcMinorPlanets].insert("MPCORB: potentially hazardous asteroids (PHAs)", "http://www.minorplanetcenter.net/iau/MPCORB/PHA.txt");
-	bookmarks[MpcMinorPlanets].insert("MPCORB: TNOs, Centaurs and SDOs", "http://www.minorplanetcenter.net/iau/MPCORB/Distant.txt");
-	bookmarks[MpcMinorPlanets].insert("MPCORB: other unusual objects", "http://www.minorplanetcenter.net/iau/MPCORB/Unusual.txt");
-	bookmarks[MpcMinorPlanets].insert("MPCORB: orbits from the latest DOU MPEC", "http://www.minorplanetcenter.net/iau/MPCORB/DAILY.DAT");
-	bookmarks[MpcMinorPlanets].insert("MPCAT: Unusual minor planets (including NEOs)", "http://www.minorplanetcenter.net/iau/ECS/MPCAT/unusual.txt");
-	bookmarks[MpcMinorPlanets].insert("MPCAT: Distant minor planets (Centaurs and transneptunians)", "http://www.minorplanetcenter.net/iau/ECS/MPCAT/distant.txt");
-	bookmarks[MpcComets].insert("MPC's list of observable comets", "http://www.minorplanetcenter.net/iau/Ephemerides/Comets/Soft00Cmt.txt");
-	bookmarks[MpcComets].insert("MPCORB: comets", "http://www.minorplanetcenter.net/iau/MPCORB/CometEls.txt");
+	// NOTE: this list is reordered anyway when loaded
+
+	bookmarks[MpcMinorPlanets].insert("MPC's list of observable critical-list numbered minor planets", "https://www.minorplanetcenter.net/iau/Ephemerides/CritList/Soft00CritList.txt");
+	bookmarks[MpcMinorPlanets].insert("MPC's list of observable distant minor planets",                "https://www.minorplanetcenter.net/iau/Ephemerides/Distant/Soft00Distant.txt");
+	bookmarks[MpcMinorPlanets].insert("MPC's list of observable unusual minor planets",                "https://www.minorplanetcenter.net/iau/Ephemerides/Unusual/Soft00Unusual.txt");
+	bookmarks[MpcMinorPlanets].insert("MPC's list of bright minor planets at opposition in 2026",      "https://www.minorplanetcenter.net/iau/Ephemerides/Bright/2026/Soft00Bright.txt");
+
+	bookmarks[MpcMinorPlanets].insert("MPCORB: near-Earth asteroids (NEAs)",                           "https://www.minorplanetcenter.net/iau/MPCORB/NEA.txt");
+	bookmarks[MpcMinorPlanets].insert("MPCORB: potentially hazardous asteroids (PHAs)",                "https://www.minorplanetcenter.net/iau/MPCORB/PHA.txt");
+	bookmarks[MpcMinorPlanets].insert("MPCORB: TNOs, Centaurs and SDOs",                               "https://www.minorplanetcenter.net/iau/MPCORB/Distant.txt");
+	bookmarks[MpcMinorPlanets].insert("MPCORB: other unusual objects",                                 "https://www.minorplanetcenter.net/iau/MPCORB/Unusual.txt");
+	bookmarks[MpcMinorPlanets].insert("MPCORB: elements of NEAs for current epochs (today)",           "https://www.minorplanetcenter.net/iau/MPCORB/NEAm00.txt");
+	bookmarks[MpcMinorPlanets].insert("MPCORB: orbits from the latest DOU MPEC",                       "https://www.minorplanetcenter.net/iau/MPCORB/DAILY.DAT");
+
+	bookmarks[MpcMinorPlanets].insert("MPCAT: Unusual minor planets (including NEOs)",                 "https://www.minorplanetcenter.net/iau/ECS/MPCAT/unusual.txt");
+	bookmarks[MpcMinorPlanets].insert("MPCAT: Distant minor planets (Centaurs and transneptunians)",   "https://www.minorplanetcenter.net/iau/ECS/MPCAT/distant.txt");
+	bookmarks[MpcMinorPlanets].insert("MPCAT: One-opposition objects (perturbed solutions)",           "https://www.minorplanetcenter.net/iau/ECS/MPCAT/mpo.txt");
+	bookmarks[MpcMinorPlanets].insert("MPCAT: One-opposition objects (unperturbed solutions)",         "https://www.minorplanetcenter.net/iau/ECS/MPCAT/mp1.txt");
+
+	const int start = 0;
+	const int mpn = 90; // number of files for numbered minor planets
+	const int mpu = 62; // number of files for unnumbered minor planets
+	const int nsize = 6;
+	const QChar dash = QChar(0x2014);
+
+	QString limits, idx, leftLimit, rightLimit;
+
+	for (int i=start; i<mpn; i++)
+	{
+		leftLimit = (i==start) ? QString::number(1).rightJustified(nsize, '0') : QString::number(i*10000).rightJustified(nsize, '0');
+		rightLimit = (i==(mpn-1)) ? "..." : QString::number(i*10000 + 9999).rightJustified(nsize, '0');
+		limits = QString("%1%2%3").arg(leftLimit, dash, rightLimit);
+		idx = QString::number(i+1).rightJustified(2, '0');
+		bookmarks[MpcMinorPlanets].insert(
+			QString("MPCAT: Numbered objects (%1)").arg(limits), 
+			QString("http://dss.stellarium.org/MPC/mpn-%1.txt").arg(idx)
+			);
+	}
+
+	for (int i=start; i<mpu; i++)
+	{
+		idx = QString::number(i+1).rightJustified(2, '0');
+		bookmarks[MpcMinorPlanets].insert(
+			QString("MPCAT: Multi-opposition unnumbered objects (part %1)").arg(idx),
+			QString("http://dss.stellarium.org/MPC/mpu-%1.txt").arg(idx)
+			);
+	}
+
+	bookmarks[MpcComets].insert("MPC's list of observable comets",   "https://www.minorplanetcenter.net/iau/Ephemerides/Comets/Soft00Cmt.txt");
+	bookmarks[MpcComets].insert("MPCORB: comets",                    "https://www.minorplanetcenter.net/iau/MPCORB/CometEls.txt");
+	bookmarks[MpcComets].insert("MPCORB: all comets and A/-objects", "https://www.minorplanetcenter.net/iau/MPCORB/AllCometEls.txt");
+
+	bookmarks[MpcComets].insert("Gideon van Buitenen: comets",       "http://astro.vanbuitenen.nl/cometelements?format=mpc&mag=obs");
 
 	//Try to save them to a file
 	saveBookmarks();
 }
 
-void MpcImportWindow::loadBookmarksGroup(QVariantMap source, Bookmarks & bookmarkGroup)
+void MpcImportWindow::loadBookmarksGroup(const QVariantMap &source, Bookmarks & bookmarkGroup)
 {
 	if (source.isEmpty())
 		return;
 
-	foreach (QString title, source.keys())
+	QMapIterator<QString, QVariant> it(source);
+	while (it.hasNext())
 	{
-		QString url = source.value(title).toString();
+		it.next();
+		QString url = it.value().toString();
 		if (!url.isEmpty())
-			bookmarkGroup.insert(title, url);
+			bookmarkGroup.insert(it.key(), url);
 	}
 }
 
@@ -1046,7 +1133,7 @@ void MpcImportWindow::saveBookmarks()
 		QFile bookmarksFile(bookmarksFilePath);
 		if (bookmarksFile.open(QFile::WriteOnly | QFile::Truncate | QFile::Text))
 		{
-			jsonRoot.insert("version", SOLARSYSTEMEDITOR_VERSION);
+			jsonRoot.insert("version", PACKAGE_VERSION);
 
 			QVariantMap minorPlanetsObject;
 			saveBookmarksGroup(bookmarks[MpcMinorPlanets], minorPlanetsObject);
@@ -1076,8 +1163,10 @@ void MpcImportWindow::saveBookmarks()
 
 void MpcImportWindow::saveBookmarksGroup(Bookmarks & bookmarkGroup, QVariantMap & output)
 {
-	foreach (QString title, bookmarkGroup.keys())
+	QHashIterator<QString, QString>it(bookmarkGroup);
+	while (it.hasNext())
 	{
-		output.insert(title, bookmarkGroup.value(title));
+		it.next();
+		output.insert(it.key(), it.value());
 	}
 }

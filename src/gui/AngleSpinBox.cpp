@@ -26,6 +26,7 @@
 #include <QWidget>
 #include <QLocale>
 #include <limits>
+#include <QRegularExpression>
 
 AngleSpinBox::AngleSpinBox(QWidget* parent, DisplayFormat format, PrefixType prefix)
 	: QAbstractSpinBox(parent),
@@ -36,7 +37,7 @@ AngleSpinBox::AngleSpinBox(QWidget* parent, DisplayFormat format, PrefixType pre
 	  minRad(-std::numeric_limits<double>::max()),
 	  maxRad( std::numeric_limits<double>::max())
 {
-	connect(this, SIGNAL(editingFinished()), this, SLOT(updateValue()));
+	connect(this, &AngleSpinBox::editingFinished, this, &AngleSpinBox::updateValue);
 	formatText();
 	setWrapping(false); // but should be set true for longitudinal cycling
 }
@@ -47,17 +48,13 @@ const QString AngleSpinBox::positivePrefix(PrefixType prefix)
 	{
 		case NormalPlus:
 			return("+");
-			break;
 		case Longitude:
-			return(q_("E")+" ");
-			break;
+			return(qc_("E", "longitude")+" ");
 		case Latitude:
-			return(q_("N")+" ");
-			break;
+			return(qc_("N", "latitude")+" ");
 		case Normal:
 		default:
 			return("");
-			break;
 	}
 }
 
@@ -67,17 +64,13 @@ const QString AngleSpinBox::negativePrefix(PrefixType prefix)
 	{
 		case NormalPlus:
 			return(QLocale().negativeSign());
-			break;
 		case Longitude:
-			return(q_("W")+" ");
-			break;
+			return(qc_("W", "longitude")+" ");
 		case Latitude:
-			return(q_("S")+" ");
-			break;
+			return(qc_("S", "latitude")+" ");
 		case Normal:
 		default:
 			return(QLocale().negativeSign());
-			break;
 	}
 }
 
@@ -92,7 +85,8 @@ AngleSpinBox::AngleSpinboxSection AngleSpinBox::getCurrentSection() const
 	const QString str = lineEdit()->text();
 	
 	// Regexp must not have "+-" immediately behind "[" !
-	int cPosMin = str.indexOf(QRegExp("^["+q_("N")+q_("S")+q_("E")+q_("W")+"+-]"), 0);
+	static QRegularExpression cardExp("^["+qc_("N", "latitude")+qc_("S", "latitude")+qc_("E", "longitude")+qc_("W", "longitude")+"+-]");
+	int cPosMin = str.indexOf(cardExp, 0);
 	// without prefix (e.g. right ascension): avoid unwanted negating!
 	if ((cPosMin==-1) && (cursorPos==0)) {
 		return SectionDegreesHours;
@@ -104,19 +98,22 @@ AngleSpinBox::AngleSpinboxSection AngleSpinBox::getCurrentSection() const
 	}
 	
 	cPosMin = cPosMax;
-	cPosMax = str.indexOf(QRegExp(QString("[dh%1]").arg(QChar(176))), 0)+1;
+	static const QRegularExpression dExp("[dh°]");
+	cPosMax = str.indexOf(dExp, 0)+1;
 	if (cursorPos >= cPosMin && cursorPos <= cPosMax) {
 		return SectionDegreesHours;
 	}
 	
 	cPosMin = cPosMax;
-	cPosMax = str.indexOf(QRegExp("[m']"), 0)+1;
+	static const QRegularExpression mExp("[m']");
+	cPosMax = str.indexOf(mExp, 0)+1;
 	if (cursorPos > cPosMin && cursorPos <= cPosMax) {
 		return SectionMinutes;
 	}
 	
 	cPosMin = cPosMax;
-	cPosMax = str.indexOf(QRegExp("[s\"]"), 0)+1;
+	static const QRegularExpression sExp("[s\"]");
+	cPosMax = str.indexOf(sExp, 0)+1;
 	if (cursorPos > cPosMin && cursorPos <= cPosMax) {
 		return SectionSeconds;
 	}
@@ -179,12 +176,14 @@ void AngleSpinBox::stepBy (int steps)
 	radAngle=qMax(radAngle, minRad);
 	formatText();
 	lineEdit()->setCursorPosition(cursorPos);
-	emit(valueChanged());
+	emit valueChanged();
+	emit valueChangedDeg(valueDegrees());
+	emit valueChangedRad(valueRadians());
 }
 
 QValidator::State AngleSpinBox::validate(QString& input, int& pos) const
 {
-    Q_UNUSED(pos);
+	Q_UNUSED(pos)
 	QValidator::State state;
 	stringToDouble(input, &state);
 	return state;
@@ -194,7 +193,9 @@ void AngleSpinBox::clear()
 {
 	radAngle = 0.0;
 	formatText();
-	emit(valueChanged());
+	emit valueChanged();
+	emit valueChangedDeg(valueDegrees());
+	emit valueChangedRad(valueRadians());
 }
 
 QAbstractSpinBox::StepEnabled AngleSpinBox::stepEnabled() const
@@ -202,12 +203,12 @@ QAbstractSpinBox::StepEnabled AngleSpinBox::stepEnabled() const
 	return (StepUpEnabled|StepDownEnabled);
 }
 
-double AngleSpinBox::valueRadians()
+double AngleSpinBox::valueRadians() const
 {
 	return radAngle;
 } 
 
-double AngleSpinBox::valueDegrees()
+double AngleSpinBox::valueDegrees() const
 {
 	return radAngle*(180./M_PI);
 } 
@@ -240,24 +241,27 @@ double AngleSpinBox::stringToDouble(QString input, QValidator::State* state, Pre
 		input = input.mid(1);
 	}
 
-	QRegExp dmsRx("^\\s*(\\d+)\\s*[d\\x00b0](\\s*(\\d+(\\.\\d*)?)\\s*[m'](\\s*(\\d+(\\.\\d*)?)\\s*[s\"]\\s*)?)?$", 
-                  Qt::CaseInsensitive);
-	QRegExp hmsRx("^\\s*(\\d+)\\s*h(\\s*(\\d+(\\.\\d*)?)\\s*[m'](\\s*(\\d+(\\.\\d*)?)\\s*[s\"]\\s*)?)?$", 
-                  Qt::CaseInsensitive);
-	QRegExp decRx("^(\\d+(\\.\\d*)?)(\\s*[\\x00b0]\\s*)?$");
-	QRegExp badRx("[^hdms0-9 \\x00b0'\"\\.]", Qt::CaseInsensitive);
+	static const QRegularExpression dmsRx("^\\s*(\\d+)\\s*[d°](\\s*(\\d+(\\.\\d*)?)\\s*[m'](\\s*(\\d+(\\.\\d*)?)\\s*[s\"]\\s*)?)?$",
+		  QRegularExpression::CaseInsensitiveOption);
+	static const QRegularExpression hmsRx("^\\s*(\\d+)\\s*h(\\s*(\\d+(\\.\\d*)?)\\s*[m'](\\s*(\\d+(\\.\\d*)?)\\s*[s\"]\\s*)?)?$",
+		  QRegularExpression::CaseInsensitiveOption);
+	static const QRegularExpression decRx(u8"^(\\d+(\\.\\d*)?)(\\s*\u00b0\\s*)?$");
+	static const QRegularExpression badRx("[^hdms0-9 °'\"\\.]", QRegularExpression::CaseInsensitiveOption);
+	QRegularExpressionMatch dmsMatch=dmsRx.match(input);
+	QRegularExpressionMatch hmsMatch=hmsRx.match(input);
+	QRegularExpressionMatch decMatch=decRx.match(input);
 
 	QValidator::State dummy;
 	if (state == Q_NULLPTR)
 	{
 		state = &dummy;
 	}
-		
-	if (dmsRx.exactMatch(input))
+
+	if (dmsMatch.hasMatch())
 	{
-		double degree = dmsRx.capturedTexts().at(1).toDouble();
-		double minute = dmsRx.capturedTexts().at(3).toDouble();
-		double second = dmsRx.capturedTexts().at(6).toDouble();
+		double degree = dmsMatch.captured(1).toDouble();
+		double minute = dmsMatch.captured(3).toDouble();
+		double second = dmsMatch.captured(6).toDouble();
 		if (degree > 360.0 || degree < -360.0)
 		{
 			*state = QValidator::Invalid;
@@ -279,11 +283,11 @@ double AngleSpinBox::stringToDouble(QString input, QValidator::State* state, Pre
 		*state = QValidator::Acceptable;
 		return (sign * (degree + (minute/60.0) + (second/3600.0))) * M_PI / 180.0;
 	}
-	else if (hmsRx.exactMatch(input))
+	else if (hmsMatch.hasMatch())
 	{
-		double hour   = hmsRx.capturedTexts().at(1).toDouble();
-		double minute = hmsRx.capturedTexts().at(3).toDouble();
-		double second = hmsRx.capturedTexts().at(6).toDouble();
+		double hour   = hmsMatch.captured(1).toDouble();
+		double minute = hmsMatch.captured(3).toDouble();
+		double second = hmsMatch.captured(6).toDouble();
 		if (hour >= 24.0 || hour < 0.0)
 		{
 			*state = QValidator::Invalid;
@@ -305,9 +309,9 @@ double AngleSpinBox::stringToDouble(QString input, QValidator::State* state, Pre
 		*state = QValidator::Acceptable;
 		return sign * (((360.0*hour/24.0) + (minute*15/60.0) + (second*15/3600.0)) * M_PI / 180.0);
 	}
-	else if (decRx.exactMatch(input))
+	else if (decMatch.hasMatch())
 	{
-		double dec = decRx.capturedTexts().at(1).toDouble();
+		double dec = decMatch.captured(1).toDouble();
 		if (dec < 0.0 || dec > 360.0)
 		{
 			*state = QValidator::Invalid;
@@ -335,7 +339,7 @@ void AngleSpinBox::updateValue(void)
 	if (state != QValidator::Acceptable)
 		return;
 
-	if (radAngle == a)
+	if (qFuzzyCompare(radAngle, a))
 		return;
 	radAngle = a;
 
@@ -350,7 +354,9 @@ void AngleSpinBox::updateValue(void)
 	radAngle=qMax(radAngle, minRad);
 
 	formatText();
-	emit(valueChanged());
+	emit valueChanged();
+	emit valueChangedDeg(valueDegrees());
+	emit valueChangedRad(valueRadians());
 }
 
 void AngleSpinBox::setRadians(double radians)
@@ -367,6 +373,7 @@ void AngleSpinBox::setDegrees(double degrees)
 
 void AngleSpinBox::formatText(void)
 {
+	const int cursorPos=lineEdit()->cursorPosition();
 	switch (angleSpinBoxFormat)
 	{
 		case DMSLetters:
@@ -391,8 +398,8 @@ void AngleSpinBox::formatText(void)
 				sign=true;
 			}
 
-			d = (int)angle;
-			m = (int)((angle - d)*60);
+			d = static_cast<int>(angle);
+			m = static_cast<int>((angle - d)*60);
 			s = (angle-d)*3600-60*m;
 
 			// we may have seconds as 60 and one less minute...
@@ -410,9 +417,7 @@ void AngleSpinBox::formatText(void)
 			}
 
 			// fix when we have tiny tiny tiny values.
-			if (s < ::pow(10.0, -1 * (decimalPlaces+1)))
-				s= 0.0;
-			else if (s < 0.0 && 0.0 - ::pow(10.0, -1 * (decimalPlaces+1)))
+			if (abs(s) < ::pow(10.0, -1 * (decimalPlaces+1)))
 				s= 0.0;
 
 			QString signInd = positivePrefix(currentPrefixType);
@@ -423,8 +428,8 @@ void AngleSpinBox::formatText(void)
 				lineEdit()->setText(QString("%1%2d %3m %4s")
                                     .arg(signInd).arg(d).arg(m).arg(s, 0, 'f', decimalPlaces, ' '));
 			else
-				lineEdit()->setText(QString("%1%2%3 %4' %5\"")
-                                    .arg(signInd).arg(d).arg(QChar(176)).arg(m)
+				lineEdit()->setText(QString("%1%2° %3' %4\"")
+				    .arg(signInd).arg(d).arg(m)
                                     .arg(s, 0, 'f', decimalPlaces, ' '));
 			break;
 		}
@@ -437,8 +442,8 @@ void AngleSpinBox::formatText(void)
 			angle = fmod(angle,2.0*M_PI);
 			if (angle < 0.0) angle += 2.0*M_PI; // range: [0..2.0*M_PI)
 			angle *= 12./M_PI;
-			h = (unsigned int)angle;
-			m = (unsigned int)((angle-h)*60);
+			h = static_cast<unsigned int>(angle);
+			m = static_cast<unsigned int>((angle-h)*60);
 			s = (angle-h)*3600.-60.*m;
 
 			// we may have seconds as 60 and one less minute...
@@ -456,9 +461,7 @@ void AngleSpinBox::formatText(void)
 			}
 
 			// fix when we have tiny tiny tiny values.
-			if (s < ::pow(10.0, -1 * (decimalPlaces+1)))
-				s= 0.0;
-			else if (s < 0.0 && 0.0 - ::pow(10.0, -1 * (decimalPlaces+1)))
+			if (abs(s) < ::pow(10.0, -1 * (decimalPlaces+1)))
 				s= 0.0;
 
 			if (angleSpinBoxFormat == HMSLetters)
@@ -480,18 +483,60 @@ void AngleSpinBox::formatText(void)
 				signInd = negativePrefix(currentPrefixType);
 			}
 
-			lineEdit()->setText(QString("%1%2%3")
+			lineEdit()->setText(QString("%1%2°")
                                 .arg(signInd)
-                                .arg(fmod(angle * 180.0 / M_PI, 360.0), 0, 'f', decimalPlaces, ' ')
-                                .arg(QChar(176)));
+				.arg(fmod(angle * 180.0 / M_PI, 360.0), 0, 'f', decimalPlaces, ' '));
 			break;
 		}
 		default:
 		{
-			qWarning() << "AngleSpinBox::formatText - WARNING - unknown format" 
-                       << (int)(angleSpinBoxFormat);
+			qWarning() << "AngleSpinBox::formatText: unknown format" << static_cast<int>(angleSpinBoxFormat);
 			break;
 		}
 	}
+	lineEdit()->setCursorPosition(cursorPos);
 }
 
+QSize AngleSpinBox::minimumSizeHint() const
+{
+	QString refText;
+	const auto signPlaceholder = minRad >= 0 ? positivePrefix(currentPrefixType) : negativePrefix(currentPrefixType);
+	switch (angleSpinBoxFormat)
+	{
+		case DMSLetters:
+		case DMSSymbols:
+		case DMSLettersUnsigned:
+		case DMSSymbolsUnsigned:
+		{
+			if (angleSpinBoxFormat == DMSLetters || angleSpinBoxFormat == DMSLettersUnsigned)
+				refText = QString("%1%2d %3m %4s").arg(signPlaceholder).arg(359).arg(59).arg(0., 0, 'f', decimalPlaces, ' ');
+			else
+				refText = QString("%1%2° %3' %4\"").arg(signPlaceholder).arg(359).arg(59).arg(0., 0, 'f', decimalPlaces, ' ');
+			break;
+		}
+		case HMSLetters:
+		case HMSSymbols:
+		{
+			if (angleSpinBoxFormat == HMSLetters)
+				refText = QString("%1h %2m %3s").arg(23).arg(59).arg(0., 0, 'f', decimalPlaces, ' ');
+			else
+				refText = QString("%1h %2' %3\"").arg(23).arg(59).arg(0., 0, 'f', decimalPlaces, ' ');
+			break;
+		}
+		case DecimalDeg:
+		{
+			refText = QString("%1%2°").arg(signPlaceholder).arg(360., 0, 'f', decimalPlaces, ' ');
+			break;
+		}
+		default:
+		{
+			qWarning() << "AngleSpinBox::updateSizeHint: unknown format" << static_cast<int>(angleSpinBoxFormat);
+			break;
+		}
+	}
+	const QFontMetrics fm(font());
+	const auto minWidth = fm.size(Qt::TextSingleLine, refText).width();
+	auto size = QAbstractSpinBox::minimumSizeHint();
+	size.rwidth() += minWidth;
+	return size;
+}

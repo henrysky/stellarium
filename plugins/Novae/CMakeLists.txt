@@ -1,13 +1,5 @@
-SET(NOVAE_VERSION "0.1.4")
-
-IF(APPLE)
-     SET(CMAKE_INSTALL_PREFIX $ENV{HOME}/Library/Application\ Support/Stellarium)
-ElSE(APPLE)
-     SET(CMAKE_INSTALL_PREFIX $ENV{HOME}/.stellarium)
-ENDIF(APPLE)
-
-ADD_DEFINITIONS(-DNOVAE_PLUGIN_VERSION="${NOVAE_VERSION}")
+# This is the cmake config file for the Bright Novae plugin
+ADD_DEFINITIONS(-DNOVAE_PLUGIN_LICENSE="GNU GPLv2 or later")
+# This plugin uses PACKAGE_VERSION from StelVersion.hpp, so no define for plugin version.
 
 ADD_SUBDIRECTORY( src )
-
-INSTALL(FILES DESTINATION "modules/Novae")

@@ -20,18 +20,16 @@
  */
  
 #include "MinorPlanet.hpp"
-
-#include "StelApp.hpp"
+#include "Orbit.hpp"
 #include "StelCore.hpp"
-
-#include "StelTexture.hpp"
-#include "StelTextureMgr.hpp"
+#include "StelLocaleMgr.hpp"
 #include "StelTranslator.hpp"
-#include "StelUtils.hpp"
-#include "StelFileMgr.hpp"
 
-#include <QRegExp>
+#include <QRegularExpression>
 #include <QDebug>
+#include <QElapsedTimer>
+#include <QtMath>
+#include <algorithm>
 
 MinorPlanet::MinorPlanet(const QString& englishName,
 			 double radius,
@@ -39,12 +37,12 @@ MinorPlanet::MinorPlanet(const QString& englishName,
 			 Vec3f halocolor,
 			 float albedo,
 			 float roughness,
-			 //float outgas_intensity,
-			 //float outgas_falloff,
 			 const QString& atexMapName,
+			 const QString& anormalMapName,
+			 const QString& ahorizonMapName,
 			 const QString& aobjModelName,
 			 posFuncType coordFunc,
-			 void* auserDataPtr,
+			 KeplerOrbit* orbitPtr,
 			 OsculatingFunctType *osculatingFunc,
 			 bool acloseOrbit,
 			 bool hidden,
@@ -55,13 +53,12 @@ MinorPlanet::MinorPlanet(const QString& englishName,
 		  halocolor,
 		  albedo,
 		  roughness,
-		  //0.f, // outgas_intensity,
-		  //0.f, // outgas_falloff,
 		  atexMapName,
-		  "",
+		  anormalMapName,
+		  ahorizonMapName,
 		  aobjModelName,
 		  coordFunc,
-		  auserDataPtr,
+		  orbitPtr,
 		  osculatingFunc,
 		  acloseOrbit,
 		  hidden,
@@ -69,69 +66,46 @@ MinorPlanet::MinorPlanet(const QString& englishName,
 		  true,  //Halo
 		  pTypeStr),
 	minorPlanetNumber(0),
-	slopeParameter(-1.0f), //== mark as uninitialized: used in getVMagnitude()
-	semiMajorAxis(0.),
-	nameIsProvisionalDesignation(false),
-	properName(englishName)
+	slopeParameter(-10.0f), // -10 == mark as uninitialized: used in getVMagnitude()
+	nameIsIAUDesignation(false),
+	iauDesignationText(QString()),
+	extraDesignations(),
+	properName(englishName),
+	b_v(99.f),
+	specT(QString()),
+	specB(QString())
 {
-	//TODO: Fix the name
-	// - Detect numeric prefix and set number if any
-	// - detect provisional designation
-	// - create the HTML name
-	//Try to detect number
-	//TODO: Move this to the minor planet parse code in the plug-in?	
-	/*
-	QString name = englishName;
-	QRegExp bracketedNumberPrefixPattern("^\\((\\d+)\\)\\s");
-	QRegExp freeNumberPrefixPattern("^(\\d+)\\s[A-Za-z]{3,}");
-	if (bracketedNumberPrefixPattern.indexIn(name) == 0)
-	{
-		QString numberString = bracketedNumberPrefixPattern.cap(1);
-		bool ok = false;
-		number = numberString.toInt(&ok);
-		if (!ok)
-			number = 0;
-
-		//TODO: Handle a name consisting only of a number
-		name.remove(0, numberString.length() + 3);
-		htmlName = QString("(%1) ").arg(number);
-	}
-	else if (freeNumberPrefixPattern.indexIn(name) == 0)
-	{
-		QString numberString =freeNumberPrefixPattern.cap(1);
-		bool ok = false;
-		number = numberString.toInt(&ok);
-		if (!ok)
-			number = 0;
-
-		//TODO: Handle a name consisting only of a number
-		name.remove(0, numberString.length() + 3);
-		htmlName = QString("(%1) ").arg(number);
-	}*/
-
-	//Try to detect a naming conflict
+	//Try to handle an occasional naming conflict between a moon and asteroid. Conflicting names are also shown with appended *.
 	if (englishName.endsWith('*'))
-		properName = englishName.left(englishName.count() - 1);
+		properName = englishName.left(englishName.length() - 1);
 
-	//Try to detect provisional designation	
-	QString provisionalDesignation = renderProvisionalDesignationinHtml(englishName);
-	if (!provisionalDesignation.isEmpty())
+	//Try to detect IAU provisional designation
+	QString iauDesignation = renderIAUDesignationinHtml(englishName);
+	if (!iauDesignation.isEmpty())
 	{
-		nameIsProvisionalDesignation = true;
-		provisionalDesignationHtml = provisionalDesignation;
+		nameIsIAUDesignation = true;
+		iauDesignationHtml = iauDesignation;
 	}
 }
 
 MinorPlanet::~MinorPlanet()
 {
-	//Do nothing for the moment
+	// Clear orbitPtr so Planet::~Planet() does not dereference a dangling
+	// pointer. activeEpochOrbit (unique_ptr) deletes the KeplerOrbit
+	// automatically when this MinorPlanet is destroyed.
+	if (orbitPtr == activeEpochOrbit.get())
+		orbitPtr = nullptr;
 }
 
-void MinorPlanet::setSemiMajorAxis(double value)
+void MinorPlanet::setSpectralType(const QString &sT, const QString &sB)
 {
-	semiMajorAxis = value;
-	// GZ: in case we have very many asteroids, this helps improving speed usually without sacrificing accuracy:
-	deltaJDE = 2.0*qMax(semiMajorAxis, 0.1)*StelCore::JD_SECOND;
+	specT = sT;
+	specB = sB;
+}
+
+void MinorPlanet::setColorIndexBV(float bv)
+{
+	b_v = bv;
 }
 
 void MinorPlanet::setMinorPlanetNumber(int number)
@@ -144,200 +118,195 @@ void MinorPlanet::setMinorPlanetNumber(int number)
 
 void MinorPlanet::setAbsoluteMagnitudeAndSlope(const float magnitude, const float slope)
 {
-	if (slope < 0 || slope > 1.0)
+	if ((slope < -1.0f) || (slope > 2.0f))
 	{
-		qDebug() << "MinorPlanet::setAbsoluteMagnitudeAndSlope(): Invalid slope parameter value (must be between 0 and 1)";
+		// G "should" be between 0 and 1, but may be somewhat outside.
+		qWarning() << "MinorPlanet::setAbsoluteMagnitudeAndSlope(): Suspect slope parameter value" <<
+			    QString::number(slope, 'f', 2) << "for" << getEnglishName() <<
+			    ", expected between -1 and 2, mostly [0..1])";
 		return;
 	}
-
-	//TODO: More checks?
-	//TODO: Make it set-once like the number?
-
 	absoluteMagnitude = magnitude;
 	slopeParameter = slope;
 }
 
-void MinorPlanet::setProvisionalDesignation(QString designation)
+void MinorPlanet::updateEquatorialRadius(void)
 {
-	//TODO: This feature has to be implemented better, anyway.
-	provisionalDesignationHtml = renderProvisionalDesignationinHtml(designation);
+	if (absoluteMagnitude <= -99.f)
+	{
+		qWarning() << "MinorPlanet::updateEquatorialRadius():" <<
+				"invalid absoluteMagnitude for" << getEnglishName();
+		return;
+	}
+	if (equatorialRadius <= 0.)
+	{
+		if (albedo <= 0.0f)
+		{
+			// ESA NEOCC and NASA CNEOS assume albedo between 0.05 and 0.25
+			// https://neo.ssa.esa.int/definitions-assumptions
+			albedo = 0.15f;
+		}
+		// Estimate as described at http://www.physics.sfasu.edu/astro/asteroids/sizemagnitude.html
+		float diameterKm = 1329.f / std::sqrt(albedo) * std::pow(10.f, -0.2f * absoluteMagnitude);
+		equatorialRadius = 0.5 * diameterKm / AU;
+	}
 }
 
-QString MinorPlanet::getInfoString(const StelCore *core, const InfoStringGroup &flags) const
+void MinorPlanet::setIAUDesignation(const QString &designation)
 {
-	//Mostly copied from Planet::getInfoString():
+	//TODO: This feature has to be implemented better, anyway.
+	if (!designation.isEmpty())
+	{
+		iauDesignationHtml = renderIAUDesignationinHtml(designation);
+		iauDesignationText = designation;
+		nameIsIAUDesignation = false;
+	}
+}
 
+QString MinorPlanet::getEnglishName() const
+{
+	return (minorPlanetNumber ? QString("(%1) %2").arg(QString::number(minorPlanetNumber), englishName) : englishName);
+}
+
+QString MinorPlanet::getNameI18n() const
+{
+	return (minorPlanetNumber ? QString("(%1) %2").arg(QString::number(minorPlanetNumber), nameI18) : nameI18);
+}
+
+QString MinorPlanet::getInfoStringName(const StelCore *core, const InfoStringGroup& flags) const
+{
+	Q_UNUSED(core) Q_UNUSED(flags)
+	// rtl tracks the right-to-left status of the text in the current position.
+	const bool rtl = StelApp::getInstance().getLocaleMgr().isSkyRTL();
 	QString str;
 	QTextStream oss(&str);
-	double az_app, alt_app;
-	StelUtils::rectToSphe(&az_app,&alt_app,getAltAzPosApparent(core));
-	bool withDecimalDegree = StelApp::getInstance().getFlagShowDecimalDegrees();
-	double distanceAu = getJ2000EquatorialPos(core).length();
-	Q_UNUSED(az_app);
 
-	if (flags&Name)
+	oss << (rtl ? "<h2 dir=\"rtl\">" : "<h2 dir=\"ltr\">");
+	if (nameIsIAUDesignation)
 	{
-		oss << "<h2>";
 		if (minorPlanetNumber)
 			oss << QString("(%1) ").arg(minorPlanetNumber);
-		if (nameIsProvisionalDesignation)
-			oss << provisionalDesignationHtml;
-		else
-			oss << getNameI18n();  // UI translation can differ from sky translation
-		oss.setRealNumberNotation(QTextStream::FixedNotation);
-		oss.setRealNumberPrecision(1);
-		if (sphereScale != 1.f)
-			oss << QString::fromUtf8(" (\xC3\x97") << sphereScale << ")";
-		oss << "</h2>";
-		if (!nameIsProvisionalDesignation && !provisionalDesignationHtml.isEmpty())
-		{
-			oss << QString(q_("Provisional designation: %1")).arg(provisionalDesignationHtml);
-			oss << "<br>";
-		}
+		oss << iauDesignationHtml;
 	}
+	else
+		oss << getNameI18n();  // UI translation can differ from sky translation
 
-	if (flags&ObjectType && getPlanetType()!=isUNDEFINED)
-	{
-		oss << q_("Type: <b>%1</b>").arg(q_(getPlanetTypeString())) << "<br />";
-	}
+	QStringList designations;
+	if (!nameIsIAUDesignation && !iauDesignationHtml.isEmpty())
+		designations << iauDesignationHtml;
+	if (!getExtraDesignations().isEmpty())
+		designations << getExtraDesignations();
+	if (!designations.isEmpty())
+		oss << QString(" (%1)").arg(designations.join(" - "));
 
-	if (flags&Magnitude)
-	{
-	    if (core->getSkyDrawer()->getFlagHasAtmosphere() && (alt_app>-3.0*M_PI/180.0)) // Don't show extincted magnitude much below horizon where model is meaningless.
-		oss << q_("Magnitude: <b>%1</b> (after extinction: <b>%2</b>)").arg(QString::number(getVMagnitude(core), 'f', 2),
-										QString::number(getVMagnitudeWithExtinction(core), 'f', 2)) << "<br>";
-	    else
-		oss << q_("Magnitude: <b>%1</b>").arg(getVMagnitude(core), 0, 'f', 2) << "<br>";
+	oss.setRealNumberNotation(QTextStream::FixedNotation);
+	oss.setRealNumberPrecision(1);
+	if (sphereScale != 1.)
+		oss << " (\u00D7" << sphereScale << ")";
 
-	}
+	oss << "</h2>";
 
-	if (flags&AbsoluteMagnitude)
-	{
-		//TODO: Make sure absolute magnitude is a sane value
-		//If the H-G system is not used, use the default radius/albedo mechanism
-		if (slopeParameter < 0)
-		{
-			oss << q_("Absolute Magnitude: %1").arg(getVMagnitude(core) - 5. * (std::log10(distanceAu*AU/PARSEC)-1.), 0, 'f', 2) << "<br>";
-		}
-		else
-		{
-			oss << q_("Absolute Magnitude: %1").arg(absoluteMagnitude, 0, 'f', 2) << "<br>";
-		}
-	}
+	return str;
+}
 
-	oss << getPositionInfoString(core, flags);
+QString MinorPlanet::getNarrationName(const StelCore *core, const InfoStringGroup& flags) const
+{
+	Q_UNUSED(core) Q_UNUSED(flags)
+	QString str;
+	QTextStream oss(&str);
 
-	if (flags&Distance)
-	{
-		double hdistanceAu = getHeliocentricEclipticPos().length();
-		double hdistanceKm = AU * hdistanceAu;
-		if (englishName!="Sun")
-		{
-			if (hdistanceAu < 0.1)
-			{
-				// xgettext:no-c-format
-				oss << QString(q_("Distance from Sun: %1AU (%2 km)"))
-				       .arg(hdistanceAu, 0, 'f', 6)
-				       .arg(hdistanceKm, 0, 'f', 3);
-			}
-			else
-			{
-				// xgettext:no-c-format
-				oss << QString(q_("Distance from Sun: %1AU (%2 Mio km)"))
-				       .arg(hdistanceAu, 0, 'f', 3)
-				       .arg(hdistanceKm / 1.0e6, 0, 'f', 3);
-			}
-			oss << "<br>";
-		}
-		double distanceKm = AU * distanceAu;
-		if (distanceAu < 0.1)
-		{
-			// xgettext:no-c-format
-			oss << QString(q_("Distance: %1AU (%2 km)"))
-				   .arg(distanceAu, 0, 'f', 6)
-				   .arg(distanceKm, 0, 'f', 3);
-		}
-		else
-		{
-			// xgettext:no-c-format
-			oss << QString(q_("Distance: %1AU (%2 Mio km)"))
-				   .arg(distanceAu, 0, 'f', 3)
-				   .arg(distanceKm / 1.0e6, 0, 'f', 3);
-		}
-		oss << "<br>";
-	}
+	oss << getNameI18n();  // UI translation can differ from sky translation
 
-	float aSize = 2.*getAngularSize(core)*M_PI/180.;
-	if (flags&Size && aSize>1e-6)
-	{
-		if (withDecimalDegree)
-			oss << q_("Apparent diameter: %1").arg(StelUtils::radToDecDegStr(aSize,5,false,true)) << "<br>";
-		else
-			oss << q_("Apparent diameter: %1").arg(StelUtils::radToDmsStr(aSize, true)) << "<br>";
-	}
+	QStringList designations;
+	if (!nameIsIAUDesignation && !iauDesignationHtml.isEmpty())
+		designations << iauDesignationHtml;
+	if (!getExtraDesignations().isEmpty())
+		designations << getExtraDesignations();
+	if (!designations.isEmpty())
+		oss << QString(" (%1)").arg(designations.join(q_(" or ")));
 
-	// If semi-major axis not zero then calculate and display orbital period for asteroid in days
-	double siderealPeriod = getSiderealPeriod();
+	if (sphereScale != 1.)
+		oss << " (" << QString(qc_("magnified %1 times", "object narration")).arg(StelUtils::narrateDecimal(sphereScale, 1)) << ")";
+
+	oss << " . . ";
+
+	return str;
+}
+
+QString MinorPlanet::getInfoStringExtra(const StelCore *core, const InfoStringGroup& flags) const
+{
+	Q_UNUSED(core)
+	QString str;
+	QTextStream oss(&str);
 	if (flags&Extra)
 	{
-		if (siderealPeriod>0)
-		{
-			// TRANSLATORS: Sidereal (orbital) period for solar system bodies in days and in Julian years (symbol: a)
-			oss << q_("Sidereal period: %1 days (%2 a)").arg(QString::number(siderealPeriod, 'f', 2)).arg(QString::number(siderealPeriod/365.25, 'f', 3)) << "<br>";
-		}
+		oss << Planet::getInfoStringExtra(core, flags);
+		if (!specT.isEmpty())
+			// TRANSLATORS: Tholen spectral taxonomic classification of asteroids
+			oss << QString("%1: %2<br/>").arg(q_("Tholen spectral type"), specT);
 
-		const Vec3d& observerHelioPos = core->getObserverHeliocentricEclipticPos();
-		const double elongation = getElongation(observerHelioPos);
-
-		if (withDecimalDegree)
-		{
-			oss << QString(q_("Phase Angle: %1")).arg(StelUtils::radToDecDegStr(getPhaseAngle(observerHelioPos),4,false,true)) << "<br>";
-			oss << QString(q_("Elongation: %1")).arg(StelUtils::radToDecDegStr(elongation,4,false,true)) << "<br>";
-		}
-		else
-		{
-			oss << QString(q_("Phase Angle: %1")).arg(StelUtils::radToDmsStr(getPhaseAngle(observerHelioPos), true)) << "<br>";
-			oss << QString(q_("Elongation: %1")).arg(StelUtils::radToDmsStr(elongation, true)) << "<br>";
-		}
+		if (!specB.isEmpty())
+			// TRANSLATORS: SMASSII spectral taxonomic classification of asteroids
+			oss << QString("%1: %2<br/>").arg(q_("SMASSII spectral type"), specB);
 	}
+	return str;
+}
 
-	postProcessInfoString(str, flags);
+QString MinorPlanet::getNarrationExtra(const StelCore *core, const InfoStringGroup& flags) const
+{
+	Q_UNUSED(core)
+	QString str;
+	QTextStream oss(&str);
+	if (flags&Extra)
+	{
+		oss << Planet::getNarrationExtra(core, flags);
+		if (!specT.isEmpty())
+			// TRANSLATORS: Tholen spectral taxonomic classification of asteroids
+			oss << QString(qc_("Its Tholen spectral type is %1", "planet narration")).arg(specT) << ". ";
 
+		if (!specB.isEmpty())
+			// TRANSLATORS: SMASSII spectral taxonomic classification of asteroids
+			oss << QString(qc_("Its SMASSII spectral type is", "planet narration")).arg(specB) << ". ";
+	}
 	return str;
 }
 
 double MinorPlanet::getSiderealPeriod() const
 {
-	double period;
-	if (semiMajorAxis>0)
-		period = StelUtils::calculateSiderealPeriod(semiMajorAxis);
-	else
-		period = 0;
-
-	return period;
+	return static_cast<KeplerOrbit*>(orbitPtr)->calculateSiderealPeriod();
 }
 
 float MinorPlanet::getVMagnitude(const StelCore* core) const
 {
+	return getVMagnitude(core, 1.);
+}
+float MinorPlanet::getVMagnitude(const StelCore* core, const double eclipseFactor) const
+{
 	//If the H-G system is not used, use the default radius/albedo mechanism
-	if (slopeParameter < 0)
+	if (slopeParameter < -9.99f) // G can be somewhat <0! Set to -10 to mark invalid.
 	{
-		return Planet::getVMagnitude(core);
+		return Planet::getVMagnitude(core, eclipseFactor);
 	}
 
 	//Calculate phase angle
 	//(Code copied from Planet::getVMagnitude())
 	//(this is actually vector subtraction + the cosine theorem :))
-	const Vec3d& observerHelioPos = core->getObserverHeliocentricEclipticPos();
-	const float observerRq = observerHelioPos.lengthSquared();
+	Vec3d observerHelioPos;
+	if (core->getCurrentPlanet()->getPlanetType()==Planet::isObserver)
+
+		observerHelioPos = Vec3d(0.f,0.f,0.f);
+	else
+		observerHelioPos = core->getObserverHeliocentricEclipticPos();
+	const float observerRq = static_cast<float>(observerHelioPos.normSquared());
 	const Vec3d& planetHelioPos = getHeliocentricEclipticPos();
-	const float planetRq = planetHelioPos.lengthSquared();
-	const float observerPlanetRq = (observerHelioPos - planetHelioPos).lengthSquared();
-	const float cos_chi = (observerPlanetRq + planetRq - observerRq)/(2.0*std::sqrt(observerPlanetRq*planetRq));
+	const float planetRq = static_cast<float>(planetHelioPos.normSquared());
+	const float observerPlanetRq = static_cast<float>((observerHelioPos - planetHelioPos).normSquared());
+	const float cos_chi = (observerPlanetRq + planetRq - observerRq)/(2.0f*std::sqrt(observerPlanetRq*planetRq));
 	const float phaseAngle = std::acos(cos_chi);
 
 	//Calculate reduced magnitude (magnitude without the influence of distance)
 	//Source of the formulae: http://www.britastro.org/asteroids/dymock4.pdf
+	// Same model as in Explanatory Supplement 2013, p.423
 	const float tanPhaseAngleHalf=std::tan(phaseAngle*0.5f);
 	const float phi1 = std::exp(-3.33f * std::pow(tanPhaseAngleHalf, 0.63f));
 	const float phi2 = std::exp(-1.87f * std::pow(tanPhaseAngleHalf, 1.22f));
@@ -351,32 +320,166 @@ float MinorPlanet::getVMagnitude(const StelCore* core) const
 
 void MinorPlanet::translateName(const StelTranslator &translator)
 {
-	nameI18 = translator.qtranslate(properName);
+	nameI18 = translator.qtranslate(properName, "minor planet");
 	if (englishName.endsWith('*'))
-	{
 		nameI18.append('*');
-	}
 }
 
-QString MinorPlanet::renderProvisionalDesignationinHtml(QString plainTextName)
+QString MinorPlanet::renderIAUDesignationinHtml(const QString &plainTextName)
 {
-	QRegExp provisionalDesignationPattern("^(\\d{4}\\s[A-Z]{2})(\\d*)$");
-	if (provisionalDesignationPattern.indexIn(plainTextName) == 0)
+	static const QRegularExpression provisionalDesignationPattern("^(\\d{4}\\s[A-Z]{2})(\\d*)$");
+	QRegularExpressionMatch match=provisionalDesignationPattern.match(plainTextName);
+	if (plainTextName.indexOf(provisionalDesignationPattern) == 0)
 	{
-		QString main = provisionalDesignationPattern.cap(1);
-		QString suffix = provisionalDesignationPattern.cap(2);
+		QString main = match.captured(1);
+		QString suffix = match.captured(2);
 		if (!suffix.isEmpty())
-		{
-			return (QString("%1<sub>%2</sub>").arg(main).arg(suffix));
-		}
+			return (QString("%1<sub>%2</sub>").arg(main, suffix));
 		else
-		{
 			return main;
-		}
 	}
 	else
-	{
-		return QString();
-	}
+		return QString(); //plainTextName;
 }
 
+// Multi-epoch elements support
+
+void MinorPlanet::setEpochElements(const QVector<AsteroidEpochElements>& elements,
+                                    double parentRotObliquity,
+                                    double parentRotAscendingNode,
+                                    double parentRotJ2000Longitude)
+{
+	epochElements                  = elements;
+	epochParentRotObliquity        = parentRotObliquity;
+	epochParentRotAscendingNode    = parentRotAscendingNode;
+	epochParentRotJ2000Longitude   = parentRotJ2000Longitude;
+	lastEpochUpdateJDE             = -1e100; // force rebuild on next update
+
+	// Ensure the table is sorted by epoch (it should be, but be defensive)
+	std::sort(epochElements.begin(), epochElements.end(),
+	          [](const AsteroidEpochElements& a, const AsteroidEpochElements& b) {
+	              return a.epochJDE < b.epochJDE;
+	          });
+}
+
+// orbitFromSnapshot — build a KeplerOrbit from a single epoch snapshot.
+//
+// KeplerOrbit propagates position as:  M(JDE) = n * (JDE - t0)
+// where t0 is the JDE of perihelion passage.  Our snapshots store
+// meanAnomalyAtEpoch (MA) instead of t0, so we derive:
+//   t0 = epochJDE - MA / n
+// This gives the perihelion passage closest to epochJDE, which is exactly
+// what we want for forward/backward propagation from that snapshot.
+//
+// orbitGood is set to the distance from this snapshot's epoch to the
+// nearest edge of the epoch table (tableStart or tableEnd).  For any
+// snapshot that is not at the table boundary this value is large, so
+// objectDateValid() always passes and no warning is shown.  Once jde
+// moves outside the table entirely, the nearest snapshot is the first
+// or last one, whose orbitGood equals the half-interval to its neighbour.
+// At that point |jde - epochJDE| > orbitGood and the normal "outdated
+// elements" warning fires, correctly signalling that we are extrapolating
+// beyond the covered window.
+
+static KeplerOrbit* orbitFromSnapshot(const AsteroidEpochElements& snap,
+                                       double tableStart, double tableEnd,
+                                       double halfInterval,
+                                       double rotObl, double rotAsc, double rotJ2000)
+{
+	const double tp = (snap.meanMotion > 0.0)
+	                ? (snap.epochJDE - snap.meanAnomalyAtEpoch / snap.meanMotion)
+	                : snap.epochJDE;
+
+	// Distance from this snapshot to the nearest table boundary, floored
+	// at halfInterval so boundary snapshots never receive orbitGood=0
+	// (which we treat as "always valid", suppressing the warning).
+	const double orbitGood = std::max(halfInterval,
+	                                  std::min(snap.epochJDE - tableStart,
+	                                           tableEnd      - snap.epochJDE));
+
+	return new KeplerOrbit(
+		snap.epochJDE,
+		snap.pericenterDistance,
+		snap.eccentricity,
+		snap.inclination,
+		snap.ascendingNode,
+		snap.argOfPericenter,
+		tp,
+		orbitGood,
+		snap.meanMotion,
+		rotObl, rotAsc, rotJ2000,
+		1.0   // central mass: Sun = 1 solar mass
+	);
+}
+
+void MinorPlanet::updateEpochOrbit(double jde, bool force)
+{
+	if (epochElements.isEmpty())
+		return;
+
+	// Guard: skip rebuild if the date has not moved far enough since the
+	// last rebuild.  Bypassed when force=true (e.g. AstroCalc ephemeris loop)
+	// so that every step gets the correct nearest snapshot.
+	if (!force && activeEpochOrbit && epochElements.size() > 1)
+	{
+		// Find minimum epoch spacing (cached on first call would be nicer,
+		// but the vector is small so a scan is negligible cost).
+		double minSpacing = std::fabs(epochElements[1].epochJDE - epochElements[0].epochJDE);
+		for (int i = 2; i < epochElements.size(); ++i)
+			minSpacing = std::min(minSpacing,
+			    std::fabs(epochElements[i].epochJDE - epochElements[i-1].epochJDE));
+		if (std::fabs(jde - lastEpochUpdateJDE) < minSpacing * 0.25)
+			return;
+	}
+
+	lastEpochUpdateJDE = jde;
+	const int n = epochElements.size();
+
+	// Find the snapshot whose epoch is nearest to jde using binary search.
+	// std::lower_bound finds the first element >= jde in O(log n), then we
+	// check whether the element before it is closer.
+	const auto it = std::lower_bound(
+		epochElements.begin(), epochElements.end(), jde,
+		[](const AsteroidEpochElements& e, double val) { return e.epochJDE < val; });
+	int best;
+	if (it == epochElements.end())
+		best = n - 1; // jde is beyond the last epoch
+	else if (it == epochElements.begin())
+		best = 0;     // jde is before or at the first epoch
+	else
+	{
+		// it points to the first epoch >= jde; check if the one before is closer
+		const auto prev = std::prev(it);
+		best = (jde - prev->epochJDE <= it->epochJDE - jde)
+		       ? static_cast<int>(prev - epochElements.begin())
+		       : static_cast<int>(it  - epochElements.begin());
+	}
+
+	const double tableStart   = epochElements.first().epochJDE;
+	const double tableEnd     = epochElements.last().epochJDE;
+	// Half the spacing between the first two snapshots, used as a floor
+	// for orbitGood so the boundary snapshots never get orbitGood=0
+	// (which we interpret as "always valid").
+	const double halfInterval = (n > 1)
+	    ? std::fabs(epochElements[1].epochJDE - epochElements[0].epochJDE) * 0.5
+	    : 365.0;
+	KeplerOrbit* newOrbit = orbitFromSnapshot(
+		epochElements[best],
+		tableStart, tableEnd, halfInterval,
+		epochParentRotObliquity,
+		epochParentRotAscendingNode,
+		epochParentRotJ2000Longitude);
+
+	// Swap in the new orbit; clear the old one safely.
+	if (orbitPtr == activeEpochOrbit.get())
+		orbitPtr = nullptr;
+	activeEpochOrbit.reset(newOrbit); // takes ownership, deletes old orbit
+	orbitPtr = activeEpochOrbit.get();
+
+	// Recompute closeOrbit and deltaOrbitJDE from the new orbit's elements.
+	// This ensures the orbit ellipse is drawn correctly (full ellipse for
+	// closed orbits, correct arc length for open ones) whenever we swap
+	// in a snapshot with slightly different semi-major axis or eccentricity.
+	// Passing 0 causes setSiderealPeriod() to recalculate from the orbit.
+	setSiderealPeriod(0.);
+}

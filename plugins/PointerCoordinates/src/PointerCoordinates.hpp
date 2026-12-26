@@ -17,13 +17,12 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef _POINTERCOORDINATES_HPP_
-#define _POINTERCOORDINATES_HPP_
+#ifndef POINTERCOORDINATES_HPP
+#define POINTERCOORDINATES_HPP
 
 #include "StelGui.hpp"
 #include "StelModule.hpp"
 
-#include <QFont>
 #include <QString>
 #include <QPair>
 
@@ -50,13 +49,14 @@ file (section [PointerCoordinates]).
 class PointerCoordinates : public StelModule
 {
 	Q_OBJECT
-	Q_ENUMS(CoordinatesPlace)
-	Q_ENUMS(CoordinateSystem)
-	Q_PROPERTY(bool enabled
-		   READ isEnabled
-		   WRITE enableCoordinates
-		   NOTIFY flagCoordinatesVisibilityChanged
-		   )
+	Q_PROPERTY(bool enabled		READ isEnabled			WRITE enableCoordinates		NOTIFY flagCoordinatesVisibilityChanged)
+	Q_PROPERTY(bool enableAtStartup READ getFlagEnableAtStartup	WRITE setFlagEnableAtStartup	NOTIFY flagEnableAtStartupChanged)
+	Q_PROPERTY(bool showCoordinatesButton	READ getFlagShowCoordinatesButton	WRITE setFlagShowCoordinatesButton	NOTIFY flagShowCoordinatesButtonChanged)
+	Q_PROPERTY(bool showConstellation	READ getFlagShowConstellation		WRITE setFlagShowConstellation		NOTIFY flagShowConstellationChanged)
+	Q_PROPERTY(bool showCrossedLines	READ getFlagShowCrossedLines		WRITE setFlagShowCrossedLines		NOTIFY flagShowCrossedLinesChanged)
+	Q_PROPERTY(bool showElongation	READ getFlagShowElongation	WRITE setFlagShowElongation	NOTIFY flagShowElongationChanged)
+	Q_PROPERTY(int fontSize		READ getFontSize		WRITE setFontSize		NOTIFY fontSizeChanged)
+	Q_PROPERTY(Vec3f fontColor	READ getFontColor		WRITE setFontColor		NOTIFY fontColorChanged)
 
 public:
 	//! @enum CoordinatesPlace
@@ -66,8 +66,10 @@ public:
 		TopCenter,		//!< The top center of the screen
 		TopRight,		//!< In center of the top right half of the screen
 		RightBottomCorner,	//!< The right bottom corner of the screen
+		NearMouseCursor,	//!< Near mouse cursor
 		Custom			//!< The custom position on the screen
 	};
+	Q_ENUM(CoordinatesPlace)
 
 	//! @enum CoordinateSystem
 	//! Available coordinate systems
@@ -82,17 +84,15 @@ public:
 		Galactic,
 		Supergalactic
 	};
-
+	Q_ENUM(CoordinateSystem)
 
 	PointerCoordinates();
-	virtual ~PointerCoordinates();
+	~PointerCoordinates() override;
 
-	virtual void init();
-	virtual void deinit();
-	virtual void update(double) {;}
-	virtual void draw(StelCore *core);
-	virtual double getCallOrder(StelModuleActionName actionName) const;
-	virtual bool configureGui(bool show);
+	void init() override;
+	void draw(StelCore *core) override;
+	double getCallOrder(StelModuleActionName actionName) const override;
+	bool configureGui(bool show) override;
 
 	//! Set up the plugin with default values.  This means clearing out the PointerCoordinates section in the
 	//! main config.ini (if one already exists), and populating it with default values.
@@ -105,105 +105,103 @@ public:
 	//! Save the settings to the main configuration file.
 	void saveConfiguration(void);
 
-	//! Is plugin enabled?
-	bool isEnabled() const
-	{
-		return flagShowCoordinates;
-	}
-
 	//! Get font size for messages
-	int getFontSize(void)
-	{ 
-		return fontSize;
-	}
-	bool getFlagEnableAtStartup(void)
-	{ 
-		return flagEnableAtStartup;
-	}
-	bool getFlagShowCoordinatesButton(void)
-	{
-		return flagShowCoordinatesButton;
-	}
+	int getFontSize(void) { return fontSize; }
 
-	QPair<int, int> getCoordinatesPlace(QString text);
+	//! Is plugin enabled?
+	bool isEnabled() const { return flagShowCoordinates; }
+	bool getFlagEnableAtStartup(void) { return flagEnableAtStartup;	}
+	bool getFlagShowCoordinatesButton(void)	{ return flagShowCoordinatesButton; }
+	bool getFlagShowCrossedLines(void) { return flagShowCrossedLines; }
+	bool getFlagShowElongation(void) const { return flagShowElongation; }
+	bool getFlagShowConstellation(void) const { return flagShowConstellation; }
 
-	QPair<int, int> getCustomCoordinatesPlace()
-	{
-		return customPosition;
-	}
+	QPair<int, int> getCoordinatesPlace(const QString &text, int line = 1);
+	QPair<int, int> getCustomCoordinatesPlace() { return customPosition; }
 
 signals:
 	void flagCoordinatesVisibilityChanged(bool b);
+	void flagEnableAtStartupChanged(bool b);
+	void flagShowCoordinatesButtonChanged(bool b);
+	void flagShowConstellationChanged(bool b);
+	void flagShowCrossedLinesChanged(bool b);
+	void flagShowElongationChanged(bool b);
+	void fontSizeChanged(int i);
+	void fontColorChanged(Vec3f);
+
+private slots:
+	//! Call when button "Save settings" in main GUI are pressed
+	void saveSettings() { saveConfiguration(); }
 
 public slots:
 	//! Enable plugin usage
 	void enableCoordinates(bool b);
 	//! Enable plugin usage at startup
-	void setFlagEnableAtStartup(bool b)
-	{
-		flagEnableAtStartup=b;
-	}
+	void setFlagEnableAtStartup(bool b) { flagEnableAtStartup=b; }
 	//! Set font size for message
-	void setFontSize(int size)
-	{ 
-		fontSize=size;
-	}
+	void setFontSize(int size) { fontSize=size; }
 	//! Display plugin button on toolbar
 	void setFlagShowCoordinatesButton(bool b);
 
+	void setFlagShowCrossedLines(bool b) { flagShowCrossedLines=b; }
+
 	//! Set the current place of the string with coordinates
-	void setCurrentCoordinatesPlace(CoordinatesPlace place)
-	{
-		currentPlace = place;
-	}
+	void setCurrentCoordinatesPlace(PointerCoordinates::CoordinatesPlace place) { currentPlace = place; }
 	//! Get the current place of the string with coordinates
-	CoordinatesPlace getCurrentCoordinatesPlace() const
-	{
-		return currentPlace;
-	}
+	PointerCoordinates::CoordinatesPlace getCurrentCoordinatesPlace() const { return currentPlace; }
 	//! Get the current place of the string with coordinates
 	QString getCurrentCoordinatesPlaceKey(void) const;
 	//! Set the current place of the string with coordinates from its key
-	void setCurrentCoordinatesPlaceKey(QString key);
+	void setCurrentCoordinatesPlaceKey(const QString &key);
 
 	//! Set the current coordinate system
-	void setCurrentCoordinateSystem(CoordinateSystem cs)
-	{
-		currentCoordinateSystem = cs;
-	}
+	void setCurrentCoordinateSystem(PointerCoordinates::CoordinateSystem cs) { currentCoordinateSystem = cs; }
 	//! Get the current coordinate system
-	CoordinateSystem getCurrentCoordinateSystem() const
-	{
-		return currentCoordinateSystem;
-	}
+	PointerCoordinates::CoordinateSystem getCurrentCoordinateSystem() const	{ return currentCoordinateSystem; }
 	//! Get the current coordinate system key
 	QString getCurrentCoordinateSystemKey(void) const;
 	//! Set the current coordinate system from its key
-	void setCurrentCoordinateSystemKey(QString key);
+	void setCurrentCoordinateSystemKey(const QString &key);
 
 	void setCustomCoordinatesPlace(int x, int y);
 
-	void setFlagShowConstellation(bool b){flagShowConstellation=b;}
-	bool getFlagShowConstellation(void) const {return flagShowConstellation;}
+	void setFlagShowConstellation(bool b){ flagShowConstellation=b; }
+	void setFlagShowElongation(bool b){ flagShowElongation=b; }
+
+	//! Get color for text
+	//! @return color
+	Vec3f getFontColor() const;
+	//! Set color for text
+	//! @param c color
+	//! @code
+	//! // example of usage in scripts (Qt6-based Stellarium)
+	//! var c = new Color(1.0, 0.0, 0.0);
+	//! PointerCoordinates.setFontColor(c.toVec3f());
+	//! @endcode
+	void setFontColor(const Vec3f& c);
+
 private:
+#ifndef NO_GUI
 	PointerCoordinatesWindow* mainWindow;
-	QSettings* conf;
 	StelGui* gui;
+	StelButton* toolbarButton;
+#endif
+	QSettings* conf;
 
 	// The current place for string with coordinates
 	CoordinatesPlace currentPlace;
 	// The current coordinate system
 	CoordinateSystem currentCoordinateSystem;
 
-	QFont font;
 	bool flagShowCoordinates;
 	bool flagEnableAtStartup;
 	bool flagShowCoordinatesButton;
 	bool flagShowConstellation;
+	bool flagShowCrossedLines;
+	bool flagShowElongation;
 	Vec3f textColor;
 	Vec3d coordinatesPoint;
 	int fontSize;
-	StelButton* toolbarButton;
 	QPair<int, int> customPosition;
 };
 
@@ -218,9 +216,9 @@ class PointerCoordinatesStelPluginInterface : public QObject, public StelPluginI
 	Q_PLUGIN_METADATA(IID StelPluginInterface_iid)
 	Q_INTERFACES(StelPluginInterface)
 public:
-	virtual StelModule* getStelModule() const;
-	virtual StelPluginInfo getPluginInfo() const;
-	virtual QObjectList getExtensionList() const { return QObjectList(); }
+	StelModule* getStelModule() const override;
+	StelPluginInfo getPluginInfo() const override;
+	//QObjectList getExtensionList() const override { return QObjectList(); }
 };
 
-#endif /* _POINTERCOORDINATES_HPP_ */
+#endif /* POINTERCOORDINATES_HPP */

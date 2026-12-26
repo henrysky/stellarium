@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
  
-#ifndef _LOCATIONDIALOG_HPP_
-#define _LOCATIONDIALOG_HPP_
+#ifndef LOCATIONDIALOG_HPP
+#define LOCATIONDIALOG_HPP
 
 #include <QObject>
 #include "StelDialog.hpp"
@@ -34,19 +34,18 @@ class LocationDialog : public StelDialog
 	Q_OBJECT
 public:
 	LocationDialog(QObject* parent);
-	virtual ~LocationDialog();
-	//! Notify that the application style changed
-	void styleChanged();
+	~LocationDialog() override;
 
 public slots:
-	void retranslate();
-	//! In addition to StelDialog's inherited solution, puts the arrow on the right spot in the map.
-	virtual void handleDialogSizeChanged(QSizeF size);
+	//! Apply application style change
+	void styleChanged(const QString &style) override;
+	void retranslate() override;
+
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots
-	virtual void createDialogContent();
+	void createDialogContent() override;
 	Ui_locationDialogForm* ui;
-	
+
 private:
 	//! Set the values of all the fields from a location info
 	//! Also move the observer to this position
@@ -60,6 +59,9 @@ private:
 	
 	void disconnectEditSignals();
 	void connectEditSignals();
+
+	//! show or hide UI elements to edit location (Hide if on observer planet!)
+	void setLocationUIvisible(bool visible);
 	
 	//! Update the map for the given location.
 	void setMapForLocation(const StelLocation& loc);
@@ -70,17 +72,20 @@ private:
 	//! item.
 	void populatePlanetList();
 
-	//! Populates the drop-down list of countries.
+	//! Populates the drop-down list of regions.
 	//! The displayed names are localized in the current interface language.
 	//! The original names are kept in the user data field of each QComboBox
 	//! item.
-	void populateCountryList();
+	void populateRegionList(const QString& planet = "");
 
 	//! Populates the drop-down list of time zones.
 	//! The displayed names are localized in the current interface language.
 	//! The original names are kept in the user data field of each QComboBox
 	//! item.
 	void populateTimeZonesList();
+
+	//! Populates tooltips for GUI elements.
+	void populateTooltips();
 	
 private slots:
 	//! Called whenever the StelLocationMgr is updated
@@ -90,24 +95,29 @@ private slots:
 	void reportEdit();
 
 	void saveTimeZone();
+
+	//! Set timezone (to be connected to a signal from StelCore)
+	//! This has to do some GUI element juggling.
+	void setTimezone(QString tz);
 	
 	//! Update the widget to make sure it is synchrone if the location is changed programmatically
 	//! This function should be called repeatidly with e.g. a timer
-	void updateFromProgram(const StelLocation& location);
+	void updateFromProgram(const StelLocation& newLocation);
 	
 	//! Called when the map is clicked.
-	//! create new list for places nearby and feed into location list box.
-	void setPositionFromMap(double longitude, double latitude);
+	//! Creates new list for places nearby and feed into location list box.
+	//! Sets lolcation to the clicked location
+	//! Also signals (for locations on Earth only) to LandscapeMgr to load zero landscape with just the color of the clicked point.
+	void setLocationFromMap(double longitude, double latitude, const QColor &color);
 	
 	//! Called when the user activates an item from the locations list.
-	void setPositionFromList(const QModelIndex& index);
+	void setLocationFromList(const QModelIndex& index);
 	
 	//! Called when the planet is manually changed.
-	void moveToAnotherPlanet(const QString& text);
+	void moveToAnotherPlanet();
 
 	//! Called when latitude/longitude/altitude is modified
-	//! The int argument is required by the Altitude spinbox signal connection, but unused.
-	void setPositionFromCoords(int i=0);
+	void setLocationFromCoords();
 
 	//! Called when the user clicks on the add to list button
 	void addCurrentLocationToList();
@@ -115,11 +125,11 @@ private slots:
 	//! Called when the user clicks on the delete button
 	void deleteCurrentLocationFromList();
 
-	//! filter city list to show entries from single country only
-	void filterSitesByCountry();
+	//! filter city list to show entries from single region only
+	void filterSitesByRegion();
 
 	//! reset city list to complete list (may have been reduced to picked list)
-	void resetCompleteList();
+	void resetLocationList();
 
 	//! called when the user wants get location from network.
 	//! This is actually a toggle setting which will influence Stellarium's behaviour
@@ -128,15 +138,20 @@ private slots:
 	//! @arg state false to store current location as startup location.
 	void ipQueryLocation(bool state);
 
+	void setDisplayFormatForSpins(bool flagDecimalDegrees);
+
 #ifdef ENABLE_GPS
-	//! called when the user wants get location from a GPSD or directly attached (USB over virtual serial device) GPS device.
-	//! The easiest way to get GPS coordinates from a Linux device is via GPSD.
-	//! On Windows (and Mac?), or where GPSD is not available, we must parse the NMEA-183 strings ourselves.
-	void gpsQueryLocation();
+	//! called when the user wants to get GPS location from GPSD or directly attached (USB over virtual serial device) GPS device.
+	//! The easiest and cleanest way to get GPS coordinates from a Linux device is via GPSD.
+	//! On Windows (and Mac?), or where GPSD is not available, we must process the NMEA-183 messages and take care of the Serial port.
+	//! The GPS connection stays open (blocking serial GPS device for other programs if not on GPSD) even with the dialog closed, until disabled again.
+	//! @param enable true to start a repeating series of GPS queries, false to stop it.
+	void gpsEnableQueryLocation(bool enable); // Can be toggled by QToolButton
 	//! handle a few GUI elements when GPS query returns. Should be connected to LocationMgr's signal gpsResult().
 	//! @param success true if location was found
 	void gpsReturn(bool success);
 	//! reset the default string after a short time where the button shows either success or failure of GPS data retrieval.
+	//! To achieve this effect, this should be called by a QTimer.
 	void resetGPSbuttonLabel();
 #endif
 
@@ -147,15 +162,19 @@ private slots:
 	void updateTimeZoneControls(bool useCustomTimeZone);
 
 private:
-	QString lastPlanet;
-	QString customTimeZone;
+	QString lastPlanet; // for caching when switching map
+	QString customTimeZone;  // for caching when switching around timezones.
 	QStringListModel* allModel;
 	QStringListModel* pickedModel;
 	QSortFilterProxyModel *proxyModel;
+#ifdef ENABLE_GPS
+	unsigned int gpsCount; // count received GPS positions (pure GUI eye candy)
+#endif
+
+	//QPixmap pixmap;
 
 	//! Updates the check state and the enabled/disabled status.
 	void updateDefaultLocationControls(bool currentIsDefault);
-
 };
 
-#endif // _LOCATIONDIALOG_HPP_
+#endif // _LOCATIONDIALOG_HPP

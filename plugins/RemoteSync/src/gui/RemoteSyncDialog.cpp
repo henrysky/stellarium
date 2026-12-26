@@ -23,21 +23,22 @@
 #include "ui_remoteSyncDialog.h"
 
 #include "StelApp.hpp"
-#include "StelLocaleMgr.hpp"
 #include "StelModule.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelPropertyMgr.hpp"
+#include "StelGui.hpp"
+#include "StelTranslator.hpp"
 
 RemoteSyncDialog::RemoteSyncDialog()
-	: rs(Q_NULLPTR)
+	: StelDialog("RemoteSync")
+	, rs(nullptr)
 {
 	ui = new Ui_remoteSyncDialog();
-	dialogName="RemoteSync";
 }
 
 RemoteSyncDialog::~RemoteSyncDialog()
 {
-	delete ui;
+	delete ui; ui=nullptr;
 }
 
 void RemoteSyncDialog::retranslate()
@@ -54,39 +55,41 @@ void RemoteSyncDialog::createDialogContent()
 	rs = GETSTELMODULE(RemoteSync);
 	ui->setupUi(dialog);
 
-#ifdef Q_OS_WIN
-	//Kinetic scrolling for tablet pc and pc
-	QList<QWidget *> addscroll;
-	addscroll << ui->aboutTextBrowser;
-	installKineticScrolling(addscroll);
-#endif
+	// Kinetic scrolling
+	kineticScrollingList << ui->aboutTextBrowser;
+	StelGui* gui= dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
+	if (gui)
+	{
+		enableKineticScrolling(gui->getFlagUseKineticScrolling());
+		connect(gui, &StelGui::flagUseKineticScrollingChanged, this, &RemoteSyncDialog::enableKineticScrolling);
+	}
 
 	ui->pushButtonSelectProperties->setText(QChar(0x2192));
 	ui->pushButtonDeselectProperties->setText(QChar(0x2190));
 
-	connect(&StelApp::getInstance(), SIGNAL(languageChanged()), this, SLOT(retranslate()));
-	connect(ui->closeStelWindow, SIGNAL(clicked()), this, SLOT(close()));
-	connect(ui->TitleBar, SIGNAL(movedTo(QPoint)), this, SLOT(handleMovedTo(QPoint)));
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &RemoteSyncDialog::retranslate);
+	connect(ui->titleBar, &TitleBar::closeClicked, this, &StelDialog::close);
+	connect(ui->titleBar, &TitleBar::movedTo, this, &StelDialog::handleMovedTo);
 
-	connect(rs, SIGNAL(stateChanged(RemoteSync::SyncState)), this, SLOT(updateState()));
+	connect(rs, &RemoteSync::stateChanged, this, &RemoteSyncDialog::updateState);
 	updateState();
 
-	connect(rs, SIGNAL(errorOccurred(QString)), this, SLOT(printErrorMessage(QString)));
+	connect(rs, &RemoteSync::errorOccurred, this, &RemoteSyncDialog::printErrorMessage);
 
 	ui->clientServerHostEdit->setText(rs->getClientServerHost());
-	connect(ui->clientServerHostEdit, SIGNAL(textChanged(QString)), rs, SLOT(setClientServerHost(QString)));
+	connect(ui->clientServerHostEdit, &QLineEdit::textChanged, rs, &RemoteSync::setClientServerHost);
 	ui->clientServerPortSpinBox->setValue(rs->getClientServerPort());
-	connect(ui->clientServerPortSpinBox, SIGNAL(valueChanged(int)), rs, SLOT(setClientServerPort(int)));
+	connect(ui->clientServerPortSpinBox, qOverload<int>(&QSpinBox::valueChanged), rs, &RemoteSync::setClientServerPort);
 
 	ui->serverPortSpinBox->setValue(rs->getServerPort());
-	connect(ui->serverPortSpinBox, SIGNAL(valueChanged(int)), rs, SLOT(setServerPort(int)));
+	connect(ui->serverPortSpinBox, qOverload<int>(&QSpinBox::valueChanged), rs, &RemoteSync::setServerPort);
 
 	ui->comboBoxClientServerQuits->setModel(ui->comboBoxClientConnectionLost->model());
 	ui->comboBoxClientConnectionLost->setCurrentIndex(rs->getConnectionLostBehavior());
 	ui->comboBoxClientServerQuits->setCurrentIndex(rs->getQuitBehavior());
-	connect(ui->comboBoxClientConnectionLost, SIGNAL(activated(int)), this, SLOT(setConnectionLostBehavior(int)));
+	connect(ui->comboBoxClientConnectionLost, qOverload<int>(&QComboBox::activated), this, &RemoteSyncDialog::setConnectionLostBehavior);
 	connect(rs, &RemoteSync::connectionLostBehaviorChanged, ui->comboBoxClientConnectionLost, &QComboBox::setCurrentIndex);
-	connect(ui->comboBoxClientServerQuits, SIGNAL(activated(int)), this, SLOT(setQuitBehavior(int)));
+	connect(ui->comboBoxClientServerQuits, qOverload<int>(&QComboBox::activated), this, &RemoteSyncDialog::setQuitBehavior);
 	connect(rs, &RemoteSync::quitBehaviorChanged, ui->comboBoxClientServerQuits, &QComboBox::setCurrentIndex);
 
 	ui->buttonGroupSyncOptions->setId(ui->checkBoxOptionTime, SyncClient::SyncTime);
@@ -94,23 +97,37 @@ void RemoteSyncDialog::createDialogContent()
 	ui->buttonGroupSyncOptions->setId(ui->checkBoxOptionSelection, SyncClient::SyncSelection);
 	ui->buttonGroupSyncOptions->setId(ui->checkBoxOptionStelProperty, SyncClient::SyncStelProperty);
 	ui->buttonGroupSyncOptions->setId(ui->checkBoxOptionView, SyncClient::SyncView);
-	ui->buttonGroupSyncOptions->setId(ui->checkBoxOptionFov, SyncClient::SyncFov);
 	ui->buttonGroupSyncOptions->setId(ui->checkBoxExcludeGUIProps, SyncClient::SkipGUIProps);
 	updateCheckboxesFromSyncOptions();
-	connect(rs, SIGNAL(clientSyncOptionsChanged(SyncClient::SyncOptions)), this, SLOT(updateCheckboxesFromSyncOptions()));
-	connect(ui->buttonGroupSyncOptions, SIGNAL(buttonToggled(int,bool)), this, SLOT(checkboxToggled(int,bool)));
+	connect(rs, &RemoteSync::clientSyncOptionsChanged, this, &RemoteSyncDialog::updateCheckboxesFromSyncOptions);
+#if (QT_VERSION>=QT_VERSION_CHECK(5,15,0))
+	connect(ui->buttonGroupSyncOptions, &QButtonGroup::idToggled, this, &RemoteSyncDialog::checkboxToggled);
+#else
+	connect(ui->buttonGroupSyncOptions, qOverload<int,bool>(&QButtonGroup::buttonToggled), this, &RemoteSyncDialog::checkboxToggled);
+#endif
 
-	connect(ui->saveSettingsButton, SIGNAL(clicked()), rs, SLOT(saveSettings()));
-	connect(ui->restoreDefaultsButton, SIGNAL(clicked()), rs, SLOT(restoreDefaultSettings()));
+	connect(ui->saveSettingsButton, &QPushButton::clicked, rs, &RemoteSync::saveSettings);
+	connect(ui->restoreDefaultsButton, &QPushButton::clicked, this, &RemoteSyncDialog::restoreDefaults);
 
 	populateExclusionLists();
-	connect(ui->pushButtonSelectProperties, SIGNAL(clicked()), this, SLOT(addPropertiesForExclusion()));
-	connect(ui->pushButtonDeselectProperties, SIGNAL(clicked()), this, SLOT(removePropertiesForExclusion()));
+	connect(ui->pushButtonSelectProperties, &QPushButton::clicked, this, &RemoteSyncDialog::addPropertiesForExclusion);
+	connect(ui->pushButtonDeselectProperties, &QPushButton::clicked, this, &RemoteSyncDialog::removePropertiesForExclusion);
 
 	setAboutHtml();
 }
 
-void RemoteSyncDialog::printErrorMessage(const QString error)
+void RemoteSyncDialog::restoreDefaults()
+{
+	if (askConfirmation())
+	{
+		qCDebug(remoteSync) << "restore defaults...";
+		rs->restoreDefaultSettings();
+	}
+	else
+		qCDebug(remoteSync) << "restore defaults is canceled...";
+}
+
+void RemoteSyncDialog::printErrorMessage(const QString &error)
 {
 	ui->statusLabel->setText(QString(q_("ERROR: %1")).arg(error));
 	ui->statusLabel->setStyleSheet("color: Red;");
@@ -121,8 +138,8 @@ void RemoteSyncDialog::updateState()
 	RemoteSync::SyncState state = rs->getState();
 
 	//disconnect the click signals from whatever is connected
-	disconnect(ui->serverButton, SIGNAL(clicked(bool)), Q_NULLPTR, Q_NULLPTR);
-	disconnect(ui->clientButton, SIGNAL(clicked(bool)), Q_NULLPTR, Q_NULLPTR);
+	disconnect(ui->serverButton, &QPushButton::clicked, nullptr, nullptr);
+	disconnect(ui->clientButton, &QPushButton::clicked, nullptr, nullptr);
 	ui->statusLabel->setStyleSheet("");
 
 	if(state == RemoteSync::IDLE)
@@ -130,21 +147,21 @@ void RemoteSyncDialog::updateState()
 		ui->serverGroupBox->setEnabled(true);
 		ui->serverControls->setEnabled(true);
 		ui->serverButton->setText(q_("Start server"));
-		connect(ui->serverButton, SIGNAL(clicked(bool)), rs, SLOT(startServer()));
+		connect(ui->serverButton, &QPushButton::clicked, rs, &RemoteSync::startServer);
 
 		ui->clientGroupBox->setEnabled(true);
 		ui->clientControls->setEnabled(true);
 		ui->clientButton->setText(q_("Connect to server"));
-		connect(ui->clientButton, SIGNAL(clicked(bool)), rs, SLOT(connectToServer()));
+		connect(ui->clientButton, &QPushButton::clicked, rs, &RemoteSync::connectToServer);
 
 		ui->statusLabel->setText(q_("Not running"));
 		updateIPlabel(false);
 	}
 	else if (state == RemoteSync::SERVER)
 	{
-		ui->serverButton->setText("Stop server");
+		ui->serverButton->setText(q_("Stop server"));
 		ui->serverControls->setEnabled(false);
-		connect(ui->serverButton, SIGNAL(clicked(bool)), rs, SLOT(stopServer()));
+		connect(ui->serverButton, &QPushButton::clicked, rs, &RemoteSync::stopServer);
 		ui->clientGroupBox->setEnabled(false);
 
 		ui->statusLabel->setText(QString(q_("Running as server on port %1")).arg(rs->getServerPort()));
@@ -152,7 +169,7 @@ void RemoteSyncDialog::updateState()
 	}
 	else
 	{
-		connect(ui->clientButton, SIGNAL(clicked(bool)), rs, SLOT(disconnectFromServer()));
+		connect(ui->clientButton, &QPushButton::clicked, rs, &RemoteSync::disconnectFromServer);
 
 		ui->serverGroupBox->setEnabled(false);
 		ui->clientGroupBox->setEnabled(true);
@@ -187,10 +204,12 @@ void RemoteSyncDialog::updateState()
 void RemoteSyncDialog::setAboutHtml(void)
 {
 	QString html = "<html><head></head><body>";
-	html += "<h2>" + q_("Remote Sync Plug-in") + "</h2><table width=\"90%\">";
-	html += "<tr width=\"30%\"><td><strong>" + q_("Version") + ":</strong></td><td>" + REMOTESYNC_VERSION + "</td></tr>";
-	html += "<tr><td><strong>" + q_("Author") + ":</strong></td><td>Florian Schaukowitsch</td></tr>";
-	html += "<tr><td><strong>" + q_("Contributors") + ":</strong></td><td>Georg Zotti</td></tr>";
+	html += "<h2>" + q_("Remote Sync Plug-in") + "</h2><table class='layout' width=\"90%\">";
+	html += "<tr width=\"30%\"><td><strong>" + q_("Version") + ":</strong></td><td>" + REMOTESYNC_PLUGIN_VERSION + "</td></tr>";
+	html += "<tr><td><strong>" + q_("License") + ":</strong></td><td>" + REMOTESYNC_PLUGIN_LICENSE + "</td></tr>";
+	html += "<tr><td rowspan=2><strong>" + q_("Authors") + ":</strong></td><td>Florian Schaukowitsch</td></tr>";
+	html += "<tr><td>Georg Zotti</td></tr>";
+	html += "<tr><td><strong>" + q_("Contributors") + ":</strong></td><td>Alexander Wolf</td></tr>";
 	html += "</table>";
 
 	html += "<p>" + q_("The Remote Sync plugin provides state synchronization for multiple Stellarium instances running in a network.") + "</p>";
@@ -199,21 +218,11 @@ void RemoteSyncDialog::setAboutHtml(void)
 	html += "<p>" + q_("See manual for detailed description.") + "</p>";
 	html += "<p>" + q_("This plugin was developed during ESA SoCiS 2015&amp;2016.") + "</p>";
 
-	html += "<h3>" + q_("Links") + "</h3>";
-	html += "<p>" + QString(q_("Support is provided via the Launchpad website.  Be sure to put \"%1\" in the subject when posting.")).arg("Remote Sync plugin") + "</p>";
-	html += "<p><ul>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + QString(q_("If you have a question, you can %1get an answer here%2").arg("<a href=\"https://answers.launchpad.net/stellarium\">")).arg("</a>") + "</li>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + QString(q_("Bug reports can be made %1here%2.")).arg("<a href=\"https://bugs.launchpad.net/stellarium\">").arg("</a>") + "</li>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + q_("If you would like to make a feature request, you can create a bug report, and set the severity to \"wishlist\".") + "</li>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + q_("If you want to read full information about this plugin and its history, you can %1get info here%2.").arg("<a href=\"http://stellarium.org/wiki/index.php/RemoteSync_plugin\">").arg("</a>") + "</li>";
-	html += "</ul></p></body></html>";
+	html += StelApp::getInstance().getModuleMgr().getStandardSupportLinksInfo("Remote Sync plugin");
+	html += "</body></html>";
 
 	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
-	if(gui!=Q_NULLPTR)
+	if(gui!=nullptr)
 	{
 		QString htmlStyleSheet(gui->getStelStyle().htmlStyleSheet);
 		ui->aboutTextBrowser->document()->setDefaultStyleSheet(htmlStyleSheet);
@@ -228,7 +237,7 @@ void RemoteSyncDialog::updateIPlabel(bool running)
 		QString localHostName=QHostInfo::localHostName();
 		QHostInfo hostInfo = QHostInfo::fromName(localHostName);
 		QString ipString("");
-		foreach (QHostAddress a, hostInfo.addresses())
+		for (auto &a : hostInfo.addresses())
 		{
 			if ((a.protocol() == QAbstractSocket::IPv4Protocol) && a != QHostAddress(QHostAddress::LocalHost))
 			{
@@ -254,7 +263,7 @@ void RemoteSyncDialog::updateCheckboxesFromSyncOptions()
 {
 	SyncClient::SyncOptions options = rs->getClientSyncOptions();
 
-	foreach(QAbstractButton* bt, ui->buttonGroupSyncOptions->buttons())
+	for (auto* bt : ui->buttonGroupSyncOptions->buttons())
 	{
 		int id = ui->buttonGroupSyncOptions->id(bt);
 		bt->setChecked(options & id);
@@ -279,7 +288,7 @@ void RemoteSyncDialog::populateExclusionLists()
 	excluded.removeOne(""); // Special case
 	ui->listWidgetSelectedProperties->addItems(excluded);
 	QStringList allProps=StelApp::getInstance().getStelPropertyManager()->getPropertyList();
-	foreach (QString str, excluded)
+	for (auto &str : excluded)
 	{
 		allProps.removeOne(str);
 	}	
@@ -292,9 +301,9 @@ void RemoteSyncDialog::populateExclusionLists()
 void RemoteSyncDialog::addPropertiesForExclusion()
 {
 	QStringList strings;
-	if (ui->listWidgetAllProperties->selectedItems().length()>0)
+	if (!ui->listWidgetAllProperties->selectedItems().isEmpty())
 	{
-		foreach (QListWidgetItem *item, ui->listWidgetAllProperties->selectedItems())
+		for (const auto* item : ui->listWidgetAllProperties->selectedItems())
 		{
 			strings.append(item->text());
 		}
@@ -315,9 +324,9 @@ void RemoteSyncDialog::addPropertiesForExclusion()
 void RemoteSyncDialog::removePropertiesForExclusion()
 {
 	QStringList strings;
-	if (ui->listWidgetSelectedProperties->selectedItems().length()>0)
+	if (!ui->listWidgetSelectedProperties->selectedItems().isEmpty())
 	{
-		foreach (QListWidgetItem *item, ui->listWidgetSelectedProperties->selectedItems())
+		for (const auto* item : ui->listWidgetSelectedProperties->selectedItems())
 		{
 			strings.append(item->text());
 		}
@@ -325,7 +334,7 @@ void RemoteSyncDialog::removePropertiesForExclusion()
 
 		QStringList currentFilter=rs->getStelPropFilter();
 		// Remove the selected from currentFilter...
-		foreach (QString str, strings)
+		for (auto &str : strings)
 		{
 			currentFilter.removeOne(str);
 		}

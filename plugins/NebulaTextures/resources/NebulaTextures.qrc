@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/NebulaTextures">
+	<file>bt_NebulaTextures_Off.png</file>
+	<file>bt_NebulaTextures_On.png</file>
+    </qresource>
+</RCC>

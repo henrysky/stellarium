@@ -15,17 +15,16 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
-#ifndef OBSERVABILITY_HPP_
-#define OBSERVABILITY_HPP_
+#ifndef OBSERVABILITY_HPP
+#define OBSERVABILITY_HPP
 
 #include "StelModule.hpp"
-#include <QFont>
 #include <QString>
 #include <QPair>
 #include "VecMath.hpp"
 #include "SolarSystem.hpp"
 #include "Planet.hpp"
-#include "StelFader.hpp"
+#include "StelLocation.hpp"
 
 class QPixmap;
 class StelButton;
@@ -54,21 +53,20 @@ the configuration window; if using flags, implement them properly w Qt.
 class Observability : public StelModule
 {
 	Q_OBJECT
-	Q_PROPERTY(bool flagShowReport
-		   READ isShownReport
-		   WRITE showReport
-		   NOTIFY flagReportVisibilityChanged
+	Q_PROPERTY(bool flagEnabled
+		   READ isEnabled
+		   WRITE setEnabled
+		   NOTIFY flagEnabledChanged
 		   )
 public:
 	Observability();
-	virtual ~Observability();
-	virtual void init();
-	virtual void update(double) {;}
-	virtual void draw(StelCore* core);
-	virtual double getCallOrder(StelModuleActionName actionName) const;
+	~Observability() override;
+	void init() override;
+	void draw(StelCore* core) override;
+	double getCallOrder(StelModuleActionName actionName) const override;
 
 	//! Implement this to tell the main Stellarium GUI that there is a GUI element to configure this plugin.
-	virtual bool configureGui(bool show=true);
+	bool configureGui(bool show=true) override;
 
 
 	//! Read (or re-read) settings from the main config file.
@@ -92,10 +90,10 @@ public:
 	//! Get the user-defined altitude of the visual horizon.
 	int getHorizonAltitude();
 
-	bool isShownReport() const {return flagShowReport;}
+	bool isEnabled() const {return flagEnabled;}
 
 signals:
-	void flagReportVisibilityChanged(bool b);
+	void flagEnabledChanged(bool b);
 
 public slots:
 	//! Restore and reload the default plug-in settings.
@@ -143,7 +141,9 @@ public slots:
 	void setHorizonAltitude(int altitude);
 	
 	//! Controls whether an observability report will be displayed.
-	void showReport(bool b);
+	void setEnabled(bool b);
+    //! Get a JSON string representation of the report.
+    QString getReportAsJson(); 
 
 	
 private slots:
@@ -152,8 +152,38 @@ private slots:
 
 	
 private:
-	//! Configuration window.
-	ObservabilityDialog* configDialog;
+	//! Recompute data.
+    void recomputeData();
+	//! Perform logic dependent on location.
+    void onLocationChanged(const StelLocation &location);
+	//! Close connections that are dependent on the plugin status.
+    void closeConnections();
+	//! Create connections that are dependent on the plugin status.
+    void createConnections();
+	//! Update the obserability of the selected object.
+    void updateSunMoonData(); 
+	//! Update the obserability of the selected object.
+    void getObjectObservability(); 
+	//! Render obserability report to the screen.
+    void renderResults();
+    bool shouldShowYear();
+    //! Perform logic dependent on language updates.
+    void onLanguageChanged(); 
+
+	//! Returns whether the first object in the selection is the moon.
+	//! @param List of selected objects.
+	//! @returns true if the moon, false otherwise
+    bool isMoon(QList<StelObjectP> & objectSelection);
+
+	//! Returns whether the first object in the selection is the sun.
+	//! @param List of selected objects.
+	//! @returns true if the sun, false otherwise
+    bool isSun(QList<StelObjectP> & objectSelection);
+
+	//! Returns whether the first object in the selection is not in the solar system. If no object is selected, returns true. SSO stands for "solar system object."
+	//! @param List of selected objects.
+	//! @returns true if in solar system, false otherwise
+    bool isNotSSO(QList<StelObjectP> & objectSelection);
 
 	void setDateFormat(bool b) { dmyFormat=b; }
 	bool getDateFormat(void) { return dmyFormat; }
@@ -271,7 +301,7 @@ private:
 	void updateSunData(StelCore* core);
 
 	//! Computes the Sun's Sid. Times at astronomical twilight (for each year's day)
-	void updateSunH();
+	void updateSunSiderealTime();
 
 	//! Convert an equatorial position vector to RA/Dec.
 	void toRADec(Vec3d vec3d, double& ra, double& dec);
@@ -284,7 +314,6 @@ private:
 	bool CheckRise(int day);
 
 	//! Some useful constants (almost self-explanatory).
-	// GZ: Made true constants out of those, and improved accuracy of some.
 	static const double Rad2Deg, Rad2Hr, UA, TFrac, halfpi, MoonT, RefFullMoon, MoonPerilune;
 
 	//! Some useful variables(almost self-explanatory).
@@ -358,13 +387,10 @@ private:
 	//! Cached copy of the line reporting when the target is observable.
 	QString lineObservableRange;
 	//! Cached copy of the line reporting the acronical/cosmical rise and set.
-	QString lineAcroCos, lineHeli;
+	QString lineAcro, lineCosm, lineHeli;
 
 	//! Strings to save ephemeris Times:
 	QString RiseTime, SetTime, CulmTime;
-
-	//! Just the names of the months.
-	QStringList monthNames;
 
 	//! Using for storage date format [i18n]
 	bool dmyFormat;
@@ -372,8 +398,8 @@ private:
 	//! Equatorial and local coordinates of currently-selected source.
 	Vec3d EquPos, LocPos;
 
-	//! Some booleans to check the kind of source selected and the kind of output to produce.
-	bool isStar, isMoon, isSun, isScreen;
+	//! Boolean representing if the screen is selected, i.e., no object is selected.
+	bool isScreen;
 
 	//! This really shouldn't be handled like this...
 	bool hasRisen;
@@ -390,11 +416,14 @@ private:
 	//! @name GUI elements
 	//! @{
 	//! Parameters for the graphics.
-	QFont font;
 	Vec3f fontColor;
-	bool flagShowReport;
+	bool flagEnabled;
 	int fontSize;
+#ifndef NO_GUI
+	//! Configuration dialog.
+	ObservabilityDialog* configDialog;
 	StelButton* button;
+#endif
 	//! @}
 
 	//! @name Cached translated GUI strings.
@@ -405,9 +434,7 @@ private:
         QString msgHeliRise, msgHeliSet, msgNoHeliRise;
 	QString msgWholeYear, msgNotObs, msgAboveHoriz, msgToday, msgThisYear, msgPrevFullMoon, msgNextFullMoon;
 	//! @}
-
 };
-
 
 #include <QObject>
 #include "StelPluginInterface.hpp"
@@ -418,9 +445,9 @@ class ObservabilityStelPluginInterface : public QObject, public StelPluginInterf
        Q_PLUGIN_METADATA(IID StelPluginInterface_iid)
        Q_INTERFACES(StelPluginInterface)
 public:
-       virtual StelModule* getStelModule() const;
-       virtual StelPluginInfo getPluginInfo() const;
-       virtual QObjectList getExtensionList() const { return QObjectList(); }
+       StelModule* getStelModule() const override;
+       StelPluginInfo getPluginInfo() const override;
+       //QObjectList getExtensionList() const override { return QObjectList(); }
 };
 
-#endif /*OBSERVABILITY_HPP_*/
+#endif /*OBSERVABILITY_HPP*/

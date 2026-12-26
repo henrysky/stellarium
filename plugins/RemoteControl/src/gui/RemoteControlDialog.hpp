@@ -17,14 +17,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef _REMOTECONTROLDIALOG_HPP_
-#define _REMOTECONTROLDIALOG_HPP_
-
-#include "StelDialog.hpp"
-#include "StelGui.hpp"
-#include "StelTranslator.hpp"
+#ifndef REMOTECONTROLDIALOG_HPP
+#define REMOTECONTROLDIALOG_HPP
 
 #include <QString>
+#include "StelDialog.hpp"
 
 class Ui_remoteControlDialog;
 class RemoteControl;
@@ -36,13 +33,13 @@ class RemoteControlDialog : public StelDialog
 
 public:
 	RemoteControlDialog();
-	~RemoteControlDialog();
+	~RemoteControlDialog() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 protected:
-	void createDialogContent();
+	void createDialogContent() override;
 
 private:
 	Ui_remoteControlDialog* ui;
@@ -54,8 +51,7 @@ private slots:
 	void requiresRestart();
 	void restart();
 	void updateIPlabel(bool);
-
+	void restoreDefaults();
 };
 
-
-#endif /* _REMOTECONTROLDIALOG_HPP_ */
+#endif /* REMOTECONTROLDIALOG_HPP */

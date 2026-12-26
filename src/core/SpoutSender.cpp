@@ -88,37 +88,22 @@ void SpoutSender::captureAndSendFrame(GLuint fbo)
 	if(fbo)
 	{
 		//if there is a FBO, try to use its texture directly to avoid a copy
-		//the Qt GL widget classes hide their FBO internally,
-		//so this seems like the only way to find out the texture ID
-		//I don't know the performance implications of these queries yet
-		GLint objType;
-		glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,&objType);
-		if(objType == GL_TEXTURE) //we can only do this directly if it is a texture, not an RB
-		{
-			GLint texId;
-			glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME,&texId);
-			if(texId)
-			{
-				//use the texture directly
-				spoutLib->SendTexture(texId, GL_TEXTURE_2D, width, height, true, fbo);
-				return;
-			}
-		}
-
+		spoutLib->SendFbo(fbo, width, height, true);
+		return;
 	}
 
-	//if no FBO is bound, or the above method failed, we have
+	//if no FBO is bound, we have
 	//to copy from the framebuffer to a local texture first
 	glBindTexture(GL_TEXTURE_2D, localTexture);
 	if(textureDirty)
 	{
 		//recreate the texture by using glCopyTexImage2D
 		//would GL_BGRA be better here?
-		glCopyTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,0,0,width,height,0);
+		glCopyTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,0,0,static_cast<GLsizei>(width),static_cast<GLsizei>(height),0);
 
 		//manual calling of UpdateSender seems buggy, it creates a new sender name
 		//but we don't need to use it
-		//SendTexture will update the sender automaticallly if the size is wrong, without these bugs
+		//SendTexture will update the sender automatically if the size is wrong, without these bugs
 		//only possible drawback is the sent frame seems to be discarded, only next call will draw properly
 		//spoutLib->UpdateSender(name,width,height);
 		textureDirty = false;
@@ -126,7 +111,7 @@ void SpoutSender::captureAndSendFrame(GLuint fbo)
 	else
 	{
 		//use glCopyTexSubImage2D, should give faster perf (in theory)
-		glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width,height);
+		glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,static_cast<GLsizei>(width),static_cast<GLsizei>(height));
 	}
 	//unbind tex
 	glBindTexture(GL_TEXTURE_2D, 0);

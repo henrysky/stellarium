@@ -17,8 +17,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef _NAV_STARS_WINDOW_HPP_
-#define _NAV_STARS_WINDOW_HPP_
+#ifndef NAVSTARSWINDOW_HPP
+#define NAVSTARSWINDOW_HPP
 
 #include "StelDialog.hpp"
 
@@ -33,13 +33,13 @@ class NavStarsWindow : public StelDialog
 
 public:
 	NavStarsWindow();
-	~NavStarsWindow();
+	~NavStarsWindow() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 protected:
-	void createDialogContent();
+	void createDialogContent() override;
 
 private:
 	Ui_navStarsWindowForm* ui;
@@ -51,10 +51,10 @@ private:
 private slots:
 	void saveSettings();
 	void resetSettings();
-
 	void populateNavigationalStarsSets();
 	void setNavigationalStarsSet(int nsSetID);
+	void populateToday();
 };
 
 
-#endif /* _NAV_STARS_WINDOW_HPP_ */
+#endif /* NAVSTARSWINDOW_HPP */

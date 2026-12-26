@@ -21,7 +21,7 @@
   from a TCP socket and provides getters for the individual parts
   of the request.
   <p>
-  The follwing config settings are required:
+  The following config settings are required:
   <code><pre>
   maxRequestSize=16000
   maxMultiPartSize=1000000
@@ -38,7 +38,6 @@ class DECLSPEC HttpRequest {
     friend class HttpSessionStore;
 
 public:
-
     /** Values for getStatus() */
     enum RequestStatus {waitForRequest, waitForHeader, waitForBody, complete, abort};
 
@@ -62,7 +61,7 @@ public:
     void readFromSocket(QTcpSocket* socket);
 
     /**
-      Get the status of this reqeust.
+      Get the status of this request.
       @see RequestStatus
     */
     RequestStatus getStatus() const;
@@ -151,7 +150,6 @@ public:
     QHostAddress getPeerAddress() const;
 
 private:
-
     /** Request headers */
     QMultiMap<QByteArray,QByteArray> headers;
 
@@ -229,7 +227,6 @@ private:
 
     /** Buffer for collecting characters of request and header lines */
     QByteArray lineBuffer;
-
 };
 
 #endif // HTTPREQUEST_H

@@ -25,11 +25,8 @@
 #include "StelFileMgr.hpp"
 #include "StelCore.hpp"
 #include "StelModuleMgr.hpp"
-
-#include "StelProjector.hpp"
 #include "StelModule.hpp"
-#include "StelUtils.hpp"
-#include "VecMath.hpp"
+#include "StelMainScriptAPI.hpp"
 
 #include <QGraphicsPixmapItem>
 #include <QPixmap>
@@ -42,7 +39,7 @@
 ///////////////////////
 // ScreenImage class //
 ///////////////////////
-ScreenImage::ScreenImage(const QString& filename, float x, float y, bool show, float scale, float alpha, float fadeDuration)
+ScreenImage::ScreenImage(const QString& filename, qreal x, qreal y, bool show, qreal scale, qreal alpha, float fadeDuration)
 	: tex(Q_NULLPTR), maxAlpha(alpha)
 {
 	QPixmap pixmap(filename);
@@ -51,13 +48,13 @@ ScreenImage::ScreenImage(const QString& filename, float x, float y, bool show, f
 
 	anim = new QGraphicsItemAnimation();
 	moveTimer = new QTimeLine();
-	moveTimer->setCurveShape(QTimeLine::LinearCurve);
+	moveTimer->setEasingCurve(QEasingCurve(QEasingCurve::Linear));
 	anim->setTimeLine(moveTimer);
 	anim->setItem(tex);
 
 	scaleAnim = new QGraphicsItemAnimation();
 	scaleTimer = new QTimeLine();
-	scaleTimer->setCurveShape(QTimeLine::LinearCurve);
+	scaleTimer->setEasingCurve(QEasingCurve(QEasingCurve::Linear));
 	scaleAnim->setTimeLine(scaleTimer);
 	scaleAnim->setItem(tex);
 	// we must configure the end for proper rescaling
@@ -65,11 +62,11 @@ ScreenImage::ScreenImage(const QString& filename, float x, float y, bool show, f
 	scaleAnim->setScaleAt(1., 1., 1.);
 
 	fadeTimer = new QTimeLine();
-	fadeTimer->setCurveShape(QTimeLine::LinearCurve);
-	setFadeDuration(fadeDuration);
-	connect(fadeTimer, SIGNAL(valueChanged(qreal)), this, SLOT(setOpacity(qreal)));
+	fadeTimer->setEasingCurve(QEasingCurve(QEasingCurve::Linear));
+	ScreenImage::setFadeDuration(fadeDuration);
+	connect(fadeTimer, &QTimeLine::valueChanged, this, &ScreenImage::setOpacity);
 
-	// set inital displayed state
+	// set initial displayed state
 	if (show)
 		tex->setOpacity(maxAlpha);
 	else
@@ -104,30 +101,30 @@ void ScreenImage::update(double)
 
 void ScreenImage::setFadeDuration(float duration)
 {
-	fadeTimer->setDuration(qMax(1, (int)(duration*1000)));
+	fadeTimer->setDuration(qMax(1, static_cast<int>(duration*1000.f)));
 }
 
 void ScreenImage::setFlagShow(bool b)
 {
 	if (b)
 	{
-		fadeTimer->setFrameRange(tex->opacity()*fadeTimer->duration(),fadeTimer->duration());
+		fadeTimer->setFrameRange(static_cast<int>(tex->opacity()*fadeTimer->duration()),fadeTimer->duration());
 		fadeTimer->setDirection(QTimeLine::Forward);
 	}
 	else
 	{
-		fadeTimer->setFrameRange(tex->opacity()*fadeTimer->duration(),0);
+		fadeTimer->setFrameRange(static_cast<int>(tex->opacity()*fadeTimer->duration()),0);
 		fadeTimer->setDirection(QTimeLine::Backward);
 	}
 	fadeTimer->start();
 }
 
-bool ScreenImage::getFlagShow(void)
+bool ScreenImage::getFlagShow(void) const
 {
 	return (tex->opacity() > 0.);
 }
 
-void ScreenImage::setAlpha(float a)
+void ScreenImage::setAlpha(qreal a)
 {
 	maxAlpha = a;
 	if (getFlagShow())
@@ -137,9 +134,9 @@ void ScreenImage::setAlpha(float a)
 	}
 }
 
-void ScreenImage::setXY(float x, float y, float duration)
+void ScreenImage::setXY(qreal x, qreal y, float duration)
 {
-	if (duration<=0.)
+	if (duration<=0.f)
 	{
 		moveTimer->stop();
 		tex->setPos(x, y);
@@ -147,33 +144,33 @@ void ScreenImage::setXY(float x, float y, float duration)
 	else
 	{
 		moveTimer->stop();
-		moveTimer->setDuration(duration*1000);
+		moveTimer->setDuration(static_cast<int>(duration*1000.f));
 		moveTimer->setFrameRange(0,100);
 		QPointF p(tex->pos());
 		if (p == QPointF(x,y)) return;
-		float sX = p.x();
-		float sY = p.y();
-		float dX = (x-sX) / 200.;
-		float dY = (y-sY) / 200.;
+		qreal sX = p.x();
+		qreal sY = p.y();
+		qreal dX = (x-sX) / 200.;
+		qreal dY = (y-sY) / 200.;
 		for(int i=0; i<200; i++)
-			anim->setPosAt(i/200., QPointF(sX+(dX*i), (sY+(dY*i))));
+			anim->setPosAt(static_cast<qreal>(static_cast<float>(i)/200.f), QPointF(sX+(dX*i), (sY+(dY*i))));
 		anim->setPosAt(1.0, QPointF(x, y));
 		moveTimer->start();
 	}
 }
 
-void ScreenImage::addXY(float x, float y, float duration)
+void ScreenImage::addXY(qreal x, qreal y, float duration)
 {
 	QPointF currentPos = tex->pos();
 	setXY(currentPos.x() + x, currentPos.y() + y, duration);
 }
 
-int ScreenImage::imageWidth(void)
+int ScreenImage::imageWidth(void) const
 {
 	return tex->pixmap().size().width();
 }
 
-int ScreenImage::imageHeight(void)
+int ScreenImage::imageHeight(void) const
 {
 	return tex->pixmap().size().height();
 }
@@ -183,12 +180,17 @@ void ScreenImage::setOpacity(qreal alpha)
 	tex->setOpacity(alpha*maxAlpha);
 }
 
-void ScreenImage::setScale(float scaleX, float scaleY, float duration)
+void ScreenImage::setScale(qreal scale)
+{
+	tex->setScale(scale);
+}
+
+void ScreenImage::setScale(qreal scaleX, qreal scaleY, float duration)
 {
 	scaleTimer->stop();
 
 	// Set a least a tiny duration to allow running the "animation"
-	scaleTimer->setDuration(qMax(0.001f, duration)*1000);
+	scaleTimer->setDuration(static_cast<int>(qMax(0.001f, duration)*1000));
 	scaleTimer->setFrameRange(0,100);
 
 	tex->setTransformationMode(Qt::SmoothTransformation);
@@ -199,12 +201,12 @@ void ScreenImage::setScale(float scaleX, float scaleY, float duration)
 	scaleTimer->start();
 }
 
-float ScreenImage::imageScaleX()
+qreal ScreenImage::imageScaleX() const
 {
 	return scaleAnim->horizontalScaleAt(1.);
 }
 
-float ScreenImage::imageScaleY()
+qreal ScreenImage::imageScaleY() const
 {
 	return scaleAnim->verticalScaleAt(1.);
 }
@@ -228,13 +230,13 @@ void ScreenImageMgr::init()
 
 void ScreenImageMgr::draw(StelCore* core)
 {
-	foreach(ScreenImage* m, allScreenImages)
+	for (auto* m : std::as_const(allScreenImages))
 		if (m!=Q_NULLPTR)
 			m->draw(core);
 }
 
-void ScreenImageMgr::createScreenImage(const QString& id, const QString& filename, float x, float y,
-	float scale, bool visible, float alpha, float fadeDuration)
+void ScreenImageMgr::createScreenImage(const QString& id, const QString& filename, qreal x, qreal y,
+    qreal scale, bool visible, qreal alpha, float fadeDuration)
 {
 	// First check to see if there is already an image loaded with the
 	// specified ID, and drop it if necessary
@@ -252,7 +254,7 @@ void ScreenImageMgr::createScreenImage(const QString& id, const QString& filenam
 	}
 	else
 	{
-		qWarning() << "Failed to create ScreenImage" << id << ": file not found: " << filename;
+		qCWarning(Scripting) << "Failed to create ScreenImage" << id << ": file not found: " << filename;
 	}
 }
 
@@ -271,7 +273,7 @@ void ScreenImageMgr::deleteImage(const QString& id)
 	
 void ScreenImageMgr::deleteAllImages()
 {
-	foreach(ScreenImage* m, allScreenImages)
+	for (auto* m : std::as_const(allScreenImages))
 	{
 		if (m!=Q_NULLPTR)
 		{
@@ -282,12 +284,12 @@ void ScreenImageMgr::deleteAllImages()
 	allScreenImages.clear();
 }
 
-QStringList ScreenImageMgr::getAllImageIDs(void)
+QStringList ScreenImageMgr::getAllImageIDs(void) const
 {
 	return allScreenImages.keys();
 }
 
-bool ScreenImageMgr::getShowImage(const QString& id)
+bool ScreenImageMgr::getShowImage(const QString& id) const
 {
 	if (allScreenImages.contains(id))
 		if (allScreenImages[id]!=Q_NULLPTR)
@@ -295,7 +297,7 @@ bool ScreenImageMgr::getShowImage(const QString& id)
 	return false;
 }
 
-int ScreenImageMgr::getImageWidth(const QString& id)
+int ScreenImageMgr::getImageWidth(const QString& id) const
 {
 	if (allScreenImages.contains(id))
 		if (allScreenImages[id]!=Q_NULLPTR)
@@ -303,7 +305,7 @@ int ScreenImageMgr::getImageWidth(const QString& id)
 	return 0;
 }
 	
-int ScreenImageMgr::getImageHeight(const QString& id)
+int ScreenImageMgr::getImageHeight(const QString& id) const
 {
 	if (allScreenImages.contains(id))
 		if (allScreenImages[id]!=Q_NULLPTR)
@@ -311,7 +313,7 @@ int ScreenImageMgr::getImageHeight(const QString& id)
 	return 0;
 }
 
-float ScreenImageMgr::getImageScaleX(const QString& id)
+qreal ScreenImageMgr::getImageScaleX(const QString& id) const
 {
 	if (allScreenImages.contains(id))
 		if (allScreenImages[id]!=Q_NULLPTR)
@@ -319,7 +321,7 @@ float ScreenImageMgr::getImageScaleX(const QString& id)
 	return 0;
 }
 
-float ScreenImageMgr::getImageScaleY(const QString& id)
+qreal ScreenImageMgr::getImageScaleY(const QString& id) const
 {
 	if (allScreenImages.contains(id))
 		if (allScreenImages[id]!=Q_NULLPTR)
@@ -334,28 +336,28 @@ void ScreenImageMgr::showImage(const QString& id, bool show)
 			allScreenImages[id]->setFlagShow(show);
 }
 
-void ScreenImageMgr::setImageAlpha(const QString& id, float alpha)
+void ScreenImageMgr::setImageAlpha(const QString& id, qreal alpha)
 {
 	if (allScreenImages.contains(id))
 		if (allScreenImages[id]!=Q_NULLPTR)
 			allScreenImages[id]->setAlpha(alpha);
 }
 
-void ScreenImageMgr::setImageXY(const QString& id, float x, float y, float duration)
+void ScreenImageMgr::setImageXY(const QString& id, qreal x, qreal y, float duration)
 {
 	if (allScreenImages.contains(id))
 		if (allScreenImages[id]!=Q_NULLPTR)
 			allScreenImages[id]->setXY(x, y, duration);
 }
 
-void ScreenImageMgr::addImageXY(const QString& id, float x, float y, float duration)
+void ScreenImageMgr::addImageXY(const QString& id, qreal x, qreal y, float duration)
 {
 	if (allScreenImages.contains(id))
 		if (allScreenImages[id]!=Q_NULLPTR)
 			allScreenImages[id]->addXY(x, y, duration);
 }
 
-void ScreenImageMgr::setImageScale(const QString& id, float scaleX, float scaleY, float duration)
+void ScreenImageMgr::setImageScale(const QString& id, qreal scaleX, qreal scaleY, float duration)
 {
 	if (allScreenImages.contains(id))
 		if (allScreenImages[id]!=Q_NULLPTR)
@@ -365,7 +367,7 @@ void ScreenImageMgr::setImageScale(const QString& id, float scaleX, float scaleY
 
 void ScreenImageMgr::update(double deltaTime)
 {
-	foreach(ScreenImage* m, allScreenImages)
+	for (auto* m : std::as_const(allScreenImages))
 		if (m!=Q_NULLPTR)
 			m->update(deltaTime);
 }

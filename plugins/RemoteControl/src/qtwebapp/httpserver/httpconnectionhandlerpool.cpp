@@ -15,14 +15,14 @@ HttpConnectionHandlerPool::HttpConnectionHandlerPool(const HttpConnectionHandler
     this->sslConfiguration=Q_NULLPTR;
     loadSslConfig();
     cleanupTimer.start(settings.cleanupInterval);
-    connect(&cleanupTimer, SIGNAL(timeout()), SLOT(cleanup()));
+    connect(&cleanupTimer, &QTimer::timeout, this, &HttpConnectionHandlerPool::cleanup);
 }
 
 
 HttpConnectionHandlerPool::~HttpConnectionHandlerPool()
 {
     // delete all connection handlers and wait until their threads are closed
-    foreach(HttpConnectionHandler* handler, pool)
+    for (auto* handler : pool)
     {
        delete handler;
     }
@@ -36,7 +36,7 @@ HttpConnectionHandler* HttpConnectionHandlerPool::getConnectionHandler()
     HttpConnectionHandler* freeHandler=Q_NULLPTR;
     mutex.lock();
     // find a free handler in pool
-    foreach(HttpConnectionHandler* handler, pool)
+    for (auto* handler : pool)
     {
         if (!handler->isBusy())
         {
@@ -66,18 +66,18 @@ void HttpConnectionHandlerPool::cleanup()
     int maxIdleHandlers=settings.minThreads;
     int idleCounter=0;
     mutex.lock();
-    foreach(HttpConnectionHandler* handler, pool)
+    for (auto* handler : pool)
     {
         if (!handler->isBusy())
         {
             if (++idleCounter > maxIdleHandlers)
-            {
-                pool.removeOne(handler);
-                qDebug("HttpConnectionHandlerPool: Removed connection handler (%p), pool size is now %i",handler,pool.size());
+	    {
+		pool.removeOne(handler);
+		qDebug("HttpConnectionHandlerPool: Removed connection handler (%p), pool size is now %i",handler,int(pool.size()));
 		delete handler;
-                break; // remove only one handler in each interval
-            }
-        }
+		break; // remove only one handler in each interval
+	    }
+	}
     }
     mutex.unlock();
 }
@@ -129,7 +129,11 @@ void HttpConnectionHandlerPool::loadSslConfig()
             sslConfiguration->setLocalCertificate(certificate);
             sslConfiguration->setPrivateKey(sslKey);
             sslConfiguration->setPeerVerifyMode(QSslSocket::VerifyNone);
-            sslConfiguration->setProtocol(QSsl::TlsV1SslV3);
+#if QT_VERSION < QT_VERSION_CHECK(6, 3, 0)
+	    sslConfiguration->setProtocol(QSsl::TlsV1_0);
+#else
+	    sslConfiguration->setProtocol(QSsl::TlsV1_2OrLater);
+#endif
 
             qDebug("HttpConnectionHandlerPool: SSL settings loaded");
          #endif

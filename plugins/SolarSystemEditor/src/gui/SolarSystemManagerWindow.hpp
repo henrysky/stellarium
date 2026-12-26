@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _SOLAR_SYSTEM_MANAGER_WINDOW_
-#define _SOLAR_SYSTEM_MANAGER_WINDOW_
+#ifndef SOLARSYSTEMMANAGERWINDOW_HPP
+#define SOLARSYSTEMMANAGERWINDOW_HPP
 
 #include <QObject>
 #include "StelDialog.hpp"
@@ -41,19 +41,25 @@ class SolarSystemManagerWindow : public StelDialog
 	Q_OBJECT
 public:
 	SolarSystemManagerWindow();
-	virtual ~SolarSystemManagerWindow();
+	~SolarSystemManagerWindow() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 protected:
-	virtual void createDialogContent();
+	void createDialogContent() override;
 	Ui_solarSystemManagerWindow * ui;
 
 private slots:
 	//! \todo Find a way to suggest a default file name (select directory instead of file?)
+
+	// export the user's ssystem_minor file
 	void copyConfiguration();
+
+	// import a ssystem_minor file
 	void replaceConfiguration();
+
+	// append new data, and update existing data
 	void addConfiguration();
 
 	void populateSolarSystemList();
@@ -64,6 +70,8 @@ private slots:
 	void newImportManual();
 	void resetImportManual(bool);
 
+	void resetSSOdefaults();
+
 private:
 	MpcImportWindow* mpcImportWindow;
 	ManualImportWindow * manualImportWindow;
@@ -72,7 +80,8 @@ private:
 
 	QHash<QString,QString> unlocalizedNames;
 	
+	void setAboutHtml(void);
 	void updateTexts();
 };
 
-#endif //_SOLAR_SYSTEM_MANAGER_WINDOW_
+#endif // SOLARSYSTEMMANAGERWINDOW_HPP

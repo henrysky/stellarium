@@ -18,8 +18,9 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _SHADERMANAGER_HPP_
-#define _SHADERMANAGER_HPP_
+#ifndef SHADERMANAGER_HPP
+#define SHADERMANAGER_HPP
+
 #include "S3DScene.hpp"
 #include "StelTexture.hpp"
 #include "S3DEnum.hpp"
@@ -120,7 +121,7 @@ public:
 	};
 
 	//! Returns a shader that supports the specified operations. Must be called within a GL context.
-	inline QOpenGLShaderProgram* getShader(const GlobalShaderParameters &globals, const S3DScene::Material *mat = Q_NULLPTR);
+	inline QOpenGLShaderProgram* getShader(const GlobalShaderParameters &globals, const S3DScene::Material *mat = nullptr);
 
 	//! Returns the Frustum/Boundingbox Debug shader
 	inline QOpenGLShaderProgram* getDebugShader();
@@ -180,7 +181,7 @@ private:
 		//shader uses an additional point light positioned at the camera that performs additional diffuse illumination
 		TORCH		= (1<<15),
 		//debug shader for AABBs/Frustums
-		DEBUG		= (1<<16),
+		DEBUG_SHADER	= (1<<16),
 		//PCSS shadow filtering
 		PCSS		= (1<<17),
 		//only a single shadow frustum is used
@@ -194,12 +195,12 @@ private:
 	typedef QMap<QString,FeatureFlags> t_FeatureFlagStrings;
 	static t_FeatureFlagStrings featureFlagsStrings;
 
-	QString getVShaderName(uint flags);
-	QString getGShaderName(uint flags);
-	QString getFShaderName(uint flags);
+	static QString getVShaderName(uint flags);
+	static QString getGShaderName(uint flags);
+	static QString getFShaderName(uint flags);
 	QOpenGLShaderProgram* findOrLoadShader(uint flags);
 	//! A simple shader preprocessor that can replace #defines
-	bool preprocessShader(const QString& fileName, const uint flags, QByteArray& processedSource);
+	static bool preprocessShader(const QString& fileName, const uint flags, QByteArray& processedSource);
 	//compiles and links the shader with this specified source code
 	bool loadShader(QOpenGLShaderProgram& program, const QByteArray& vShader, const QByteArray& gShader, const QByteArray& fShader);
 	void buildUniformCache(QOpenGLShaderProgram& program);
@@ -262,7 +263,7 @@ QOpenGLShaderProgram* ShaderMgr::getShader(const GlobalShaderParameters& globals
 
 QOpenGLShaderProgram* ShaderMgr::getDebugShader()
 {
-	return findOrLoadShader(DEBUG);
+	return findOrLoadShader(DEBUG_SHADER);
 }
 
 QOpenGLShaderProgram* ShaderMgr::getCubeShader()
@@ -277,7 +278,7 @@ QOpenGLShaderProgram* ShaderMgr::getTextureShader()
 
 GLint ShaderMgr::uniformLocation(const QOpenGLShaderProgram *shad, UNIFORM uni)
 {
-	t_UniformCache::iterator it = m_uniformCache.find(shad);
+	auto it = m_uniformCache.find(shad);
 	if(it!=m_uniformCache.end())
 	{
 		return it.value().value(uni,-1);

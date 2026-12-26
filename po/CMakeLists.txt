@@ -21,6 +21,7 @@
 #   anyway.)
 
 ADD_CUSTOM_TARGET(translations)
+SET_TARGET_PROPERTIES(translations PROPERTIES FOLDER "po")
 
 IF(NOT MSVC)
      # These packages are now used only to generate .pot and .po files
@@ -36,10 +37,21 @@ IF(NOT MSVC)
      ENDIF()
 ENDIF()
 
-FIND_PACKAGE(Qt5LinguistTools REQUIRED)
-GET_TARGET_PROPERTY(lupdate_executable Qt5::lupdate IMPORTED_LOCATION)
-GET_FILENAME_COMPONENT(qtbindirectory ${lupdate_executable} PATH)
-SET(lconvert_executable "${qtbindirectory}/lconvert")
+FIND_PACKAGE(Qt${QT_VERSION_MAJOR}LinguistTools REQUIRED)
+GET_TARGET_PROPERTY(lupdate_executable Qt${QT_VERSION_MAJOR}::lupdate IMPORTED_LOCATION)
+IF(EXISTS "${lupdate_executable}")
+     MESSAGE(STATUS "Found lupdate: ${lupdate_executable}")
+ELSE()
+     MESSAGE(STATUS "Could NOT find lupdate (missing: LUPDATE_EXECUTABLE)")
+ENDIF()
+GET_TARGET_PROPERTY(lconvert_executable Qt${QT_VERSION_MAJOR}::lconvert IMPORTED_LOCATION)
+IF(EXISTS "${lconvert_executable}")
+     MESSAGE(STATUS "Found lconvert: ${lconvert_executable}")
+ELSE()
+     MESSAGE(STATUS "Could NOT find lconvert (missing: LCONVERT_EXECUTABLE)")
+ENDIF()
+#GET_FILENAME_COMPONENT(qtbindirectory ${lupdate_executable} PATH)
+#SET(lconvert_executable "${qtbindirectory}/lconvert")
 
 # Creates translations directory if it doesn't exist
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/translations)
@@ -102,13 +114,13 @@ MACRO(GETTEXT_CREATE_TRANSLATIONS _domain _firstLang)
                     POST_BUILD
                     COMMAND ${CMAKE_COMMAND} -E echo "** Updating ${_relFile}"
                     COMMAND ${GETTEXT_MSGMERGE_EXECUTABLE}
-                         --quiet --update -m --backup=none -s
+                         --quiet --update -m --backup=none -s --lang=${_lang}
                          ${_absFile} ${_absPotFile}
                     VERBATIM
                )
           ENDIF()
 
-          INSTALL(FILES ${_gmoFile} DESTINATION share/${PACKAGE}/translations/${_domain}/)
+          INSTALL(FILES ${_gmoFile} DESTINATION ${SDATALOC}/translations/${_domain}/)
           SET(_gmoFiles ${_gmoFiles} ${_gmoFile})
 
      ENDFOREACH (_lang)
@@ -117,12 +129,19 @@ MACRO(GETTEXT_CREATE_TRANSLATIONS _domain _firstLang)
      # "translations" targets.
      ADD_CUSTOM_TARGET(translations-${_domain} ${_addToAll} DEPENDS ${_gmoFiles})
      ADD_DEPENDENCIES(translations translations-${_domain})
+     SET_TARGET_PROPERTIES(translations-${_domain} PROPERTIES FOLDER "po")
 
 ENDMACRO(GETTEXT_CREATE_TRANSLATIONS )
 
 
 ADD_SUBDIRECTORY(stellarium) 
+ADD_SUBDIRECTORY(stellarium-sky)
 ADD_SUBDIRECTORY(stellarium-skycultures) 
+ADD_SUBDIRECTORY(stellarium-skycultures-descriptions)
+ADD_SUBDIRECTORY(stellarium-planetary-features) 
+IF(ENABLE_SCRIPTING)
+    ADD_SUBDIRECTORY(stellarium-scripts) 
+ENDIF()
 IF(USE_PLUGIN_REMOTECONTROL)
     ADD_SUBDIRECTORY(stellarium-remotecontrol)
 ENDIF()

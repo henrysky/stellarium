@@ -19,20 +19,21 @@
 */
 
 #include "Dialog.hpp"
-#include "LocationDialog.hpp"
+#include "StelModuleMgr.hpp"
 #include "LandscapeMgr.hpp"
+#include "LocationDialog.hpp"
 #include "StelLocationMgr.hpp"
+#include "StelMovementMgr.hpp"
+#include "StelObjectMgr.hpp"
 #include "ui_locationDialogGui.h"
 #include "StelApp.hpp"
 #include "StelCore.hpp"
 
 #include "StelModuleMgr.hpp"
 #include "SolarSystem.hpp"
-#include "Planet.hpp"
 #include "StelFileMgr.hpp"
-#include "StelLocaleMgr.hpp"
 #include "StelGui.hpp"
-#include "StelGuiItems.hpp"
+#include "StelSkyCultureMgr.hpp"
 
 #include <QSettings>
 #include <QDebug>
@@ -45,9 +46,12 @@
 LocationDialog::LocationDialog(QObject* parent)
 	: StelDialog("Location", parent)
 	, isEditingNew(false)
-	, allModel(Q_NULLPTR)
-	, pickedModel(Q_NULLPTR)
-	, proxyModel(Q_NULLPTR)
+	, allModel(nullptr)
+	, pickedModel(nullptr)
+	, proxyModel(nullptr)
+#ifdef ENABLE_GPS
+	, gpsCount(0)
+#endif
 {
 	ui = new Ui_locationDialogForm;
 }
@@ -63,13 +67,15 @@ void LocationDialog::retranslate()
 	{
 		ui->retranslateUi(dialog);
 		populatePlanetList();
-		populateCountryList();
+		populateRegionList(StelApp::getInstance().getCore()->getCurrentLocation().planetName);
 		populateTimeZonesList();
+		populateTooltips();
 	}
 }
 
-void LocationDialog::styleChanged()
+void LocationDialog::styleChanged(const QString &style)
 {
+	StelDialog::styleChanged(style);
 	// Make the map red if needed
 	if (dialog)
 		setMapForLocation(StelApp::getInstance().getCore()->getCurrentLocation());
@@ -81,24 +87,26 @@ void LocationDialog::createDialogContent()
 	// We try to directly connect to the observer slots as much as we can
 	ui->setupUi(dialog);
 
-	connect(&StelApp::getInstance(), SIGNAL(languageChanged()), this, SLOT(retranslate()));
+	StelApp *app = &StelApp::getInstance();
+	connect(app, &StelApp::languageChanged, this, &LocationDialog::retranslate);
+	connect(app, &StelApp::flagUseDecDegreesCoordsChanged, this, &LocationDialog::setDisplayFormatForSpins);
+	connect(&app->getSkyCultureMgr(), &StelSkyCultureMgr::currentSkyCultureIDChanged, this, &LocationDialog::populatePlanetList);
 	// Init the SpinBox entries
-	ui->longitudeSpinBox->setDisplayFormat(AngleSpinBox::DMSSymbols);
 	ui->longitudeSpinBox->setPrefixType(AngleSpinBox::Longitude);
 	ui->longitudeSpinBox->setMinimum(-180.0, true);
 	ui->longitudeSpinBox->setMaximum( 180.0, true);
 	ui->longitudeSpinBox->setWrapping(true);
-	ui->latitudeSpinBox->setDisplayFormat(AngleSpinBox::DMSSymbols);
 	ui->latitudeSpinBox->setPrefixType(AngleSpinBox::Latitude);
 	ui->latitudeSpinBox->setMinimum(-90.0, true);
 	ui->latitudeSpinBox->setMaximum( 90.0, true);
 	ui->latitudeSpinBox->setWrapping(false);
+	setDisplayFormatForSpins(app->getFlagUseDecDegreesCoords());
 
 	//initialize list model
 	allModel = new QStringListModel(this);
 	pickedModel = new QStringListModel(this);
 	StelLocationMgr *locMgr=&(StelApp::getInstance().getLocationMgr());
-	connect(locMgr, SIGNAL(locationListChanged()), this, SLOT(reloadLocations()));
+	connect(locMgr, &StelLocationMgr::locationListChanged, this, &LocationDialog::reloadLocations);
 	reloadLocations();
 	proxyModel = new QSortFilterProxyModel(ui->citiesListView);
 	proxyModel->setSourceModel(allModel);
@@ -106,33 +114,38 @@ void LocationDialog::createDialogContent()
 	proxyModel->setFilterCaseSensitivity(Qt::CaseInsensitive);
 	ui->citiesListView->setModel(proxyModel);
 
-#ifdef Q_OS_WIN
-	//Kinetic scrolling for tablet pc and pc
-	QList<QWidget *> addscroll;
-	addscroll << ui->citiesListView;
-	installKineticScrolling(addscroll);
-#endif
+	// Kinetic scrolling
+	kineticScrollingList << ui->citiesListView;
+	StelGui* gui= dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
+	if (gui)
+	{
+		enableKineticScrolling(gui->getFlagUseKineticScrolling());
+		connect(gui, &StelGui::flagUseKineticScrollingChanged, this, &LocationDialog::enableKineticScrolling);
+	}
 
-	populatePlanetList();
-	populateCountryList();
+	populatePlanetList();	
 	populateTimeZonesList();
 
-	connect(ui->citySearchLineEdit, SIGNAL(textChanged(const QString&)), proxyModel, SLOT(setFilterWildcard(const QString&)));
-	connect(ui->citiesListView, SIGNAL(clicked(const QModelIndex&)),
-		this, SLOT(setPositionFromList(const QModelIndex&)));
+	connect(ui->citySearchLineEdit, &QLineEdit::textChanged, proxyModel, &QSortFilterProxyModel::setFilterWildcard);
+	connect(ui->citiesListView, &QListView::clicked, this, &LocationDialog::setLocationFromList);
 
 	// Connect all the QT signals
-	connect(ui->closeStelWindow, SIGNAL(clicked()), this, SLOT(close()));
-	connect(ui->TitleBar, SIGNAL(movedTo(QPoint)), this, SLOT(handleMovedTo(QPoint)));
-	connect(ui->mapLabel, SIGNAL(positionChanged(double, double)), this, SLOT(setPositionFromMap(double, double)));
+	connect(ui->titleBar, &TitleBar::closeClicked, this, &StelDialog::close);
+	connect(ui->titleBar, &TitleBar::movedTo, this, &LocationDialog::handleMovedTo);
+	connect(ui->mapWidget, &MapWidget::positionChanged, this, &LocationDialog::setLocationFromMap, Qt::UniqueConnection);
 
-	connect(ui->addLocationToListPushButton, SIGNAL(clicked()), this, SLOT(addCurrentLocationToList()));
-	connect(ui->deleteLocationFromListPushButton, SIGNAL(clicked()), this, SLOT(deleteCurrentLocationFromList()));
-	connect(ui->resetListPushButton, SIGNAL(clicked()), this, SLOT(resetCompleteList()));
-	connect(ui->countryNameComboBox, SIGNAL(activated(const QString &)), this, SLOT(filterSitesByCountry()));
+	connect(ui->addLocationToListPushButton, &QPushButton::clicked, this, &LocationDialog::addCurrentLocationToList);
+	connect(ui->deleteLocationFromListPushButton, &QPushButton::clicked, this, &LocationDialog::deleteCurrentLocationFromList);
+	connect(ui->resetListPushButton, &QPushButton::clicked, this, &LocationDialog::resetLocationList);
+#if (QT_VERSION>=QT_VERSION_CHECK(5,14,0))
+	connect(ui->regionNameComboBox, &QComboBox::textActivated, this, &LocationDialog::filterSitesByRegion);
+#else
+	connect(ui->regionNameComboBox, qOverload<int>(&QComboBox::activated), this, &LocationDialog::filterSitesByRegion);
+#endif
 
 	StelCore* core = StelApp::getInstance().getCore();
 	const StelLocation& currentLocation = core->getCurrentLocation();
+	populateRegionList(currentLocation.planetName);
 	bool b = (currentLocation.getID() == core->getDefaultLocationID());
 	QSettings* conf = StelApp::getInstance().getSettings();
 	if (conf->value("init_location/location", "auto").toString() == "auto")
@@ -142,41 +155,72 @@ void LocationDialog::createDialogContent()
 	}
 	updateDefaultLocationControls(b);
 
-	customTimeZone = conf->value("localization/time_zone", "").toString();
-	if (!customTimeZone.isEmpty())
-		ui->useCustomTimeZoneCheckBox->setChecked(true);
-	else
-		ui->timeZoneNameComboBox->setEnabled(false);
-
 	setFieldsFromLocation(currentLocation);
+	if (currentLocation.ianaTimeZone != core->getCurrentTimeZone())
+	{
+		setTimezone(core->getCurrentTimeZone()); // also sets string customTimeZone and GUI checkbox
+	}
+	else
+	{
+		//ui->timeZoneNameComboBox->setEnabled(false);
+		// TODO Maybe also:
+		// StelApp::getInstance().getSettings()->remove("localization/time_zone");
+	}
 
 #ifdef ENABLE_GPS
-	connect(ui->gpsPushButton, SIGNAL(clicked(bool)), this, SLOT(gpsQueryLocation()));
-	connect(locMgr, SIGNAL(gpsQueryFinished(bool)), this, SLOT(gpsReturn(bool)));
+	ui->gpsToolButton->setText(q_("Get location from the GPS receiver"));
+	connect(ui->gpsToolButton, &QToolButton::toggled, this, &LocationDialog::gpsEnableQueryLocation);
+	connect(locMgr, &StelLocationMgr::gpsQueryFinished, this, &LocationDialog::gpsReturn);
 #else
-	ui->gpsPushButton->setEnabled(false);
-	ui->gpsPushButton->hide();
+	ui->gpsToolButton->setEnabled(false);
+	ui->gpsToolButton->hide();
 #endif
-	connect(ui->useIpQueryCheckBox, SIGNAL(clicked(bool)), this, SLOT(ipQueryLocation(bool)));
-	connect(ui->useAsDefaultLocationCheckBox, SIGNAL(clicked(bool)), this, SLOT(setDefaultLocation(bool)));
-	connect(ui->pushButtonReturnToDefault, SIGNAL(clicked()), core, SLOT(returnToDefaultLocation()));
-	connect(ui->useCustomTimeZoneCheckBox, SIGNAL(clicked(bool)), this, SLOT(updateTimeZoneControls(bool)));
-
-	ui->dstCheckBox->setChecked(core->getUseDST());
-	connect(ui->dstCheckBox, SIGNAL(clicked(bool)), core, SLOT(setUseDST(bool)));
+	connect(ui->useIpQueryCheckBox, &QCheckBox::clicked, this, &LocationDialog::ipQueryLocation);
+	connect(ui->useAsDefaultLocationCheckBox, &QCheckBox::clicked, this, &LocationDialog::setDefaultLocation);
+	connect(ui->pushButtonReturnToDefault, &QPushButton::clicked, this, &LocationDialog::resetLocationList);
+	connectBoolProperty(ui->dstCheckBox, "StelCore.flagUseDST");
+	connectBoolProperty(ui->useCustomTimeZoneCheckBox, "StelCore.flagUseCTZ");
+	connect(ui->useCustomTimeZoneCheckBox, &QCheckBox::toggled, ui->timeZoneNameComboBox, &QComboBox::setEnabled);
+	ui->timeZoneNameComboBox->setEnabled(core->getUseCustomTimeZone());
+	connect(ui->useCustomTimeZoneCheckBox, &QCheckBox::clicked, this, &LocationDialog::updateTimeZoneControls);
+	connect(core, &StelCore::currentTimeZoneChanged, this, &LocationDialog::setTimezone);
+	connectBoolProperty(ui->autoEnableEnvironmentCheckBox, "LandscapeMgr.flagEnvironmentAutoEnabling");
+	connectBoolProperty(ui->autoChangeLandscapesCheckBox,  "LandscapeMgr.flagLandscapeAutoSelection");
 
 	connectEditSignals();
 
-	connect(core, SIGNAL(locationChanged(StelLocation)), this, SLOT(updateFromProgram(StelLocation)));
+	populateTooltips();
+
+	// In case this dialog is called up before going to an "observer", we need to update a few UI elements:
+	updateFromProgram(core->getCurrentLocation());
+	// This connection only updates the dialog with new coordinates, not the landscape
+	connect(core, &StelCore::targetLocationChanged, this, [=](const StelLocation &loc, const QString &id){ updateFromProgram(loc); Q_UNUSED(id); }); // Fill with actually selected location!
+
+	connect(ui->pushButtonReturnToDefault, &QPushButton::clicked, this, [=]{
+		static StelMovementMgr *mMgr=GETSTELMODULE(StelMovementMgr);
+		static LandscapeMgr *lMgr=GETSTELMODULE(LandscapeMgr);		
+		this->setLocationUIvisible(true);  // restore UI
+		core->returnToDefaultLocation();
+		mMgr->resetInitViewPos();
+		lMgr->setCurrentLandscapeID(lMgr->getDefaultLandscapeID(), 1.);
+	});
 
 	ui->citySearchLineEdit->setFocus();
 }
 
-void LocationDialog::handleDialogSizeChanged(QSizeF size)
+void LocationDialog::setDisplayFormatForSpins(bool flagDecimalDegrees)
 {
-	StelDialog::handleDialogSizeChanged(size);
-	StelLocation loc = locationFromFields();
-	ui->mapLabel->setCursorPos(loc.longitude, loc.latitude);
+	int places = 2;
+	AngleSpinBox::DisplayFormat format = AngleSpinBox::DMSSymbols;
+	if (flagDecimalDegrees)
+	{
+		places = 6;
+		format = AngleSpinBox::DecimalDeg;
+	}
+	ui->longitudeSpinBox->setDecimals(places);
+	ui->longitudeSpinBox->setDisplayFormat(format);
+	ui->latitudeSpinBox->setDecimals(places);
+	ui->latitudeSpinBox->setDisplayFormat(format);
 }
 
 void LocationDialog::reloadLocations()
@@ -184,19 +228,29 @@ void LocationDialog::reloadLocations()
 	allModel->setStringList(StelApp::getInstance().getLocationMgr().getAllMap().keys());
 }
 
-// Update the widget to make sure it is synchrone if the location is changed programmatically
-void LocationDialog::updateFromProgram(const StelLocation& currentLocation)
+void LocationDialog::populateTooltips()
 {
-	if (!dialog->isVisible())
+	ui->resetListPushButton->setToolTip(q_("Reset location list to show all known locations"));
+	ui->gpsToolButton->setToolTip(QString("<p>%1</p>").arg(q_("Toggle fetching GPS location. (Does not change time zone!) When satisfied, toggle off to let other programs access the GPS device.")));
+}
+
+// Update the widget to make sure it is synchrone if the location is changed programmatically
+void LocationDialog::updateFromProgram(const StelLocation& newLocation)
+{
+	if (!dialog)
 		return;
 
+	if (newLocation.name.contains("->")) // avoid extra updates
+		return;
+
+	populateRegionList(newLocation.planetName);
 	StelCore* stelCore = StelApp::getInstance().getCore();
 
 	isEditingNew = false;
 
 	// Check that the use as default check box needs to be updated
 	// Move to setFieldsFromLocation()? --BM?
-	const bool b = currentLocation.getID() == stelCore->getDefaultLocationID();
+	const bool b = newLocation.getID() == stelCore->getDefaultLocationID();
 	QSettings* conf = StelApp::getInstance().getSettings();
 	if (conf->value("init_location/location", "auto").toString() != ("auto"))
 	{
@@ -204,67 +258,102 @@ void LocationDialog::updateFromProgram(const StelLocation& currentLocation)
 		ui->pushButtonReturnToDefault->setEnabled(!b);
 	}
 
-	const QString& key1 = currentLocation.getID();
-	const QString& key2 = locationFromFields().getID();	
-	if (key1!=key2)
-	{
-		setFieldsFromLocation(currentLocation);
-	}
+	setFieldsFromLocation(newLocation);
+	setLocationUIvisible(newLocation.role!='o'); // hide various detail settings when changing to an "observer"
 }
 
 void LocationDialog::disconnectEditSignals()
 {
-	disconnect(ui->longitudeSpinBox, SIGNAL(valueChanged()), this, SLOT(setPositionFromCoords()));
-	disconnect(ui->latitudeSpinBox, SIGNAL(valueChanged()), this, SLOT(setPositionFromCoords()));
-	disconnect(ui->altitudeSpinBox, SIGNAL(valueChanged(int)), this, SLOT(setPositionFromCoords(int)));
-	disconnect(ui->planetNameComboBox, SIGNAL(currentIndexChanged(const QString&)), this, SLOT(moveToAnotherPlanet(const QString&)));
-	disconnect(ui->countryNameComboBox, SIGNAL(currentIndexChanged(const QString&)), this, SLOT(reportEdit()));
-	disconnect(ui->timeZoneNameComboBox, SIGNAL(currentIndexChanged(const QString&)), this, SLOT(saveTimeZone()));
-	disconnect(ui->cityNameLineEdit, SIGNAL(textEdited(const QString&)), this, SLOT(reportEdit()));
+	disconnect(ui->longitudeSpinBox,     &AngleSpinBox::valueChanged, this, &LocationDialog::setLocationFromCoords);
+	disconnect(ui->latitudeSpinBox,      &AngleSpinBox::valueChanged, this, &LocationDialog::setLocationFromCoords);
+	disconnect(ui->altitudeSpinBox,      qOverload<int>(&QSpinBox::valueChanged), this, &LocationDialog::setLocationFromCoords);
+	disconnect(ui->planetNameComboBox,   qOverload<int>(&QComboBox::currentIndexChanged), this, &LocationDialog::moveToAnotherPlanet);
+	disconnect(ui->regionNameComboBox,   qOverload<int>(&QComboBox::currentIndexChanged), this, &LocationDialog::reportEdit);
+	disconnect(ui->timeZoneNameComboBox, qOverload<int>(&QComboBox::currentIndexChanged), this, &LocationDialog::saveTimeZone);
+	disconnect(ui->cityNameLineEdit,     &QLineEdit::textEdited, this, &LocationDialog::reportEdit);
 }
 
 void LocationDialog::connectEditSignals()
 {
-	connect(ui->longitudeSpinBox, SIGNAL(valueChanged()), this, SLOT(setPositionFromCoords()));
-	connect(ui->latitudeSpinBox, SIGNAL(valueChanged()), this, SLOT(setPositionFromCoords()));
-	connect(ui->altitudeSpinBox, SIGNAL(valueChanged(int)), this, SLOT(setPositionFromCoords(int)));
-	connect(ui->planetNameComboBox, SIGNAL(currentIndexChanged(const QString&)), this, SLOT(moveToAnotherPlanet(const QString&)));
-	connect(ui->countryNameComboBox, SIGNAL(currentIndexChanged(const QString&)), this, SLOT(reportEdit()));
-	connect(ui->timeZoneNameComboBox, SIGNAL(currentIndexChanged(const QString&)), this, SLOT(saveTimeZone()));
-	connect(ui->cityNameLineEdit, SIGNAL(textEdited(const QString&)), this, SLOT(reportEdit()));
+	connect(ui->longitudeSpinBox,     &AngleSpinBox::valueChanged, this, &LocationDialog::setLocationFromCoords);
+	connect(ui->latitudeSpinBox,      &AngleSpinBox::valueChanged, this, &LocationDialog::setLocationFromCoords);
+	connect(ui->altitudeSpinBox,      qOverload<int>(&QSpinBox::valueChanged), this, &LocationDialog::setLocationFromCoords);
+	connect(ui->planetNameComboBox,   qOverload<int>(&QComboBox::currentIndexChanged), this, &LocationDialog::moveToAnotherPlanet);
+	connect(ui->regionNameComboBox,   qOverload<int>(&QComboBox::currentIndexChanged), this, &LocationDialog::reportEdit);
+	connect(ui->timeZoneNameComboBox, qOverload<int>(&QComboBox::currentIndexChanged), this, &LocationDialog::saveTimeZone);
+	connect(ui->cityNameLineEdit,     &QLineEdit::textEdited, this, &LocationDialog::reportEdit);
+}
+
+void LocationDialog::setLocationUIvisible(bool visible)
+{
+	ui->frame_coordinates->setVisible(visible);
+	ui->regionNameComboBox->setVisible(visible);
+	ui->labelRegion->setVisible(visible);
+	ui->cityNameLineEdit->setVisible(visible);
+	ui->labelName->setVisible(visible);
+	ui->frame_citylist->setVisible(visible);
+	ui->mapWidget->setMarkerVisible(visible);
+	if(visible)
+	{
+		connect(ui->mapWidget, &MapWidget::positionChanged, this, &LocationDialog::setLocationFromMap, Qt::UniqueConnection);
+	}
+	else
+	{
+		disconnect(ui->mapWidget, &MapWidget::positionChanged, this, &LocationDialog::setLocationFromMap);
+	}
+	ui->addLocationToListPushButton->setVisible(visible);
+	ui->deleteLocationFromListPushButton->setVisible(visible);
 }
 
 void LocationDialog::setFieldsFromLocation(const StelLocation& loc)
 {
+	StelCore *core = StelApp::getInstance().getCore();
+
 	// Deactivate edit signals
 	disconnectEditSignals();
 
-	ui->cityNameLineEdit->setText(loc.name);
-	int idx = ui->countryNameComboBox->findData(loc.country, Qt::UserRole, Qt::MatchCaseSensitive);
-	if (idx==-1)
-	{
-		// Use France as default
-		ui->countryNameComboBox->findData(QVariant("France"), Qt::UserRole, Qt::MatchCaseSensitive);
-	}
-	ui->countryNameComboBox->setCurrentIndex(idx);
+	// When user has activated a custom timezone, we should not change this!
+	if (core->getUseCustomTimeZone())
+		customTimeZone=core->getCurrentTimeZone();
 
-	ui->longitudeSpinBox->setDegrees(loc.longitude);
-	ui->latitudeSpinBox->setDegrees(loc.latitude);
+	ui->cityNameLineEdit->setText(loc.name);
+	ui->longitudeSpinBox->setDegrees(loc.getLongitude(true));
+	ui->latitudeSpinBox->setDegrees(loc.getLatitude(true));
 	ui->altitudeSpinBox->setValue(loc.altitude);
 
-	idx = ui->planetNameComboBox->findData(loc.planetName, Qt::UserRole, Qt::MatchCaseSensitive);
-	if (idx==-1)
+	int idx = ui->planetNameComboBox->findData(loc.planetName, Qt::UserRole, Qt::MatchCaseSensitive);
+	if (idx<0)
 	{
 		// Use Earth as default
 		idx = ui->planetNameComboBox->findData(QVariant("Earth"), Qt::UserRole, Qt::MatchCaseSensitive);
 	}
 	ui->planetNameComboBox->setCurrentIndex(idx);
 
+	idx = ui->regionNameComboBox->findData(loc.region, Qt::UserRole, Qt::MatchCaseSensitive);
+	if (idx<0)
+	{
+		if (ui->planetNameComboBox->currentData(Qt::UserRole).toString()=="Earth")
+		{
+			// Use Western Europe as default on Earth
+			idx = ui->regionNameComboBox->findData(QVariant("Western Europe"), Qt::UserRole, Qt::MatchCaseSensitive);
+		}
+		else
+			idx = ui->regionNameComboBox->findData(QVariant(""), Qt::UserRole, Qt::MatchCaseSensitive);
+	}
+	ui->regionNameComboBox->setCurrentIndex(idx);
+
 	QString tz = loc.ianaTimeZone;
 	if (loc.planetName=="Earth" && tz.isEmpty())
+	{
+		qDebug() << "setFieldsFromLocation(): Empty loc.ianaTimeZone!";
 		tz = "system_default";
-	if (!customTimeZone.isEmpty())
-		tz = customTimeZone;
+	}
+	if (loc.planetName!="Earth") // Check for non-terrestial location...
+		tz = "LMST";
+
+	if (core->getUseCustomTimeZone())
+		tz=customTimeZone;
+
 	idx = ui->timeZoneNameComboBox->findData(tz, Qt::UserRole, Qt::MatchCaseSensitive);
 	if (idx==-1)
 	{
@@ -276,25 +365,22 @@ void LocationDialog::setFieldsFromLocation(const StelLocation& loc)
 		idx = ui->timeZoneNameComboBox->findData(tz, Qt::UserRole, Qt::MatchCaseSensitive);
 	}
 	ui->timeZoneNameComboBox->setCurrentIndex(idx);
-	StelApp::getInstance().getCore()->setCurrentTimeZone(tz);
+	core->setCurrentTimeZone(tz);
 
 	setMapForLocation(loc);
-
-	// Set pointer position
-	ui->mapLabel->setCursorPos(loc.longitude, loc.latitude);
 
 	ui->deleteLocationFromListPushButton->setEnabled(StelApp::getInstance().getLocationMgr().canDeleteUserLocation(loc.getID()));
 
 	SolarSystem* ssm = GETSTELMODULE(SolarSystem);
 	PlanetP p = ssm->searchByEnglishName(loc.planetName);
-	LandscapeMgr* ls = GETSTELMODULE(LandscapeMgr);
-	if (ls->getFlagAtmosphereAutoEnable())
+	StelModule* ls = StelApp::getInstance().getModule("LandscapeMgr");
+	if (ls->property("flagEnvironmentAutoEnable").toBool())
 	{
-		if (loc.planetName != StelApp::getInstance().getCore()->getCurrentLocation().planetName)
+		if (loc.planetName != core->getCurrentLocation().planetName)
 		{
 			QSettings* conf = StelApp::getInstance().getSettings();
-			ls->setFlagAtmosphere(p->hasAtmosphere() & conf->value("landscape/flag_atmosphere", true).toBool());
-			ls->setFlagFog(p->hasAtmosphere() & conf->value("landscape/flag_fog", true).toBool());
+			ls->setProperty("atmosphereDisplayed", p->hasAtmosphere() && conf->value("landscape/flag_atmosphere", true).toBool());
+			ls->setProperty("fogDisplayed", p->hasAtmosphere() && conf->value("landscape/flag_fog", true).toBool());
 		}
 	}
 
@@ -306,131 +392,168 @@ void LocationDialog::setFieldsFromLocation(const StelLocation& loc)
 void LocationDialog::setMapForLocation(const StelLocation& loc)
 {
 	// Avoids useless processing
-	if (lastPlanet==loc.planetName)
-		return;
-
-	QPixmap pixmap;
-	// Try to set the proper planet map image
-	if (loc.planetName=="Earth")
+	if (lastPlanet!=loc.planetName)
 	{
-		// Special case for earth, we don't want to see the clouds
-		pixmap = QPixmap(":/graphicGui/world.png");
-	}
-	else
-	{
-		SolarSystem* ssm = GETSTELMODULE(SolarSystem);
-		PlanetP p = ssm->searchByEnglishName(loc.planetName);
-		if (p)
+		QPixmap pixmap;
+		// Try to set the proper planet map image
+		if (loc.planetName=="Earth")
 		{
-			QString path = StelFileMgr::findFile("textures/"+p->getTextMapName());
-			if (path.isEmpty())
-			{
-				qWarning() << "ERROR - could not find planet map for " << loc.planetName;
-				return;
-			}
-			pixmap = QPixmap(path);
+			// Special case for earth, we don't want to see the clouds
+			pixmap = QPixmap(":/graphicGui/miscWorldMap.jpg");
 		}
+		else
+		{
+			SolarSystem* ssm = GETSTELMODULE(SolarSystem);
+			PlanetP p = ssm->searchByEnglishName(loc.planetName);
+			if (p)
+			{
+				QString path = StelFileMgr::findFile("textures/"+p->getTextMapName());
+				if (path.isEmpty())
+				{
+					qWarning() << "ERROR - could not find planet map for " << loc.planetName;
+					return;
+				}
+				pixmap = QPixmap(path);
+			}
+		}
+		ui->mapWidget->setMap(pixmap);
+		// For caching
+		lastPlanet = loc.planetName;
 	}
-	StelCore * core = StelApp::getInstance().getCore();
-	pixmap.setDevicePixelRatio(core->getCurrentStelProjectorParams().devicePixelsPerPixel);
-	ui->mapLabel->setPixmap(pixmap);
-	// For caching
-	lastPlanet = loc.planetName;
+	ui->mapWidget->setMarkerPos(loc.getLongitude(), loc.getLatitude());
 }
 
 void LocationDialog::populatePlanetList()
 {
 	Q_ASSERT(ui->planetNameComboBox);
-
-	QComboBox* planets = ui->planetNameComboBox;
+	QComboBox* planetsCombo = ui->planetNameComboBox;
 	SolarSystem* ssystem = GETSTELMODULE(SolarSystem);
-	QStringList planetNames(ssystem->getAllPlanetEnglishNames());
-	const StelTranslator& trans = StelApp::getInstance().getLocaleMgr().getSkyTranslator();
+	QList<PlanetP> ssList = ssystem->getAllPlanets();
 
 	//Save the current selection to be restored later
-	planets->blockSignals(true);
-	int index = planets->currentIndex();
-	QVariant selectedPlanetId = planets->itemData(index);
-	planets->clear();
+	planetsCombo->blockSignals(true);
+	int index = planetsCombo->currentIndex();
+	QVariant selectedPlanetId = planetsCombo->itemData(index);
+	planetsCombo->clear();
 	//For each planet, display the localized name and store the original as user
-	//data. Unfortunately, there's no other way to do this than with a cycle.
-	foreach(const QString& name, planetNames)
+	//data. Unfortunately, there's no other way to do this than with a loop.
+	for (const auto& p : ssList)
 	{
-		planets->addItem(trans.qtranslate(name), name);
+		planetsCombo->addItem(p->getNameI18n(), p->getEnglishName());
 	}
 	//Restore the selection
-	index = planets->findData(selectedPlanetId, Qt::UserRole, Qt::MatchCaseSensitive);
-	planets->setCurrentIndex(index);
-	planets->model()->sort(0);
-	planets->blockSignals(false);
+	index = planetsCombo->findData(selectedPlanetId, Qt::UserRole, Qt::MatchCaseSensitive);
+	planetsCombo->setCurrentIndex(index);
+	planetsCombo->model()->sort(0);
+	planetsCombo->blockSignals(false);
 }
 
-void LocationDialog::populateCountryList()
+void LocationDialog::populateRegionList(const QString& planet)
 {
-	Q_ASSERT(ui->countryNameComboBox);
+	Q_ASSERT(ui->regionNameComboBox);
 
-	QComboBox* countries = ui->countryNameComboBox;
-	QStringList countryNames(StelLocaleMgr::getAllCountryNames());
+	QComboBox* regionCombo = ui->regionNameComboBox;
+	QStringList regionNames(StelApp::getInstance().getLocationMgr().getRegionNames(planet));
 
 	//Save the current selection to be restored later
-	countries->blockSignals(true);
-	int index = countries->currentIndex();
-	QVariant selectedCountryId = countries->itemData(index);
-	countries->clear();
-	//For each country, display the localized name and store the original as user
-	//data. Unfortunately, there's no other way to do this than with a cycle.
-	foreach(const QString& name, countryNames)
-	{
-		countries->addItem(q_(name), name);
-	}
-	countries->addItem(QChar(0x2014), "");
-	//Restore the selection
-	index = countries->findData(selectedCountryId, Qt::UserRole, Qt::MatchCaseSensitive);
-	countries->setCurrentIndex(index);
-	countries->model()->sort(0);
-	countries->blockSignals(false);
+	regionCombo->blockSignals(true);
+	int index = regionCombo->currentIndex();
+	QVariant selectedRegionId = regionCombo->itemData(index);
+	regionCombo->clear();
+	//For each region, display the localized name and store the original as user
+	//data. Unfortunately, there's no other way to do this than with a loop.
+	for (const auto& name : std::as_const(regionNames))
+		regionCombo->addItem(q_(name), name);
 
+	regionCombo->addItem(QChar(0x2014), "");
+	//Restore the selection
+	index = regionCombo->findData(selectedRegionId, Qt::UserRole, Qt::MatchCaseSensitive);
+	regionCombo->setCurrentIndex(index);
+	regionCombo->model()->sort(0);
+	regionCombo->blockSignals(false);
 }
 
 void LocationDialog::populateTimeZonesList()
 {
 	Q_ASSERT(ui->timeZoneNameComboBox);
 
-	QComboBox* timeZones = ui->timeZoneNameComboBox;
+	QComboBox* tzCombo = ui->timeZoneNameComboBox;
 	// Return a list of all the known time zone names (from Qt)
 	QStringList tzNames;
-	QList<QByteArray> tzList = QTimeZone::availableTimeZoneIds(); // System dependent set of IANA timezone names.
-	QList<QByteArray>::iterator i;
-	for (i = tzList.begin(); i!= tzList.end(); ++i)
+	auto tzList = QTimeZone::availableTimeZoneIds(); // System dependent set of IANA timezone names.
+	for (const auto& tz : std::as_const(tzList))
 	{
-		tzNames.append(*i);
+		tzNames.append(tz);
 		// Activate this to get a list of known TZ names...
-		//qDebug() << "Qt/IANA TZ entry: " << *i;
+		//qDebug() << "Qt/IANA TZ entry from QTimeZone::available: " << tz;
 	}
-
 	tzNames.sort();
 
+	// Special sort for UTC+XX:YY time zones: we want them
+	// to go from the most negative to the most positive.
+	static const QRegularExpression utcRegEx("^UTC([+-])(\\d\\d):(\\d\\d)$");
+	std::vector<int> utcOffsets;
+	for(int n = 0; n < tzNames.size();)
+	{
+		const auto match = utcRegEx.match(tzNames[n]);
+		if(match.lastCapturedIndex() != 3)
+		{
+			++n;
+			continue;
+		}
+		tzNames.removeAt(n);
+		const int sign = match.captured(1)=="-" ? -1 : 1;
+		const int hour      = match.captured(2).toInt();
+		const int minute    = match.captured(3).toInt();
+		// Encode with a shift by ±1 to distinguish UTC±00:00
+		utcOffsets.push_back(sign * (100 * hour + minute + 1));
+	}
+	std::sort(utcOffsets.begin(), utcOffsets.end());
+	for(const auto offset : utcOffsets)
+	{
+		const auto hm = std::abs(offset) - 1;
+		const auto hour   = hm / 100;
+		const auto minute = hm % 100;
+		tzNames.push_back(QString("UTC%1%2:%3").arg(offset > 0 ? "+" : "-")
+											   .arg(hour  , 2, 10, QChar('0'))
+											   .arg(minute, 2, 10, QChar('0')));
+	}
+
+	if(!utcOffsets.empty())
+	{
+		// If we have UTC offsets, the Etc/GMT±x time zones are not useful. In
+		// addition, they'd also need re-sorting, so let's just remove them.
+		for(int n = 0; n < tzNames.size();)
+		{
+			if(tzNames[n].startsWith("Etc/GMT"))
+				tzNames.removeAt(n);
+			else
+				++n;
+		}
+	}
+
 	//Save the current selection to be restored later
-	timeZones->blockSignals(true);
-	int index = timeZones->currentIndex();
-	QVariant selectedTzId = timeZones->itemData(index);
-	timeZones->clear();
+	tzCombo->blockSignals(true);
+	int index = tzCombo->currentIndex();
+	QVariant selectedTzId = tzCombo->itemData(index);
+	tzCombo->clear();
 	//For each time zone, display the localized name and store the original as user
 	//data. Unfortunately, there's no other way to do this than with a loop.
-	foreach(const QString& name, tzNames)
+	for (const auto& name : tzNames)
 	{
-		timeZones->addItem(name, name);
+		tzCombo->addItem(name, name);
 	}
-	timeZones->addItem(q_("Local Mean Solar Time"), "LMST");
-	timeZones->addItem(q_("Local True Solar Time"), "LTST");
-	timeZones->addItem(q_("System default"), "system_default");
+	tzCombo->addItem(q_("Local Mean Solar Time"), "LMST");
+	tzCombo->addItem(q_("Local True Solar Time"), "LTST");
+	tzCombo->addItem(q_("System default"), "system_default");
 	//Restore the selection
-	index = timeZones->findData(selectedTzId, Qt::UserRole, Qt::MatchCaseSensitive);
-	// TODO: Handle notfound!?
-	//Q_ASSERT(index!=-1);
-	timeZones->setCurrentIndex(index);
-	timeZones->blockSignals(false);
+	index = tzCombo->findData(selectedTzId, Qt::UserRole, Qt::MatchCaseSensitive);
+	if (index==-1) // the TZ is not found
+		index=tzCombo->count()-1; // should point to system_default.
 
+	Q_ASSERT(index!=-1);
+	tzCombo->setCurrentIndex(index);
+	tzCombo->blockSignals(false);
 }
 
 // Create a StelLocation instance from the fields
@@ -439,32 +562,41 @@ StelLocation LocationDialog::locationFromFields() const
 	StelLocation loc;
 	int index = ui->planetNameComboBox->currentIndex();
 	if (index < 0)
-		loc.planetName = QString();//As returned by QComboBox::currentText()
+	{
+		qWarning() << "LocationDialog::locationFromFields(): no valid planet name from combo?";
+		loc.planetName = QString("Earth"); //As returned by QComboBox::currentText()
+	}
 	else
 		loc.planetName = ui->planetNameComboBox->itemData(index).toString();
 	loc.name = ui->cityNameLineEdit->text().trimmed(); // avoid locations with leading whitespace
-	loc.latitude = qBound(-90.0, ui->latitudeSpinBox->valueDegrees(), 90.0);
-	loc.longitude = ui->longitudeSpinBox->valueDegrees();
+	loc.setLatitude(qBound(-90.0, ui->latitudeSpinBox->valueDegrees(), 90.0));
+	loc.setLongitude(ui->longitudeSpinBox->valueDegrees());
 	loc.altitude = ui->altitudeSpinBox->value();
-	index = ui->countryNameComboBox->currentIndex();
+	index = ui->regionNameComboBox->currentIndex();
 	if (index < 0)
-		loc.country = QString();//As returned by QComboBox::currentText()
+	{
+		qWarning() << "LocationDialog::locationFromFields(): no valid region name from combo?";
+		loc.region = QString();//As returned by QComboBox::currentText()
+	}
 	else
-		loc.country = ui->countryNameComboBox->itemData(index).toString();
+		loc.region = ui->regionNameComboBox->itemData(index).toString();
 
 	index = ui->timeZoneNameComboBox->currentIndex();
 	if (index < 0)
-		loc.ianaTimeZone = QString(); //As returned by QComboBox::currentText()
+	{
+		qWarning() << "LocationDialog::locationFromFields(): no valid timezone name from combo?";
+		loc.ianaTimeZone = QString("UTC"); //Give at least some useful default
+	}
 	else
 	{
 		QString tz=ui->timeZoneNameComboBox->itemData(index).toString();
 		loc.ianaTimeZone = tz;
 	}
-
+	loc.role='X'; // assert it's valid now
 	return loc;
 }
 
-void LocationDialog::setPositionFromList(const QModelIndex& index)
+void LocationDialog::setLocationFromList(const QModelIndex& index)
 {
 	isEditingNew=false;
 	ui->addLocationToListPushButton->setEnabled(false);
@@ -474,45 +606,63 @@ void LocationDialog::setPositionFromList(const QModelIndex& index)
 	// This calls indirectly updateFromProgram()
 }
 
-void LocationDialog::setPositionFromMap(double longitude, double latitude)
+void LocationDialog::setLocationFromMap(double longitude, double latitude, const QColor &color)
 {
+	StelCore *core = StelApp::getInstance().getCore();
+	if (core->getUseCustomTimeZone())
+		customTimeZone=core->getCurrentTimeZone();
 	reportEdit();
 	StelLocation loc = locationFromFields();
-	loc.latitude = latitude;
-	loc.longitude = longitude;
+	loc.setLatitude(latitude);
+	loc.setLongitude(longitude);
+	loc.name= QString("%1, %2").arg(loc.getLatitude()).arg(loc.getLongitude()); // Force a preliminary name
 	setFieldsFromLocation(loc);
-	StelApp::getInstance().getCore()->moveObserverTo(loc, 0.);
-	if (customTimeZone.isEmpty())
+	if (loc.planetName=="Earth")
+		core->moveObserverTo(loc, 0., 1., GETSTELMODULE(LandscapeMgr)->getFlagLandscapeAutoSelection() ? QString("ZeroColor(%1)").arg(Vec3f(color).toStr()) : QString());
+	else
+		core->moveObserverTo(loc, 0., 1., loc.planetName); // Loads a default landscape for the planet.
+
+	// Only for locations on Earth: set zone to LMST.
+	// TODO: Find a way to lookup (lon,lat)->country->timezone.
+
+	if (core->getUseCustomTimeZone())
+		ui->timeZoneNameComboBox->setCurrentIndex(ui->timeZoneNameComboBox->findData(customTimeZone, Qt::UserRole, Qt::MatchCaseSensitive));
+	else
 		ui->timeZoneNameComboBox->setCurrentIndex(ui->timeZoneNameComboBox->findData("LMST", Qt::UserRole, Qt::MatchCaseSensitive));
-	// GZ: Filter location list for nearby sites. I assume Earth locations are better known. With only few locations on other planets in the list, 30 degrees seem OK.
-	LocationMap results = StelApp::getInstance().getLocationMgr().pickLocationsNearby(loc.planetName, longitude, latitude, loc.planetName=="Earth" ? 3.0f: 30.0f);
+
+	// Filter location list for nearby sites. I assume Earth locations are better known. With only few locations on other planets in the list, 30 degrees seem OK.
+	const auto searchRadius = loc.planetName=="Earth" ? 5.0f: 30.0f;
+	LocationMap results = StelApp::getInstance().getLocationMgr().pickLocationsNearby(loc.planetName, longitude, latitude, searchRadius);
 	pickedModel->setStringList(results.keys());
 	proxyModel->setSourceModel(pickedModel);
 	proxyModel->sort(0, Qt::AscendingOrder);
-	ui->citySearchLineEdit->clear();	
+	ui->mapWidget->setLocationFilter(longitude, latitude, searchRadius);
+	ui->citySearchLineEdit->setText(""); // https://wiki.qt.io/Technical_FAQ#Why_does_the_memory_keep_increasing_when_repeatedly_pasting_text_and_calling_clear.28.29_in_a_QLineEdit.3F
 }
 
 // Called when the planet name is changed by hand
-void LocationDialog::moveToAnotherPlanet(const QString&)
+void LocationDialog::moveToAnotherPlanet()
 {
 	reportEdit();
 	StelLocation loc = locationFromFields();
 	StelCore* stelCore = StelApp::getInstance().getCore();
-	LandscapeMgr* ls = GETSTELMODULE(LandscapeMgr);
+	LandscapeMgr *lMgr = GETSTELMODULE(LandscapeMgr);
+	populateRegionList(loc.planetName);
 	if (loc.planetName != stelCore->getCurrentLocation().planetName)
 	{
 		setFieldsFromLocation(loc);
-		if (ls->getFlagLandscapeAutoSelection())
+		if (lMgr->getFlagLandscapeAutoSelection())
 		{
-			// If we have a landscape for selected planet then set it, otherwise use default landscape
+			// If we have a landscape for selected planet then set it, otherwise use zero landscape
 			// Details: https://bugs.launchpad.net/stellarium/+bug/1173254
-			if (ls->getAllLandscapeNames().indexOf(loc.planetName)>0)
-				ls->setCurrentLandscapeName(loc.planetName);
+			if (lMgr->getAllLandscapeNames().contains(loc.planetName))
+				lMgr->setCurrentLandscapeName(loc.planetName); // TODO: Why not setCurrentLandscapeID?
 			else
-				ls->setCurrentLandscapeID(ls->getDefaultLandscapeID());
+				//lMgr->setProperty("currentLandscapeID", lMgr->property("defaultLandscapeID"));
+				lMgr->setCurrentLandscapeID("zero"); // harmonize with LandscapeMgr::onTargetLocationChanged()
 		}
 
-		// GZ populate site list with sites only from that planet, or full list for Earth (faster than removing the ~50 non-Earth positions...).
+		// populate site list with sites only from that planet, or full list for Earth (faster than removing the ~50 non-Earth positions...).
 		StelLocationMgr &locMgr=StelApp::getInstance().getLocationMgr();
 		if (loc.planetName == "Earth")
 		{
@@ -522,31 +672,61 @@ void LocationDialog::moveToAnotherPlanet(const QString&)
 		{
 			LocationMap results = locMgr.pickLocationsNearby(loc.planetName, 0.0f, 0.0f, 180.0f);
 			pickedModel->setStringList(results.keys());
-			proxyModel->setSourceModel(pickedModel);
-			ui->countryNameComboBox->setCurrentIndex(ui->countryNameComboBox->findData("", Qt::UserRole, Qt::MatchCaseSensitive));
-			if (customTimeZone.isEmpty())
-				ui->timeZoneNameComboBox->setCurrentIndex(ui->timeZoneNameComboBox->findData("LMST", Qt::UserRole, Qt::MatchCaseSensitive));
-
+			proxyModel->setSourceModel(pickedModel);			
+			ui->regionNameComboBox->setCurrentIndex(ui->regionNameComboBox->findData("", Qt::UserRole, Qt::MatchCaseSensitive));
+			// For 0.19, time zone should not change. When we can work out LMST for other planets, we can accept LMST.
+			//if (customTimeZone.isEmpty())  // This is always true!
+			//	ui->timeZoneNameComboBox->setCurrentIndex(ui->timeZoneNameComboBox->findData("LMST", Qt::UserRole, Qt::MatchCaseSensitive));
 		}
 		proxyModel->sort(0, Qt::AscendingOrder);
-		ui->citySearchLineEdit->clear();
+		ui->mapWidget->setLocationFilter(0, 0, 180);
+		ui->citySearchLineEdit->setText(""); // https://wiki.qt.io/Technical_FAQ#Why_does_the_memory_keep_increasing_when_repeatedly_pasting_text_and_calling_clear.28.29_in_a_QLineEdit.3F
 		ui->citySearchLineEdit->setFocus();
+
+		// If we change to an Observer "planet", auto-select and focus on the observed object.
+		StelObjectMgr *soMgr=GETSTELMODULE(StelObjectMgr);
+		SolarSystem *ss=GETSTELMODULE(SolarSystem);
+		PlanetP planet=nullptr;
+		if (ss)
+			planet=GETSTELMODULE(SolarSystem)->searchByEnglishName(loc.planetName);
+		if (planet && planet->getPlanetType()==Planet::isObserver)
+		{
+			setLocationUIvisible(false);
+
+			loc.role=QChar('o'); // Mark this ad-hoc location as "observer".
+			if (soMgr)
+			{
+				soMgr->findAndSelect(planet->getParent()->getEnglishName());
+				GETSTELMODULE(StelMovementMgr)->setFlagTracking(true);
+			}
+		}
+		else
+		{
+			setLocationUIvisible(true);
+			GETSTELMODULE(StelMovementMgr)->resetInitViewPos();
+			// Get rid of selection if we are standing on it...
+			if (soMgr)
+			{
+				const QList<StelObjectP>& selection=soMgr->getSelectedObject();
+				if (!selection.isEmpty() && selection[0]->getEnglishName()==loc.planetName)
+						soMgr->unSelect();
+			}
+		}
+
+		stelCore->moveObserverTo(loc, 0., 0., loc.planetName);
 	}
-	// Planet transition time also set to null to prevent uglyness when
+	// Planet transition time also set to null to prevent ugliness when
 	// "use landscape location" is enabled for that planet's landscape. --BM
 	// NOTE: I think it also makes sense in the other cases. --BM
-	// FIXME: Avoid the unnecessary change of the location anyway. --BM
-	stelCore->moveObserverTo(loc, 0., 0.);
 }
 
-void LocationDialog::setPositionFromCoords(int i)
+void LocationDialog::setLocationFromCoords()
 {
-	Q_UNUSED(i)
 	reportEdit();
 	StelLocation loc = locationFromFields();
-	StelApp::getInstance().getCore()->moveObserverTo(loc, 0.);
+	StelApp::getInstance().getCore()->moveObserverTo(loc, 0.); // No landscape update: This may be used for finetuning within a landscape
 	//Update the position of the map pointer
-	ui->mapLabel->setCursorPos(loc.longitude, loc.latitude);
+	ui->mapWidget->setMarkerPos(loc.getLongitude(), loc.getLatitude());
 }
 
 void LocationDialog::saveTimeZone()
@@ -554,11 +734,27 @@ void LocationDialog::saveTimeZone()
 	QString tz = ui->timeZoneNameComboBox->itemData(ui->timeZoneNameComboBox->currentIndex()).toString();
 	StelCore* core = StelApp::getInstance().getCore();
 	core->setCurrentTimeZone(tz);
-	if (ui->useCustomTimeZoneCheckBox->isChecked())
+	if (core->getUseCustomTimeZone())
 	{
 		StelApp::getInstance().getSettings()->setValue("localization/time_zone", tz);
-		core->setUseCustomTimeZone(true);
 	}
+}
+
+void LocationDialog::setTimezone(QString tz)
+{
+	disconnectEditSignals();
+
+	int idx=ui->timeZoneNameComboBox->findData(tz, Qt::UserRole, Qt::MatchCaseSensitive);
+	if (idx>=0)
+	{
+		ui->timeZoneNameComboBox->setCurrentIndex(idx);
+	}
+	else
+	{
+		qWarning() << "LocationDialog::setTimezone(): invalid name:" << tz;
+	}
+
+	connectEditSignals();
 }
 
 void LocationDialog::reportEdit()
@@ -591,14 +787,13 @@ void LocationDialog::reportEdit()
 	}
 	ui->addLocationToListPushButton->setEnabled(isEditingNew && canSave);
 	ui->deleteLocationFromListPushButton->setEnabled(locationMgr.canDeleteUserLocation(loc.getID()));
-	ui->timeZoneNameComboBox->setEnabled(isEditingNew && canSave);
 }
 
 // Called when the user clicks on the save button
 void LocationDialog::addCurrentLocationToList()
 {
 	const StelLocation& loc = locationFromFields();
-	ui->citySearchLineEdit->clear();
+	ui->citySearchLineEdit->setText(""); // https://wiki.qt.io/Technical_FAQ#Why_does_the_memory_keep_increasing_when_repeatedly_pasting_text_and_calling_clear.28.29_in_a_QLineEdit.3F
 	StelApp::getInstance().getLocationMgr().saveUserLocation(loc);
 	isEditingNew=false;
 	ui->addLocationToListPushButton->setEnabled(false);
@@ -609,9 +804,9 @@ void LocationDialog::addCurrentLocationToList()
 	{
 		if (model->index(i,0).data()==id)
 		{
-			ui->citiesListView->scrollTo(model->index(i,0));
 			ui->citiesListView->selectionModel()->select(model->index(i,0), QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
-			setPositionFromList(model->index(i,0));
+			ui->citiesListView->scrollTo(model->index(i,0));
+			setLocationFromList(model->index(i,0));
 			disconnectEditSignals();
 			ui->citySearchLineEdit->setFocus();
 			connectEditSignals();
@@ -627,10 +822,7 @@ void LocationDialog::setDefaultLocation(bool state)
 	{
 		StelCore* core = StelApp::getInstance().getCore();
 		QString currentLocationId = core->getCurrentLocation().getID();
-		core->setDefaultLocationID(currentLocationId);
-
-		// Why this code even exists? After the previous code, this should always
-		// be true, except if setting the default location somehow fails. --BM
+		core->setDefaultLocationID(currentLocationId); // May fail for invalid locations. Therefore test:
 		bool isDefault = (currentLocationId == core->getDefaultLocationID());
 		disconnectEditSignals();
 		updateDefaultLocationControls(isDefault);
@@ -656,14 +848,15 @@ void LocationDialog::updateDefaultLocationControls(bool currentIsDefault)
 
 void LocationDialog::updateTimeZoneControls(bool useCustomTimeZone)
 {
+	StelCore* core = StelApp::getInstance().getCore();
+	core->setUseCustomTimeZone(useCustomTimeZone);
+
 	if (useCustomTimeZone)
 	{
-		ui->useCustomTimeZoneCheckBox->setChecked(true);
 		saveTimeZone();
 	}
 	else
 	{
-		StelCore* core = StelApp::getInstance().getCore();
 		StelLocation loc = core->getCurrentLocation();
 		QString tz = loc.ianaTimeZone;
 		if (loc.planetName=="Earth" && tz.isEmpty())
@@ -681,41 +874,48 @@ void LocationDialog::updateTimeZoneControls(bool useCustomTimeZone)
 		StelApp::getInstance().getSettings()->remove("localization/time_zone");
 		core->setUseCustomTimeZone(false);
 	}
-
-	ui->timeZoneNameComboBox->setEnabled(useCustomTimeZone);	
 }
 
 // called when the user clicks on the IP Query button
 void LocationDialog::ipQueryLocation(bool state)
 {
+	disconnectEditSignals();
+	resetLocationList(); // in case we are on Moon/Mars, we must get list back to show all (earth) locations...
+	StelLocationMgr &locMgr=StelApp::getInstance().getLocationMgr();
+	if (state) locMgr.locationFromIP(); // This just triggers asynchronous lookup.
+	// NOTE: These steps seem to assume IP lookup is successful!
+	ui->useAsDefaultLocationCheckBox->setChecked(false);
+	ui->useAsDefaultLocationCheckBox->setEnabled(!state);
+	ui->pushButtonReturnToDefault->setEnabled(false);
+	ui->addLocationToListPushButton->setEnabled(true);
+	//updateTimeZoneControls(!state);
+	connectEditSignals();
+	ui->citySearchLineEdit->setFocus();
 	QSettings* conf = StelApp::getInstance().getSettings();
 	if (state)
-	{
 		conf->setValue("init_location/location", "auto");
-		disconnectEditSignals();
-		resetCompleteList(); // in case we are on Moon/Mars, we must get list back to show all (earth) locations...
-		StelLocationMgr &locMgr=StelApp::getInstance().getLocationMgr();
-		locMgr.locationFromIP(); // This just triggers asynchronous lookup.
-		ui->useAsDefaultLocationCheckBox->setChecked(!state);
-		ui->pushButtonReturnToDefault->setEnabled(!state);
-		ui->useCustomTimeZoneCheckBox->setChecked(!state);
-		updateTimeZoneControls(!state);
-		connectEditSignals();
-		ui->citySearchLineEdit->setFocus();
-	}
 	else
 		conf->setValue("init_location/location", StelApp::getInstance().getCore()->getCurrentLocation().getID());
 }
 
 #ifdef ENABLE_GPS
-// called when the user clicks on the GPS Query button. Use gpsd or Qt's NMEA reader.
-void LocationDialog::gpsQueryLocation()
+// called when the user toggles the GPS Query button. Use gpsd or Qt's NMEA reader.
+void LocationDialog::gpsEnableQueryLocation(bool running)
 {
-	disconnectEditSignals();
-	ui->gpsPushButton->setText(q_("GPS..."));
-
-	//only use a single call from a service class here
-	StelApp::getInstance().getLocationMgr().locationFromGPS();
+	if (running)
+	{
+		disconnectEditSignals();
+		gpsCount=0;
+		ui->gpsToolButton->setText(q_("GPS listening..."));
+		StelApp::getInstance().getLocationMgr().locationFromGPS(3000);
+	}
+	else
+	{
+		// (edit signals restored by gpsReturn())
+		StelApp::getInstance().getLocationMgr().locationFromGPS(0);
+		ui->gpsToolButton->setText(q_("GPS disconnecting..."));
+		QTimer::singleShot(1500, this, &LocationDialog::resetGPSbuttonLabel);
+	}
 }
 
 void LocationDialog::gpsReturn(bool success)
@@ -724,52 +924,84 @@ void LocationDialog::gpsReturn(bool success)
 	{
 		StelCore* core = StelApp::getInstance().getCore();
 
-		ui->gpsPushButton->setText(q_("GPS:SUCCESS"));
+		gpsCount++;
 		ui->useAsDefaultLocationCheckBox->setChecked(false);
 		ui->pushButtonReturnToDefault->setEnabled(true);
-		ui->useCustomTimeZoneCheckBox->setChecked(true);
-		resetCompleteList(); // in case we come back from Moon/Mars, we must get list back to show all (earth) locations...
+		//ui->useCustomTimeZoneCheckBox->setChecked(true); // done by updateTimeZoneControls(true) below.
+		ui->useIpQueryCheckBox->setChecked(false); // Disable IP query option when GPS is used!
+		resetLocationList(); // in case we come back from Moon/Mars, we must get list back to show all (earth) locations...
 		updateTimeZoneControls(true);
 		StelLocation loc=core->getCurrentLocation();
 		setFieldsFromLocation(loc);
+		if (loc.altitude==0) // give feedback of fix quality.
+		{
+			ui->gpsToolButton->setText(QString("%1 %2").arg(q_("2D location fix")).arg(gpsCount));
+			ui->gpsToolButton->setStyleSheet(QString("QToolButton{ background: yellow; }"));
+		}
+		else
+		{
+			ui->gpsToolButton->setText(QString("%1 %2").arg(q_("3D location fix")).arg(gpsCount));
+			ui->gpsToolButton->setStyleSheet(QString("QToolButton{ background: green; }"));
+		}
+		QSettings* conf = StelApp::getInstance().getSettings();
+		conf->setValue("init_location/location", loc.getID());
+		conf->setValue("init_location/last_location", QString("%1, %2, %3").arg(loc.getLatitude()).arg(loc.getLongitude()).arg(loc.altitude));
 	}
 	else
 	{
-		ui->gpsPushButton->setText(q_("GPS:FAILED"));
+		ui->gpsToolButton->setText(q_("GPS:FAILED"));
+		ui->gpsToolButton->setStyleSheet(QString("QToolButton{ background: red; }"));
+		// Use QTimer to reset the labels after 2 seconds.
+		QTimer::singleShot(2000, this, &LocationDialog::resetGPSbuttonLabel);
 	}
 	connectEditSignals();
 	ui->citySearchLineEdit->setFocus();
-
-	// Use QTimer to reset the labels after 2 seconds.
-	QTimer::singleShot(2000, this, SLOT(resetGPSbuttonLabel()));
 }
 
 void LocationDialog::resetGPSbuttonLabel()
 {
-	ui->gpsPushButton->setText(q_("Get location from GPS"));
+	ui->gpsToolButton->setChecked(false);
+	ui->gpsToolButton->setText(q_("Get location from the GPS receiver"));
+	ui->gpsToolButton->setStyleSheet("");
 }
 #endif
 
 // called when user clicks "reset list"
-void LocationDialog::resetCompleteList()
+void LocationDialog::resetLocationList()
 {
 	//reset search before setting model, prevents unnecessary search in full list
-	ui->citySearchLineEdit->clear();
+	ui->citySearchLineEdit->setText(""); // https://wiki.qt.io/Technical_FAQ#Why_does_the_memory_keep_increasing_when_repeatedly_pasting_text_and_calling_clear.28.29_in_a_QLineEdit.3F
 	ui->citySearchLineEdit->setFocus();
-	proxyModel->setSourceModel(allModel);
+
+	// populate site list with sites only from that planet, or full list for Earth (faster than removing the ~50 non-Earth positions...).
+	StelLocationMgr &locMgr=StelApp::getInstance().getLocationMgr();
+	StelLocation loc = locationFromFields();
+	if (loc.planetName == "Earth")
+	{
+		proxyModel->setSourceModel(allModel);
+	}
+	else
+	{
+		LocationMap results = locMgr.pickLocationsNearby(loc.planetName, 0.0f, 0.0f, 180.0f);
+		pickedModel->setStringList(results.keys());
+		proxyModel->setSourceModel(pickedModel);
+		ui->regionNameComboBox->setCurrentIndex(ui->regionNameComboBox->findData("", Qt::UserRole, Qt::MatchCaseSensitive));
+	}
+
 	proxyModel->sort(0, Qt::AscendingOrder);
+	ui->mapWidget->setLocationFilter(0, 0, 180);
 }
 
-// called when user clicks in the country combobox and selects a country. The locations in the list are updated to select only sites in that country.
-void LocationDialog::filterSitesByCountry()
+// called when user clicks in the region combobox and selects a region. The locations in the list are updated to select only sites in that region.
+void LocationDialog::filterSitesByRegion()
 {
-	QString country=ui->countryNameComboBox->currentData().toString();
+	QString region=ui->regionNameComboBox->currentData(Qt::UserRole).toString();
 	StelLocationMgr &locMgr=StelApp::getInstance().getLocationMgr();
 
-	LocationMap results = locMgr.pickLocationsInCountry(country);
+	LocationMap results = locMgr.pickLocationsInRegion(region);
 	pickedModel->setStringList(results.keys());
 	proxyModel->setSourceModel(pickedModel);
 	proxyModel->sort(0, Qt::AscendingOrder);
-	ui->citySearchLineEdit->clear();
+	ui->citySearchLineEdit->setText(""); // https://wiki.qt.io/Technical_FAQ#Why_does_the_memory_keep_increasing_when_repeatedly_pasting_text_and_calling_clear.28.29_in_a_QLineEdit.3F
 	ui->citySearchLineEdit->setFocus();
 }

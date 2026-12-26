@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _MANUAL_IMPORT_WINDOW_
-#define _MANUAL_IMPORT_WINDOW_
+#ifndef MANUALIMPORTWINDOW_HPP
+#define MANUALIMPORTWINDOW_HPP
 
 #include <QObject>
 #include "StelDialog.hpp"
@@ -39,16 +39,16 @@ class ManualImportWindow : public StelDialog
 	Q_OBJECT
 public:
 	ManualImportWindow();
-	virtual ~ManualImportWindow();
+	~ManualImportWindow() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 private slots:
 	//TODO: Object type
 
 	void selectColor();
-	void parseColorString(QString);
+	void parseColorString(const QString &color);
 
 	void toggleCometOrbit(bool);
 	void toggleEllipticOrbit(bool);
@@ -65,17 +65,17 @@ private:
 
 	QColor objectColor;
 
-	void setColorButtonColor(QColor newColor);
+	void setColorButtonColor(const QColor &newColor);
 
 	void selectTextureFile(QLineEdit * filePathLineEdit);
 	//! Check if a file is a valid graphics file with OpenGL texture dimensions.
-	//! OpenGL accepts only dimentions that are powers of 2 (512, 1024, etc.)
-	bool verifyTextureFile(QString filePath);
+	//! OpenGL accepts only dimensions that are powers of 2 (512, 1024, etc.)
+	bool verifyTextureFile(const QString &filePath);
 	bool verifyPowerOfTwo(int value);
 
 protected:
-	virtual void createDialogContent();
+	void createDialogContent() override;
 	Ui_manualImportWindow * ui;
 };
 
-#endif //_MANUAL_IMPORT_WINDOW_
+#endif // MANUALIMPORTWINDOW_HPP

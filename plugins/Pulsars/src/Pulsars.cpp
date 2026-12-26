@@ -22,13 +22,13 @@
 #include "StelCore.hpp"
 #include "StelGui.hpp"
 #include "StelGuiItems.hpp"
-#include "StelLocaleMgr.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelObjectMgr.hpp"
 #include "StelTextureMgr.hpp"
 #include "StelJsonParser.hpp"
 #include "StelFileMgr.hpp"
 #include "StelUtils.hpp"
+#include "StelVersion.hpp"
 #include "StelTranslator.hpp"
 #include "LabelMgr.hpp"
 #include "Pulsar.hpp"
@@ -42,6 +42,7 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QFile>
+#include <QFont>
 #include <QTimer>
 #include <QVariantMap>
 #include <QVariant>
@@ -50,6 +51,8 @@
 #include <QStringList>
 #include <QDir>
 #include <QSettings>
+#include <stdexcept>
+#include <unordered_map>
 
 #define CATALOG_FORMAT_VERSION 2 /* Version of format of catalog */
 
@@ -70,9 +73,10 @@ StelPluginInfo PulsarsStelPluginInterface::getPluginInfo() const
 	info.id = "Pulsars";
 	info.displayedName = N_("Pulsars");
 	info.authors = "Alexander Wolf";
-	info.contact = "alex.v.wolf@gmail.com";
+	info.contact = STELLARIUM_DEV_URL;
 	info.description = N_("This plugin plots the position of various pulsars, with object information about each one.");
-	info.version = PULSARS_PLUGIN_VERSION;
+	info.version = PACKAGE_VERSION;
+	info.license = PULSARS_PLUGIN_LICENSE;
 	return info;
 }
 
@@ -82,9 +86,9 @@ StelPluginInfo PulsarsStelPluginInterface::getPluginInfo() const
 Pulsars::Pulsars()
 	: PsrCount(0)
 	, updateState(CompleteNoUpdates)
-	, downloadMgr(Q_NULLPTR)
+	, networkManager(Q_NULLPTR)
+	, downloadReply(Q_NULLPTR)
 	, updateTimer(Q_NULLPTR)
-	, messageTimer(Q_NULLPTR)
 	, updatesEnabled(false)
 	, updateFrequencyDays(0)
 	, enableAtStartup(false)
@@ -97,9 +101,12 @@ Pulsars::Pulsars()
 	, progressBar(Q_NULLPTR)
 {
 	setObjectName("Pulsars");
+#ifndef NO_GUI
 	configDialog = new PulsarsDialog();
+#endif
 	conf = StelApp::getInstance().getSettings();
-	font.setPixelSize(StelApp::getInstance().getBaseFontSize());
+	setFontSize(StelApp::getInstance().getScreenFontSize());
+	connect(&StelApp::getInstance(), &StelApp::screenFontSizeChanged, this, &Pulsars::setFontSize);
 }
 
 /*
@@ -107,7 +114,9 @@ Pulsars::Pulsars()
 */
 Pulsars::~Pulsars()
 {
+#ifndef NO_GUI
 	delete configDialog;
+#endif
 
 	if (GlowIcon)
 		delete GlowIcon;
@@ -156,7 +165,7 @@ void Pulsars::init()
 		// populate settings from main config file.
 		readSettingsFromConfig();
 
-		jsonCatalogPath = StelFileMgr::findFile("modules/Pulsars", (StelFileMgr::Flags)(StelFileMgr::Directory|StelFileMgr::Writable)) + "/pulsars.json";
+		jsonCatalogPath = StelFileMgr::findFile("modules/Pulsars", static_cast<StelFileMgr::Flags>(StelFileMgr::Directory|StelFileMgr::Writable)) + "/pulsars.json";
 		if (jsonCatalogPath.isEmpty())
 			return;
 
@@ -164,10 +173,16 @@ void Pulsars::init()
 		Pulsar::markerTexture = StelApp::getInstance().getTextureManager().createTexture(":/Pulsars/pulsar.png");
 
 		// key bindings and other actions
-		addAction("actionShow_Pulsars", N_("Pulsars"), N_("Show pulsars"), "pulsarsVisible", "Ctrl+Alt+P");
-		addAction("actionShow_Pulsars_ConfigDialog", N_("Pulsars"), N_("Pulsars configuration window"), configDialog, "visible");
+		QString section = N_("Pulsars");
+		addAction("actionShow_Pulsars", section, N_("Show pulsars"), "pulsarsVisible", "Ctrl+Alt+P");
+#ifndef NO_GUI
+		addAction("actionShow_Pulsars_dialog", section, N_("Show settings dialog"), configDialog, "visible", ""); // Allow assign shortkey
+#endif
+		// no default hotkeys
+		addAction("actionShow_Pulsars_Distribution", section, N_("Enable display of distribution for pulsars"), "flagDisplayMode");
+		addAction("actionShow_Pulsars_Glitch", section, N_("Use separate color for pulsars with glitches"), "flagGlitchMode");
 
-		GlowIcon = new QPixmap(":/graphicGui/glow32x32.png");
+		GlowIcon = new QPixmap(":/graphicGui/miscGlow32x32.png");
 		OnIcon = new QPixmap(":/Pulsars/btPulsars-on.png");
 		OffIcon = new QPixmap(":/Pulsars/btPulsars-off.png");
 
@@ -180,15 +195,8 @@ void Pulsars::init()
 		return;
 	}
 
-	// A timer for hiding alert messages
-	messageTimer = new QTimer(this);
-	messageTimer->setSingleShot(true);   // recurring check for update
-	messageTimer->setInterval(9000);      // 6 seconds should be enough time
-	messageTimer->stop();
-	connect(messageTimer, SIGNAL(timeout()), this, SLOT(messageTimeout()));
-
 	// If the json file does not already exist, create it from the resource in the Qt resource
-	if(QFileInfo(jsonCatalogPath).exists())
+	if(QFileInfo::exists(jsonCatalogPath))
 	{
 		if (!checkJsonFileFormat() || getJsonFileFormatVersion()<CATALOG_FORMAT_VERSION)
 		{
@@ -197,40 +205,48 @@ void Pulsars::init()
 	}
 	else
 	{
-		qDebug() << "[Pulsars] pulsars.json does not exist - copying default file to" << QDir::toNativeSeparators(jsonCatalogPath);
+		qInfo().noquote() << "[Pulsars] pulsars.json does not exist - copying default file to" << QDir::toNativeSeparators(jsonCatalogPath);
 		restoreDefaultJsonFile();
 	}
 
-	qDebug() << "[Pulsars] Loading catalog file:" << QDir::toNativeSeparators(jsonCatalogPath);
+	qInfo().noquote() << "[Pulsars] Loading catalog file:" << QDir::toNativeSeparators(jsonCatalogPath);
 
 	readJsonFile();
 
 	// Set up download manager and the update schedule
-	downloadMgr = new QNetworkAccessManager(this);
-	connect(downloadMgr, SIGNAL(finished(QNetworkReply*)), this, SLOT(updateDownloadComplete(QNetworkReply*)));
+	//networkManager = StelApp::getInstance().getNetworkAccessManager();
+	networkManager = new QNetworkAccessManager(this);
 	updateState = CompleteNoUpdates;
 	updateTimer = new QTimer(this);
 	updateTimer->setSingleShot(false);   // recurring check for update
 	updateTimer->setInterval(13000);     // check once every 13 seconds to see if it is time for an update
-	connect(updateTimer, SIGNAL(timeout()), this, SLOT(checkForUpdate()));
+	connect(updateTimer, &QTimer::timeout, this, &Pulsars::checkForUpdate);
 	updateTimer->start();
+
+	connect(this, &Pulsars::jsonUpdateComplete, this, &Pulsars::reloadCatalog);
+	connect(StelApp::getInstance().getCore(), &StelCore::configurationDataSaved, this, &Pulsars::saveSettings);
 
 	GETSTELMODULE(StelObjectMgr)->registerStelObjectMgr(this);
 }
 
 /*
- Draw our module. This should print name of first PSR in the main window
+ Draw our module.
 */
 void Pulsars::draw(StelCore* core)
 {
+	if (!core->getFlagClearSky())
+		return;
+
 	if (!flagShowPulsars)
 		return;
 
 	StelProjectorP prj = core->getProjection(StelCore::FrameJ2000);
 	StelPainter painter(prj);
+	QFont font=QGuiApplication::font();
+	font.setPixelSize(fontSize);
 	painter.setFont(font);
 	
-	foreach (const PulsarP& pulsar, psr)
+	for (const auto& pulsar : std::as_const(psr))
 	{
 		if (pulsar && pulsar->initialized)
 			pulsar->draw(core, &painter);
@@ -238,7 +254,6 @@ void Pulsars::draw(StelCore* core)
 
 	if (GETSTELMODULE(StelObjectMgr)->getFlagSelectedObjectPointer())
 		drawPointer(core, painter);
-
 }
 
 void Pulsars::drawPointer(StelCore* core, StelPainter& painter)
@@ -251,20 +266,19 @@ void Pulsars::drawPointer(StelCore* core, StelPainter& painter)
 		const StelObjectP obj = newSelected[0];
 		Vec3d pos=obj->getJ2000EquatorialPos(core);
 
-		Vec3d screenpos;
+		Vec3f screenpos;
 		// Compute 2D pos and return if outside screen
-		if (!painter.getProjector()->project(pos, screenpos))
+		if (!painter.getProjector()->project(pos.toVec3f(), screenpos))
 			return;
 
-		const Vec3f& c(obj->getInfoColor());
-		painter.setColor(c[0],c[1],c[2]);
+		painter.setColor(obj->getInfoColor());
 		texPointer->bind();
 		painter.setBlending(true);
 		painter.drawSprite2dMode(screenpos[0], screenpos[1], 13.f, StelApp::getInstance().getTotalRunTime()*40.);
 	}
 }
 
-QList<StelObjectP> Pulsars::searchAround(const Vec3d& av, double limitFov, const StelCore*) const
+QList<StelObjectP> Pulsars::searchAround(const Vec3d& av, double limitFov, const StelCore* core) const
 {
 	QList<StelObjectP> result;
 
@@ -273,16 +287,16 @@ QList<StelObjectP> Pulsars::searchAround(const Vec3d& av, double limitFov, const
 
 	Vec3d v(av);
 	v.normalize();
-	double cosLimFov = cos(limitFov * M_PI/180.);
+	const double cosLimFov = cos(limitFov * M_PI/180.);
 	Vec3d equPos;
 
-	foreach(const PulsarP& pulsar, psr)
+	for (const auto& pulsar : psr)
 	{
 		if (pulsar->initialized)
 		{
-			equPos = pulsar->XYZ;
+			equPos = pulsar->getJ2000EquatorialPos(core);
 			equPos.normalize();
-			if (equPos[0]*v[0] + equPos[1]*v[1] + equPos[2]*v[2]>=cosLimFov)
+			if (equPos.dot(v) >= cosLimFov)
 			{
 				result.append(qSharedPointerCast<StelObject>(pulsar));
 			}
@@ -297,9 +311,9 @@ StelObjectP Pulsars::searchByName(const QString& englishName) const
 	if (!flagShowPulsars)
 		return Q_NULLPTR;
 
-	foreach(const PulsarP& pulsar, psr)
+	for (const auto& pulsar : psr)
 	{
-		if (pulsar->getEnglishName().toUpper() == englishName.toUpper())
+		if (pulsar->getEnglishName().toUpper() == englishName.toUpper() || pulsar->getDesignation().toUpper() == englishName.toUpper() || pulsar->getBDesignation().toUpper() == englishName.toUpper())
 			return qSharedPointerCast<StelObject>(pulsar);
 	}
 
@@ -311,45 +325,82 @@ StelObjectP Pulsars::searchByNameI18n(const QString& nameI18n) const
 	if (!flagShowPulsars)
 		return Q_NULLPTR;
 
-	foreach(const PulsarP& pulsar, psr)
+	for (const auto& pulsar : psr)
 	{
-		if (pulsar->getNameI18n().toUpper() == nameI18n.toUpper())
+		if (pulsar->getNameI18n().toUpper() == nameI18n.toUpper() || pulsar->getDesignation().toUpper() == nameI18n.toUpper() || pulsar->getBDesignation().toUpper() == nameI18n.toUpper())
 			return qSharedPointerCast<StelObject>(pulsar);
 	}
 
 	return Q_NULLPTR;
 }
 
-QStringList Pulsars::listMatchingObjects(const QString& objPrefix, int maxNbItem, bool useStartOfWords, bool inEnglish) const
+QVector<QPair<QString,StelObjectP>> Pulsars::listMatchingObjects(const QString& objPrefix, int maxNbItem, bool useStartOfWords) const
 {
-	QStringList result;
-	if (flagShowPulsars)
+	QVector<QPair<QString,StelObjectP>> result;
+	if (flagShowPulsars && maxNbItem>0)
 	{
-		result = StelObjectModule::listMatchingObjects(objPrefix, maxNbItem, useStartOfWords, inEnglish);
+		QVector<QPair<QString,StelObjectP>> names;
+		for (const auto& pulsar : psr)
+		{
+			if (!pulsar->getNameI18n().isEmpty())
+				names.append({pulsar->getNameI18n(), StelObjectP(pulsar)});
+			if (!pulsar->getEnglishName().isEmpty())
+				names.append({pulsar->getEnglishName(), StelObjectP(pulsar)});
+			names.append({pulsar->getDesignation(), StelObjectP(pulsar)});
+			if (!pulsar->getBDesignation().isEmpty())
+				names.append({pulsar->getBDesignation(), StelObjectP(pulsar)});
+		}
+
+		QString fullMatchName;
+		StelObjectP fullMatchP;
+		for (const auto& [name,obj] : std::as_const(names))
+		{
+			if (!matchObjectName(name, objPrefix, useStartOfWords))
+				continue;
+
+			if (name==objPrefix)
+			{
+				fullMatchName = name;
+				fullMatchP = StelObjectP(obj);
+			}
+			else
+				result.append({name, obj});
+
+			if (result.size() >= maxNbItem)
+				break;
+		}
+
+		std::sort(result.begin(), result.end(), [](auto& a, auto& b){ return a.first < b.first; });
+		if (!fullMatchName.isEmpty())
+			result.prepend({fullMatchName, fullMatchP});
 	}
 	return result;
 }
 
-QStringList Pulsars::listAllObjects(bool inEnglish) const
+QVector<QPair<QString,StelObjectP>> Pulsars::listAllObjects(bool inEnglish) const
 {
-	QStringList result;
+	QVector<QPair<QString,StelObjectP>> result;
 	if (!flagShowPulsars)
 		return result;
 
-	if (inEnglish)
+	for (const auto& pulsar : psr)
 	{
-		foreach(const PulsarP& pulsar, psr)
+		const auto obj = StelObjectP(pulsar);
+		if (inEnglish)
 		{
-			result << pulsar->getEnglishName();
+			if (!pulsar->getEnglishName().isEmpty())
+				result.append({pulsar->getEnglishName(), obj});
 		}
-	}
-	else
-	{
-		foreach(const PulsarP& pulsar, psr)
+		else
 		{
-			result << pulsar->getNameI18n();
+			if (!pulsar->getNameI18n().isEmpty())
+				result.append({pulsar->getNameI18n(), obj});
 		}
+		result.append({pulsar->getDesignation(), obj});
+		if (!pulsar->getBDesignation().isEmpty())
+			result.append({pulsar->getBDesignation(), obj});
 	}
+
 	return result;
 }
 
@@ -358,7 +409,7 @@ QStringList Pulsars::listAllObjects(bool inEnglish) const
 */
 void Pulsars::restoreDefaultJsonFile(void)
 {
-	if (QFileInfo(jsonCatalogPath).exists())
+	if (QFileInfo::exists(jsonCatalogPath))
 		backupJsonFile(true);
 
 	QFile src(":/Pulsars/pulsars.json");
@@ -395,7 +446,7 @@ bool Pulsars::backupJsonFile(bool deleteOriginal)
 	}
 
 	QString backupPath = jsonCatalogPath + ".old";
-	if (QFileInfo(backupPath).exists())
+	if (QFileInfo::exists(backupPath))
 		QFile(backupPath).remove();
 
 	if (old.copy(backupPath))
@@ -404,14 +455,14 @@ bool Pulsars::backupJsonFile(bool deleteOriginal)
 		{
 			if (!old.remove())
 			{
-				qWarning() << "[Pulsars] WARNING - could not remove old pulsars.json file";
+				qWarning() << "[Pulsars] Could not remove old pulsars.json file";
 				return false;
 			}
 		}
 	}
 	else
 	{
-		qWarning() << "[Pulsars] WARNING - failed to copy pulsars.json to pulsars.json.old";
+		qWarning() << "[Pulsars] Failed to copy pulsars.json to pulsars.json.old";
 		return false;
 	}
 
@@ -429,19 +480,24 @@ void Pulsars::readJsonFile(void)
 /*
   Parse JSON file and load pulsars to map
 */
-QVariantMap Pulsars::loadPSRMap(QString path)
+QVariantMap Pulsars::loadPSRMap()
 {
-	if (path.isEmpty())
-	    path = jsonCatalogPath;
-
 	QVariantMap map;
-	QFile jsonFile(path);
+	QFile jsonFile(jsonCatalogPath);
 	if (!jsonFile.open(QIODevice::ReadOnly))
-		qWarning() << "[Pulsars] Cannot open" << QDir::toNativeSeparators(path);
+		qWarning() << "[Pulsars] Cannot open" << QDir::toNativeSeparators(jsonCatalogPath);
 	else
 	{
-		map = StelJsonParser::parse(jsonFile.readAll()).toMap();
-		jsonFile.close();
+		try
+		{
+			map = StelJsonParser::parse(jsonFile.readAll()).toMap();
+			jsonFile.close();
+		}
+		catch (std::runtime_error &e)
+		{
+			qDebug() << "[Pulsars] File format is wrong! Error: " << e.what();
+			return QVariantMap();
+		}
 	}
 	return map;
 }
@@ -453,8 +509,8 @@ void Pulsars::setPSRMap(const QVariantMap& map)
 {
 	psr.clear();
 	PsrCount = 0;
-	QVariantMap psrMap = map.value("pulsars").toMap();
-	foreach(QString psrKey, psrMap.keys())
+	const QVariantMap psrMap = map.value("pulsars").toMap();
+	for (auto &psrKey : psrMap.keys())
 	{
 		QVariantMap psrData = psrMap.value(psrKey).toMap();
 		psrData["designation"] = psrKey;
@@ -464,7 +520,6 @@ void Pulsars::setPSRMap(const QVariantMap& map)
 		PulsarP pulsar(new Pulsar(psrData));
 		if (pulsar->initialized)
 			psr.append(pulsar);
-
 	}
 }
 
@@ -479,14 +534,21 @@ int Pulsars::getJsonFileFormatVersion(void)
 	}
 
 	QVariantMap map;
-	map = StelJsonParser::parse(&jsonPSRCatalogFile).toMap();
+	try
+	{
+		map = StelJsonParser::parse(&jsonPSRCatalogFile).toMap();
+		jsonPSRCatalogFile.close();
+	}
+	catch (std::runtime_error &e)
+	{
+		qDebug() << "[Pulsars] File format is wrong! Error: " << e.what();
+		return jsonVersion;
+	}
 	if (map.contains("version"))
 	{
 		jsonVersion = map.value("version").toInt();
 	}
-
-	jsonPSRCatalogFile.close();
-	qDebug() << "[Pulsars] Version of the format of the catalog:" << jsonVersion;
+	qInfo().noquote() << "[Pulsars] Version of the format of the catalog:" << jsonVersion;
 	return jsonVersion;
 }
 
@@ -502,7 +564,7 @@ bool Pulsars::checkJsonFileFormat()
 	QVariantMap map;
 	try
 	{
-		map = StelJsonParser::parse(&jsonPSRCatalogFile).toMap();
+		map = StelJsonParser::parse(&jsonPSRCatalogFile).toMap();		
 		jsonPSRCatalogFile.close();
 	}
 	catch (std::runtime_error& e)
@@ -516,7 +578,7 @@ bool Pulsars::checkJsonFileFormat()
 
 PulsarP Pulsars::getByID(const QString& id) const
 {
-	foreach(const PulsarP& pulsar, psr)
+	for (const auto& pulsar : psr)
 	{
 		if (pulsar->initialized && pulsar->designation == id)
 			return pulsar;
@@ -526,9 +588,13 @@ PulsarP Pulsars::getByID(const QString& id) const
 
 bool Pulsars::configureGui(bool show)
 {
+#ifdef NO_GUI
+	return false;
+#else
 	if (show)
 		configDialog->setVisible(true);
 	return true;
+#endif
 }
 
 void Pulsars::restoreDefaults(void)
@@ -549,12 +615,14 @@ void Pulsars::restoreDefaultConfigIni(void)
 	conf->setValue("distribution_enabled", false);
 	conf->setValue("enable_at_startup", false);
 	conf->setValue("updates_enabled", true);	
-	conf->setValue("url", "http://stellarium.org/json/pulsars.json");
+	conf->setValue("url", "https://stellarium.org/json/pulsars.json");
 	conf->setValue("update_frequency_days", 100);
 	conf->setValue("flag_show_pulsars_button", true);
 	conf->setValue("marker_color", "0.4,0.5,1.0");
 	conf->setValue("glitch_color", "0.2,0.3,1.0");
 	conf->setValue("use_separate_colors", false);
+	conf->setValue("filter_enabled", false);
+	conf->setValue("filter_value", "150.00");
 	conf->endGroup();
 }
 
@@ -562,14 +630,16 @@ void Pulsars::readSettingsFromConfig(void)
 {
 	conf->beginGroup("Pulsars");
 
-	updateUrl = conf->value("url", "http://stellarium.org/json/pulsars.json").toString();
+	updateUrl = conf->value("url", "https://stellarium.org/json/pulsars.json").toString();
 	updateFrequencyDays = conf->value("update_frequency_days", 100).toInt();
 	lastUpdate = QDateTime::fromString(conf->value("last_update", "2012-05-24T12:00:00").toString(), Qt::ISODate);
 	updatesEnabled = conf->value("updates_enabled", true).toBool();
 	setDisplayMode(conf->value("distribution_enabled", false).toBool());
 	setGlitchFlag(conf->value("use_separate_colors", false).toBool());
-	setMarkerColor(StelUtils::strToVec3f(conf->value("marker_color", "0.4,0.5,1.0").toString()), true);
-	setMarkerColor(StelUtils::strToVec3f(conf->value("glitch_color", "0.2,0.3,1.0").toString()), false);
+	setFilteredMode(conf->value("filter_enabled", false).toBool());
+	setFilterValue(conf->value("filter_value", 150.f).toFloat());
+	setMarkerColor(Vec3f(conf->value("marker_color", "0.4,0.5,1.0").toString()));
+	setGlitchColor(Vec3f(conf->value("glitch_color", "0.2,0.3,1.0").toString()));
 	enableAtStartup = conf->value("enable_at_startup", false).toBool();
 	flagShowPulsarsButton = conf->value("flag_show_pulsars_button", true).toBool();
 
@@ -582,13 +652,15 @@ void Pulsars::saveSettingsToConfig(void)
 
 	conf->setValue("url", updateUrl);
 	conf->setValue("update_frequency_days", updateFrequencyDays);
-	conf->setValue("updates_enabled", updatesEnabled );
+	conf->setValue("updates_enabled", updatesEnabled);
 	conf->setValue("distribution_enabled", getDisplayMode());
 	conf->setValue("use_separate_colors", getGlitchFlag());
+	conf->setValue("filter_enabled", getFilteredMode());
+	conf->setValue("filter_value", QString::number(getFilterValue(), 'f', 2));
 	conf->setValue("enable_at_startup", enableAtStartup);
 	conf->setValue("flag_show_pulsars_button", flagShowPulsarsButton);
-	conf->setValue("marker_color", StelUtils::vec3fToStr(getMarkerColor(true)));
-	conf->setValue("glitch_color", StelUtils::vec3fToStr(getMarkerColor(false)));
+	conf->setValue("marker_color", getMarkerColor().toStr());
+	conf->setValue("glitch_color", getGlitchColor().toStr());
 
 	conf->endGroup();
 }
@@ -596,12 +668,16 @@ void Pulsars::saveSettingsToConfig(void)
 int Pulsars::getSecondsToUpdate(void)
 {
 	QDateTime nextUpdate = lastUpdate.addSecs(updateFrequencyDays * 3600 * 24);
-	return QDateTime::currentDateTime().secsTo(nextUpdate);
+	return static_cast<int>(QDateTime::currentDateTime().secsTo(nextUpdate));
 }
 
 void Pulsars::checkForUpdate(void)
 {
-	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyDays * 3600 * 24) <= QDateTime::currentDateTime() && downloadMgr->networkAccessible()==QNetworkAccessManager::Accessible)
+#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0))
+	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyDays * 3600 * 24) <= QDateTime::currentDateTime())
+#else
+	if (updatesEnabled && lastUpdate.addSecs(updateFrequencyDays * 3600 * 24) <= QDateTime::currentDateTime() && networkManager->networkAccessible()==QNetworkAccessManager::Accessible)
+#endif
 		updateJSON();
 }
 
@@ -612,81 +688,131 @@ void Pulsars::updateJSON(void)
 		qWarning() << "[Pulsars] Already updating...  will not start again current update is complete.";
 		return;
 	}
-	else
-	{
-		qDebug() << "[Pulsars] Starting update...";
-	}
 
-	lastUpdate = QDateTime::currentDateTime();
-	conf->setValue("Pulsars/last_update", lastUpdate.toString(Qt::ISODate));
-
-	updateState = Pulsars::Updating;
-	emit(updateStateChanged(updateState));	
-
-	if (progressBar==Q_NULLPTR)
-		progressBar = StelApp::getInstance().addProgressBar();
-
-	progressBar->setValue(0);
-	progressBar->setRange(0, 100);
-	progressBar->setFormat("Update pulsars");
-
-	QNetworkRequest request;
-	request.setUrl(QUrl(updateUrl));
-	request.setRawHeader("User-Agent", QString("Mozilla/5.0 (Stellarium Pulsars Plugin %1; http://stellarium.org/)").arg(PULSARS_PLUGIN_VERSION).toUtf8());
-	downloadMgr->get(request);
-
-	updateState = Pulsars::CompleteUpdates;
-	emit(updateStateChanged(updateState));
-	emit(jsonUpdateComplete());
+	qDebug() << "[Pulsars] Updating pulsars catalog...";
+	startDownload(updateUrl);
 }
 
-void Pulsars::updateDownloadComplete(QNetworkReply* reply)
+void Pulsars::deleteDownloadProgressBar()
 {
-	// check the download worked, and save the data to file if this is the case.
-	if (reply->error() != QNetworkReply::NoError)
+	if (progressBar)
 	{
-		qWarning() << "[Pulsars] FAILED to download" << reply->url() << " Error: " << reply->errorString();
+		StelApp::getInstance().removeProgressBar(progressBar);
+		progressBar = Q_NULLPTR;
 	}
-	else
+}
+
+void Pulsars::startDownload(const QString &urlString)
+{
+	QUrl url(urlString);
+	if (!url.isValid() || url.isRelative() || !url.scheme().startsWith("http", Qt::CaseInsensitive))
 	{
-		// download completed successfully.
-		QString jsonFilePath = StelFileMgr::findFile("modules/Pulsars", StelFileMgr::Flags(StelFileMgr::Writable|StelFileMgr::Directory)) + "/pulsars.json";
-		if (jsonFilePath.isEmpty())
+		qWarning() << "[Pulsars] Invalid URL:" << urlString;
+		return;
+	}
+
+	if (progressBar == Q_NULLPTR)
+		progressBar = StelApp::getInstance().addProgressBar();
+	progressBar->setValue(0);
+	progressBar->setRange(0, 0);
+
+	connect(networkManager, &QNetworkAccessManager::finished, this, &Pulsars::downloadComplete);
+	QNetworkRequest request;
+	request.setUrl(QUrl(updateUrl));
+	request.setRawHeader("User-Agent", StelUtils::getUserAgentString().toUtf8());
+#if (QT_VERSION<QT_VERSION_CHECK(6,0,0))
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, true);
+#endif
+	downloadReply = networkManager->get(request);
+	connect(downloadReply, &QNetworkReply::downloadProgress, this, &Pulsars::updateDownloadProgress);
+
+	updateState = Pulsars::Updating;
+	emit updateStateChanged(updateState);
+}
+
+void Pulsars::updateDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
+{
+	if (progressBar == Q_NULLPTR)
+		return;
+
+	int currentValue = 0;
+	int endValue = 0;
+
+	if (bytesTotal > -1 && bytesReceived <= bytesTotal)
+	{
+		//Round to the greatest possible derived unit
+		while (bytesTotal > 1024)
 		{
-			qWarning() << "[Pulsars] Cannot write JSON data to file:" << QDir::toNativeSeparators(jsonCatalogPath);
-			return;
+			bytesReceived = static_cast<qint64>(std::floor(static_cast<double>(bytesReceived) / 1024.));
+			bytesTotal    = static_cast<qint64>(std::floor(static_cast<double>(bytesTotal) / 1024.));
 		}
+		currentValue = static_cast<int>(bytesReceived);
+		endValue = static_cast<int>(bytesTotal);
+	}
+
+	progressBar->setValue(currentValue);
+	progressBar->setRange(0, endValue);
+}
+
+void Pulsars::downloadComplete(QNetworkReply *reply)
+{
+	if (reply == Q_NULLPTR)
+		return;
+
+	disconnect(networkManager, &QNetworkAccessManager::finished, this, &Pulsars::downloadComplete);
+	deleteDownloadProgressBar();
+
+	if (reply->error() || reply->bytesAvailable()==0)
+	{
+		qWarning() << "[Pulsars] Download error: While trying to access"
+			   << reply->url().toString()
+			   << "the following error occurred:"
+			   << reply->errorString();
+
+		reply->deleteLater();
+		downloadReply = Q_NULLPTR;
+		return;
+	}
+
+	// download completed successfully.
+	try
+	{
+		QString jsonFilePath = StelFileMgr::findFile("modules/Pulsars", StelFileMgr::Flags(StelFileMgr::Writable|StelFileMgr::Directory)) + "/pulsars.json";
 		QFile jsonFile(jsonFilePath);
 		if (jsonFile.exists())
 			jsonFile.remove();
 
-		if(jsonFile.open(QIODevice::WriteOnly | QIODevice::Text))
+		if (jsonFile.open(QIODevice::WriteOnly | QIODevice::Text))
 		{
 			jsonFile.write(reply->readAll());
 			jsonFile.close();
 		}
+
+		updateState = Pulsars::CompleteUpdates;
+
+		lastUpdate = QDateTime::currentDateTime();
+		conf->setValue("Pulsars/last_update", lastUpdate.toString(Qt::ISODate));
+	}
+	catch (std::runtime_error &e)
+	{
+		qWarning() << "[Pulsars] Cannot write JSON data to file:" << e.what();
+		updateState = Pulsars::DownloadError;
 	}
 
-	if (progressBar)
-	{
-		progressBar->setValue(100);
-		StelApp::getInstance().removeProgressBar(progressBar);
-		progressBar=Q_NULLPTR;
-	}
+	emit updateStateChanged(updateState);
+	emit jsonUpdateComplete();
+
+	reply->deleteLater();
+	downloadReply = Q_NULLPTR;
+
+	qDebug() << "[Pulsars] Updating pulsars catalog is complete...";
+	//readJsonFile();
 }
 
-void Pulsars::displayMessage(const QString& message, const QString hexColor)
-{
-	messageIDs << GETSTELMODULE(LabelMgr)->labelScreen(message, 30, 30 + (20*messageIDs.count()), true, 16, hexColor);
-	messageTimer->start();
-}
 
-void Pulsars::messageTimeout(void)
+void Pulsars::displayMessage(const QString& message, const QString &hexColor)
 {
-	foreach(int i, messageIDs)
-	{
-		GETSTELMODULE(LabelMgr)->deleteLabel(i);
-	}
+	messageIDs << GETSTELMODULE(LabelMgr)->labelScreen(message, 30, 30 + (20*messageIDs.count()), true, 16, hexColor, false, 9000);
 }
 
 void Pulsars::upgradeConfigIni(void)
@@ -704,23 +830,25 @@ void Pulsars::upgradeConfigIni(void)
 // Define whether the button toggling pulsars should be visible
 void Pulsars::setFlagShowPulsarsButton(bool b)
 {
+#ifndef NO_GUI
 	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
 	if (gui!=Q_NULLPTR)
 	{
 		if (b==true) {
 			if (toolbarButton==Q_NULLPTR) {
 				// Create the pulsars button
-				toolbarButton = new StelButton(Q_NULLPTR, *OnIcon, *OffIcon, *GlowIcon, "actionShow_Pulsars");
+				toolbarButton = new StelButton(Q_NULLPTR, *OnIcon, *OffIcon, *GlowIcon, "actionShow_Pulsars", false, "actionShow_Pulsars_dialog");
 			}
 			gui->getButtonBar()->addButton(toolbarButton, "065-pluginsGroup");
 		} else {
 			gui->getButtonBar()->hideButton("actionShow_Pulsars");
 		}
 	}
+#endif
 	flagShowPulsarsButton = b;
 }
 
-bool Pulsars::getDisplayMode()
+bool Pulsars::getDisplayMode() const
 {
 	return Pulsar::distributionMode;
 }
@@ -728,9 +856,10 @@ bool Pulsars::getDisplayMode()
 void Pulsars::setDisplayMode(bool b)
 {
 	Pulsar::distributionMode=b;
+	emit displayModeChanged(b);
 }
 
-bool Pulsars::getGlitchFlag()
+bool Pulsars::getGlitchFlag() const
 {
 	return Pulsar::glitchFlag;
 }
@@ -738,23 +867,49 @@ bool Pulsars::getGlitchFlag()
 void Pulsars::setGlitchFlag(bool b)
 {
 	Pulsar::glitchFlag=b;
+	emit glitchFlagChanged(b);
 }
 
-Vec3f Pulsars::getMarkerColor(bool mtype)
+bool Pulsars::getFilteredMode() const
 {
-	Vec3f c = Pulsar::glitchColor;
-	if (mtype)
-		c = Pulsar::markerColor;
-
-	return c;
+	return Pulsar::filteredMode;
 }
 
-void Pulsars::setMarkerColor(const Vec3f &c, bool mtype)
+void Pulsars::setFilteredMode(bool b)
 {
-	if (mtype)
-		Pulsar::markerColor = c;
-	else
-		Pulsar::glitchColor = c;
+	Pulsar::filteredMode=b;
+}
+
+float Pulsars::getFilterValue() const
+{
+	return Pulsar::filterValue;
+}
+
+void Pulsars::setFilterValue(float v)
+{
+	Pulsar::filterValue=v;
+}
+
+Vec3f Pulsars::getMarkerColor() const
+{
+	return Pulsar::markerColor;
+}
+
+void Pulsars::setMarkerColor(const Vec3f &c)
+{
+	Pulsar::markerColor = c;
+	emit markerColorChanged(c);
+}
+
+Vec3f Pulsars::getGlitchColor() const
+{
+	return Pulsar::glitchColor;
+}
+
+void Pulsars::setGlitchColor(const Vec3f &c)
+{
+	Pulsar::glitchColor = c;
+	emit glitchColorChanged(c);
 }
 
 void Pulsars::reloadCatalog(void)
@@ -775,7 +930,8 @@ void Pulsars::reloadCatalog(void)
 	if (hasSelection)
 	{
 		// Restore selection...
-		objMgr->setSelectedObject(selectedObject);
+		StelObjectP obj = selectedObject[0];
+		objMgr->findAndSelect(obj->getEnglishName(), obj->getType());
 	}
 }
 
@@ -785,5 +941,6 @@ void Pulsars::setFlagShowPulsars(bool b)
 	{
 		flagShowPulsars=b;
 		emit flagPulsarsVisibilityChanged(b);
+		emit StelApp::getInstance().getCore()->updateSearchLists();
 	}
 }

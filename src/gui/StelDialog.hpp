@@ -17,45 +17,50 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
 
-#ifndef _STELDIALOG_HPP_
-#define _STELDIALOG_HPP_
+#ifndef STELDIALOG_HPP
+#define STELDIALOG_HPP
 
 #include <QObject>
 #include <QGraphicsProxyWidget>
 #include <QGraphicsSceneResizeEvent>
 #include <QSettings>
-#include <QWidget>
+#include <QDialog>
 #include "StelApp.hpp"
+#include "StelTranslator.hpp"
 
 class QAbstractButton;
+class QGroupBox;
 class QComboBox;
 class QSpinBox;
+class QLineEdit;
 class QDoubleSpinBox;
 class QSlider;
 class StelAction;
+class QToolButton;
+class AngleSpinBox;
 
 //! Base class for all the GUI windows in Stellarium.
-//! 
+//!
 //! Windows in Stellarium are actually basic QWidgets that have to be wrapped in
 //! a QGraphicsProxyWidget (CustomProxy) to be displayed by StelMainView
 //! (which is derived from QGraphicsView). See the %Qt documentation for details.
-//! 
+//!
 //! The base widget needs to be populated with controls in the implementation
 //! of the createDialogContent() function. This can be done either manually, or
 //! by using a .ui file. See the %Qt documentation on using %Qt Designer .ui files
 //! for details.
-//! 
+//!
 //! The createDialogContent() function itself is called automatically the first
 //! time setVisible() is called with "true".
-//! 
-//! Moving a window is done by dragging its title bar, defined in the BarFrame
-//! class. Every derived window class needs a BarFrame object - it
+//!
+//! Moving a window is done by dragging its title bar, defined in the TitleBar
+//! class. Every derived window class needs a TitleBar object - it
 //! has to be either included in a .ui file, or manually instantiated in
 //! createDialogContent().
 //!
 //! The screen location of the StelDialog can be stored in config.ini. This requires
 //! setting dialogName (must be a unique name, should be set in the constructor),
-//! and setting a connect() from the BarFrame's movedTo() signal to handleMovedTo()
+//! and setting a connect() from the TitleBar's movedTo() signal to handleMovedTo()
 //! in createDialogContent().
 //! If the dialog is called and the stored location is off-screen, the dialog is
 //! shifted to become visible.
@@ -74,13 +79,16 @@ class StelDialog : public QObject
 	Q_OBJECT
 	Q_PROPERTY(bool visible READ visible WRITE setVisible NOTIFY visibleChanged)
 public:
-	StelDialog(QString dialogName="Default", QObject* parent=Q_NULLPTR);
-	virtual ~StelDialog();
+	StelDialog(const QString &dialogName=QString("Default"), QObject* parent=nullptr);
+	~StelDialog() override;
 
 	//! Returns true if the dialog contents have been constructed and are currently shown
 	bool visible() const;
+	QString getDialogName() const {return dialogName;}
 
 public slots:
+	//! Apply application style change
+	virtual void styleChanged(const QString &style);
 	//! Retranslate the content of the dialog.
 	//! Needs to be connected to StelApp::languageChanged().
 	//! At the very least, if the window is
@@ -88,21 +96,20 @@ public slots:
 	//! based on a Qt Designer file (.ui)</a>, the implementation needs to call
 	//! the generated class' retranslateUi() method, like this:
 	//! \code
-	//! if (dialog) 
+	//! if (dialog)
 	//! 	ui->retranslateUi(dialog);
 	//! \endcode
 	virtual void retranslate() = 0;
 	//! On the first call with "true" populates the window contents.
-	void setVisible(bool);
+	virtual void setVisible(bool);
 	//! Closes the window (the window widget is not deleted, just not visible).
-	void close();
+	virtual void close();
 	//! Adds dialog location to config.ini; should be connected in createDialogContent()
 	void handleMovedTo(QPoint newPos);
 	//! Stores dialog sizes into config.ini; should be connected from the proxy.
 	//! When a subclass needs a size-dependent update, implement such update in the subclass version,
 	//! but call StelDialog::handleDialogSizeChanged() first.
 	virtual void handleDialogSizeChanged(QSizeF size);
-	QString getDialogName(){return dialogName;}
 signals:
 	void visibleChanged(bool);
 
@@ -115,16 +122,25 @@ protected:
 	//! Helper function to connect a checkbox to the given StelAction
 	static void connectCheckBox(QAbstractButton *checkBox, StelAction* action);
 
+	//! Helper function to connect a QLineEdit to an integer StelProperty.
+	//! @note This method also works with flag/enum types (TODO. Does it?)
+	//! You should call something like setInputMask("009") for a 3-place numerical field.
+	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
+	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
+	static void connectIntProperty(QLineEdit* lineEdit, const QString& propName);
 	//! Helper function to connect a QSpinBox to an integer StelProperty.
 	//! @note This method also works with flag/enum types
 	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
 	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
 	static void connectIntProperty(QSpinBox* spinBox, const QString& propName);
 	//! Helper function to connect a QComboBox to an integer StelProperty.
 	//! The property is mapped to the selected index of the combobox.
 	//! @note This method also works with flag/enum types
 	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
 	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
 	static void connectIntProperty(QComboBox* comboBox, const QString& propName);
 	//! Helper function to connect a QSlider to an double or float StelProperty
 	//! @param slider The slider which should be connected
@@ -133,11 +149,18 @@ protected:
 	//! @param maxValue the int value associated with the maximal slider position
 	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
 	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
 	static void connectIntProperty(QSlider* slider, const QString& propName, int minValue, int maxValue);
 	//! Helper function to connect a QDoubleSpinBox to an double or float StelProperty
 	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
 	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
 	static void connectDoubleProperty(QDoubleSpinBox* spinBox, const QString& propName);
+	//! Helper function to connect an AngleSpinBox to a double or float StelProperty representing decimal degrees
+	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
+	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
+	static void connectDoubleProperty(AngleSpinBox* spinBox, const QString& propName);
 	//! Helper function to connect a QSlider to an double or float StelProperty
 	//! @param slider The slider which should be connected
 	//! @param propName The id of the StelProperty which should be connected
@@ -145,38 +168,67 @@ protected:
 	//! @param maxValue the double value associated with the maximal slider position
 	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
 	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
 	static void connectDoubleProperty(QSlider* slider, const QString& propName, double minValue, double maxValue);
+
+	//! Helper function to connect a QComboBox to a QString StelProperty.
+	//! The property is mapped to the selected string of the combobox.
+	//! Make sure the string is available in the Combobox, else the first element may be chosen.
+	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
+	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
+	static void connectStringProperty(QComboBox *comboBox, const QString &propName);
+	//! Helper function to connect a QLineEdit to a QString StelProperty.
+	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
+	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
+	static void connectStringProperty(QLineEdit *lineEdit, const QString &propName);
+
 	//! Helper function to connect a checkbox to a bool StelProperty
 	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
 	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
 	static void connectBoolProperty(QAbstractButton* checkBox, const QString& propName);
+	//! Helper function to connect a groupbox to a bool StelProperty
+	//! @warning If the action with \c propName is invalid/unregistered, or cannot be converted
+	//! to the required datatype, the application will crash
+	//Q_DECL_DEPRECATED_X("Use functor-based connections. https://doc.qt.io/qt-5/signalsandslots-syntaxes.html")
+	static void connectBoolProperty(QGroupBox *checkBox, const QString &propName);
 
 	//! The main dialog
-	QWidget* dialog;
+	QDialog* dialog;
 	class CustomProxy* proxy;
 	//! The name should be set in derived classes' constructors and can be used to store and retrieve the panel locations.
 	QString dialogName;
 
-#ifdef Q_OS_WIN
-	//! Kinetic scrolling for lists.
-	//! @note This has been temporarily disabled (since 0.13.2) due to a bug in Qt.
-	void installKineticScrolling(QList<QWidget *> addscroll);
-#endif
+	//! A list of widgets where kinetic scrolling can be activated or deactivated
+	//! The list must be filled once, in the constructor or init() of fillDialog() etc. functions.
+	QList<QWidget *> kineticScrollingList;
 
-private slots:
-	void updateNightModeProperty();
+protected slots:
+	bool askConfirmation(const QString &message = q_("Are you sure? This will delete your customized data."));
+	void messageBox(const QString &title, const QString &message);
+
+	//! enable kinetic scrolling. This should be connected to StelApp's StelGui signal flagUseKineticScrollingChanged.
+	void enableKineticScrolling(bool b);
+	//! connect from StelApp to handle font and font size changes.
+	void handleFontChanged();
+	//! connect from StelApp to handle CSS style changes
+	void handleColorSchemeChanged();
+
+	virtual void updateNightModeProperty(bool n);
 };
 
 class CustomProxy : public QGraphicsProxyWidget
 {	private:
 	Q_OBJECT
 	public:
-		CustomProxy(QGraphicsItem *parent = Q_NULLPTR, Qt::WindowFlags wFlags = 0) : QGraphicsProxyWidget(parent, wFlags)
+		CustomProxy(QGraphicsItem *parent = nullptr, Qt::WindowFlags wFlags = Qt::Widget) : QGraphicsProxyWidget(parent, wFlags)
 		{
 			setFocusPolicy(Qt::StrongFocus);
 		}
 		//! Reimplement this method to add windows decorations. Currently there are invisible 2 px decorations
-		void paintWindowFrame(QPainter*, const QStyleOptionGraphicsItem*, QWidget*)
+		void paintWindowFrame(QPainter*, const QStyleOptionGraphicsItem*, QWidget*) override
 		{
 /*			QStyleOptionTitleBar bar;
 			initStyleOption(&bar);
@@ -186,8 +238,7 @@ class CustomProxy : public QGraphicsProxyWidget
 		}
 	signals: void sizeChanged(QSizeF);
 	protected:
-
-		virtual bool event(QEvent* event)
+		bool event(QEvent* event) override
 		{
 			if (StelApp::getInstance().getSettings()->value("gui/flag_use_window_transparency", true).toBool())
 			{
@@ -197,22 +248,18 @@ class CustomProxy : public QGraphicsProxyWidget
 						widget()->setWindowOpacity(0.4);
 						break;
 					case QEvent::WindowActivate:
-					case QEvent::GrabMouse:
 						widget()->setWindowOpacity(0.9);
-						break;
 					default:
 						break;
 				}
 			}
 			return QGraphicsProxyWidget::event(event);
 		}
-		virtual void resizeEvent(QGraphicsSceneResizeEvent *event)
+		void resizeEvent(QGraphicsSceneResizeEvent *event) override
 		{
 			if (event->newSize() != event->oldSize())
-			{
 				emit sizeChanged(event->newSize());
-			}
 			QGraphicsProxyWidget::resizeEvent(event);
 		}
 };
-#endif // _STELDIALOG_HPP_
+#endif // STELDIALOG_HPP

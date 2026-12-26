@@ -17,8 +17,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef _POINTER_COORDINATES_WINDOW_HPP_
-#define _POINTER_COORDINATES_WINDOW_HPP_
+#ifndef POINTERCOORDINATESWINDOW_HPP
+#define POINTERCOORDINATESWINDOW_HPP
 
 #include "StelDialog.hpp"
 
@@ -36,25 +36,27 @@ class PointerCoordinatesWindow : public StelDialog
 
 public:
 	PointerCoordinatesWindow();
-	~PointerCoordinatesWindow();
+	~PointerCoordinatesWindow() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 protected:
-	void createDialogContent();
+	void createDialogContent() override;
 
 private:
 	Ui_pointerCoordinatesWindowForm* ui;
 	PointerCoordinates* coord;
+	bool usePolarDistance;
 
 	void setAboutHtml();
 	void populateValues();
-	void setCustomCoordinatesAccess(QString place);
+	void setCustomCoordinatesAccess(const QString &place);
 
 private slots:
 	void saveCoordinatesSettings();
 	void resetCoordinatesSettings();
+	void populateCoordinates(bool polarDistance);
 
 	void populateCoordinatesPlacesList();
 	void populateCoordinateSystemsList();
@@ -64,4 +66,4 @@ private slots:
 };
 
 
-#endif /* _POINTER_COORDINATES_WINDOW_HPP_ */
+#endif /* POINTERCOORDINATESWINDOW_HPP */

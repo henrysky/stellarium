@@ -17,7 +17,6 @@
  */
 
 #include "Pulsar.hpp"
-#include "Pulsars.hpp"
 #include "StelObject.hpp"
 #include "StelPainter.hpp"
 #include "StelApp.hpp"
@@ -25,9 +24,11 @@
 #include "StelTexture.hpp"
 #include "StelUtils.hpp"
 #include "StelTranslator.hpp"
-#include "StelModuleMgr.hpp"
 #include "StelSkyDrawer.hpp"
 #include "StelProjector.hpp"
+#include "StelLocaleMgr.hpp"
+#include "StelTranslator.hpp"
+#include "Planet.hpp"
 
 #include <QTextStream>
 #include <QDebug>
@@ -43,12 +44,16 @@ StelTextureSP Pulsar::markerTexture;
 
 bool Pulsar::distributionMode = false;
 bool Pulsar::glitchFlag = false;
+bool Pulsar::filteredMode = false;
+float Pulsar::filterValue = 150.f;
 Vec3f Pulsar::markerColor = Vec3f(0.4f,0.5f,1.0f);
 Vec3f Pulsar::glitchColor = Vec3f(0.2f,0.3f,1.0f);
 
 Pulsar::Pulsar(const QVariantMap& map)
 	: initialized(false)
 	, designation("")
+	, bdesignation("")
+	, pulsarName("")
 	, RA(0.)
 	, DE(0.)
 	, parallax(0.)
@@ -64,6 +69,7 @@ Pulsar::Pulsar(const QVariantMap& map)
 	, s600(0.)
 	, s1400(0.)
 	, distance(0.)
+	, adistance(0.)
 	, glitch(-1)
 	, notes("")
 {
@@ -75,6 +81,8 @@ Pulsar::Pulsar(const QVariantMap& map)
 	}
 
 	designation  = map.value("designation").toString();
+	bdesignation  = map.value("bdesignation").toString();
+	pulsarName = map.value("name").toString();
 	parallax = map.value("parallax").toFloat();
 	period = map.value("period").toDouble();
 	bperiod = map.value("bperiod").toDouble();
@@ -84,22 +92,25 @@ Pulsar::Pulsar(const QVariantMap& map)
 	dmeasure = map.value("dmeasure").toDouble();
 	eccentricity = map.value("eccentricity").toDouble();
 	RA = StelUtils::getDecAngle(map.value("RA").toString());
-	DE = StelUtils::getDecAngle(map.value("DE").toString());
+	DE = StelUtils::getDecAngle(map.value("DE").toString());	
+	pmRA = map.value("pmRA").toDouble();
+	pmDE = map.value("pmDE").toDouble();
 	w50 = map.value("w50").toFloat();
 	s400 = map.value("s400").toFloat();
 	s600 = map.value("s600").toFloat();
 	s1400 = map.value("s1400").toFloat();
 	distance = map.value("distance").toFloat();
+	adistance = map.value("adistance").toFloat();
 	glitch = map.value("glitch").toInt();
 	notes = map.value("notes").toString();
 
 	// If barycentric period not set then calculate it
-	if (period==0 && frequency>0)
+	if (qFuzzyCompare(period,0.) && frequency>0.)
 	{
 		period = 1/frequency;
 	}
 	// If barycentric period derivative not set then calculate it
-	if (pderivative==0)
+	if (qFuzzyCompare(pderivative,0.))
 	{
 		pderivative = getP1(period, pfrequency);
 	}
@@ -116,6 +127,8 @@ QVariantMap Pulsar::getMap(void) const
 {
 	QVariantMap map;
 	map["designation"] = designation;
+	map["bdesignation"] = bdesignation;
+	map["name"] = pulsarName;
 	map["parallax"] = parallax;
 	map["bperiod"] = bperiod;
 	map["frequency"] = frequency;
@@ -125,12 +138,15 @@ QVariantMap Pulsar::getMap(void) const
 	map["eccentricity"] = eccentricity;	
 	map["RA"] = RA;
 	map["DE"] = DE;
+	map["pmRA"] = pmRA;
+	map["pmDE"] = pmDE;
 	map["period"] = period;	
 	map["w50"] = w50;
 	map["s400"] = s400;
 	map["s600"] = s600;
 	map["s1400"] = s1400;
 	map["distance"] = distance;
+	map["adistance"] = adistance;
 	map["glitch"] = glitch;
 	map["notes"] = notes;
 
@@ -142,6 +158,21 @@ float Pulsar::getSelectPriority(const StelCore* core) const
 	return StelObject::getSelectPriority(core)-2.f;
 }
 
+QString Pulsar::getNameI18n(void) const
+{
+	QString name = getEnglishName();
+	const StelTranslator& trans = StelApp::getInstance().getLocaleMgr().getSkyTranslator();
+	if (!pulsarName.isEmpty())
+		name = trans.qtranslate(pulsarName, "pulsar");
+
+	return name;
+}
+
+QString Pulsar::getEnglishName(void) const
+{
+	return pulsarName;
+}
+
 QString Pulsar::getInfoString(const StelCore* core, const InfoStringGroup& flags) const
 {
 	QString str;
@@ -149,122 +180,138 @@ QString Pulsar::getInfoString(const StelCore* core, const InfoStringGroup& flags
 
 	if (flags&Name)
 	{
-		oss << "<h2>" << designation << "</h2>";
+		oss << "<h2>";
+		if (!getNameI18n().isEmpty())
+			oss << getNameI18n() << "< br />";
+		oss << (getBDesignation().isEmpty() ? getDesignation() : QString("%1 - %2").arg(getDesignation(), getBDesignation())) << "</h2>";
 	}
 
 	if (flags&ObjectType)
 	{
-
 		if (glitch==0)
-			oss << q_("Type: <b>%1</b>").arg(q_("pulsar")) << "<br />";
+			oss << QString("%1: <b>%2</b><br />").arg(q_("Type"), getObjectTypeI18n());
 		else
-		{
-			QString sglitch;
-			if (glitch==1)
-				sglitch = q_("has one registered glitch");
-			else
-			{
-				// TRANSLATORS: Full phrase is "Has X registered glitches", where X is number
-				sglitch = q_("has %1 registered glitches").arg(glitch);
-			}
-			oss << q_("Type: <b>%1</b> (%2)").arg(q_("pulsar with glitches")).arg(sglitch) << "<br />";
-		}
+			oss << QString("%1: <b>%2</b> (%3: %4)<br />").arg(q_("Type"), getObjectTypeI18n(), q_("registered glitches"), QString::number(glitch));
 	}
 
 	// Ra/Dec etc.
-	oss << getPositionInfoString(core, flags);
+	oss << getCommonInfoString(core, flags);
+
+	if (flags&ProperMotion && (pmRA!=0.0 && pmDE!=0.0))
+	{
+		double pa = std::atan2(pmRA, pmDE)*M_180_PI;
+		if (pa<0)
+			pa += 360.;
+		oss << QString("%1: %2 %3 %4 %5&deg;<br />").arg(q_("Proper motion"),
+			       QString::number(std::sqrt(pmRA*pmRA + pmDE*pmDE), 'f', 1), qc_("mas/yr", "milliarc second per year"),
+			       qc_("towards", "into the direction of"), QString::number(pa, 'f', 1));
+		oss << QString("%1: %2 %3 (%4)<br />").arg(q_("Proper motions by axes"), QString::number(pmRA, 'f', 1), QString::number(pmDE, 'f', 1), qc_("mas/yr", "milliarc second per year"));
+	}
 
 	if (flags&Extra)
 	{
-		if (period>0)
+		if (period>0.)
 		{
-			//TRANSLATORS: Unit of measure for period - seconds
-			oss << q_("Barycentric period: %1 s").arg(QString::number(period, 'f', 16)) << "<br>";
+			oss << QString("%1: %2 %3<br />").arg(
+			       q_("Barycentric period"),
+			       QString::number(period, 'f', 16),
+			       //TRANSLATORS: Unit of measure for period - seconds
+			       qc_("s", "period"));
 		}
-		if (pderivative>0)
+		if (pderivative>0.)
+			oss << QString("%1: %2<br />").arg(q_("Time derivative of barycentric period"), QString::number(pderivative, 'e', 5));
+
+		if (dmeasure>0.)
 		{
-			oss << q_("Time derivative of barycentric period: %1").arg(QString::number(pderivative, 'e', 5)) << "<br>";
-		}
-		if (dmeasure>0)
-		{
-			oss << QString("%1 %2 %3<sup>-3</sup> %4 %5")
-			       .arg(q_("Dispersion measure:"))
-			       .arg(QString::number(dmeasure, 'f', 3))
-			       //TRANSLATORS: Unit of measure for distance - centimeters
-			       .arg(q_("cm"))
-			       .arg(QChar(0x00B7))
-			       //TRANSLATORS: Unit of measure for distance - parsecs
-			       .arg(q_("pc"));
-			oss << "<br>";
+			oss << QString("%1: %2 %3/%4<sup>3</sup><br />").arg(
+				       q_("Dispersion measure"),
+				       QString::number(dmeasure, 'f', 3),
+				       //TRANSLATORS: Unit of measure for distance - parsecs
+				       qc_("pc", "distance"),
+				       //TRANSLATORS: Unit of measure for distance - centimeters
+				       qc_("cm", "distance"));
 		}
 		double edot = getEdot(period, pderivative);
-		if (edot>0)
+		if (edot>0.)
 		{
-			oss << q_("Spin down energy loss rate: %1 ergs/s").arg(QString::number(edot, 'e', 2)) << "<br>";
+			oss << QString("%1: %2 %3<br />").arg(
+				       q_("Spin down energy loss rate"),
+				       QString::number(edot, 'e', 2),
+				       //TRANSLATORS: Unit of measure for power - erg per second
+				       qc_("ergs/s", "power"));
 		}
-		if (bperiod>0)
+		if (bperiod>0.)
 		{
-			oss << q_("Binary period of pulsar: %1 days").arg(QString::number(bperiod, 'f', 12)) << "<br>";
+			oss << QString("%1: %2 %3<br />").arg(
+				       q_("Binary period of pulsar"),
+				       QString::number(bperiod, 'f', 12),
+				       //TRANSLATORS: Unit of measure for period - days
+				       qc_("days", "time period"));
 		}
-		if (eccentricity>0)
+		if (eccentricity>0.)
+			oss << QString("%1: %2<br />").arg(q_("Eccentricity"), QString::number(eccentricity, 'f', 10));
+
+		if (parallax>0.f)
 		{
-			oss << q_("Eccentricity: %1").arg(QString::number(eccentricity, 'f', 10)) << "<br>";
+			oss << QString("%1: %2 %3<br />").arg(
+				       q_("Annual parallax"),
+				       QString::number(parallax),
+				       //TRANSLATORS: Unit of measure for annual parallax - milliarcseconds
+				       qc_("mas", "parallax"));
 		}
-		if (parallax>0)
+		if (distance>0.f)
 		{
-			//TRANSLATORS: Unit of measure for annual parallax - milliarcseconds
-			oss << q_("Annual parallax: %1 mas").arg(parallax) << "<br>";
+			oss << QString("%1: %2 %3 (%4 %5)<br />")
+			       .arg(q_("Distance based on electron density model"))
+			       .arg(distance)
+			       //TRANSLATORS: Unit of measure for distance - kiloparsecs
+			       .arg(qc_("kpc", "distance"))
+			       .arg(distance*3261.563777)
+			       //TRANSLATORS: Unit of measure for distance - light years
+			       .arg(qc_("ly", "distance"));
 		}
-		if (distance>0)
+		if (adistance>0.f)
 		{
-			oss << q_("Distance based on electron density model: %1 kpc (%2 ly)").arg(distance).arg(distance*3261.563777) << "<br>";
+			oss << QString("%1: %2 %3 (%4 %5)<br />")
+			       .arg(q_("Distance based on an association with another object"))
+			       .arg(adistance)
+			       //TRANSLATORS: Unit of measure for distance - kiloparsecs
+			       .arg(qc_("kpc", "distance"))
+			       .arg(adistance*3261.563777)
+			       //TRANSLATORS: Unit of measure for distance - light years
+			       .arg(qc_("ly", "distance"));
 		}
-		if (w50>0)
+		if (w50>0.f)
 		{
-			oss << q_("Profile width at 50% of peak: %1 ms").arg(QString::number(w50, 'f', 2)) << "<br>";
+			oss << QString("%1: %2 %3<br />").arg(
+				       // xgettext:no-c-format
+				       q_("Profile width at 50% of peak"),
+				       QString::number(w50, 'f', 2),
+				       //TRANSLATORS: Unit of measure for time - milliseconds
+				       qc_("ms", "time"));
 		}
-		if (s400>0)
-		{
-			oss << QString("%1 %2%3: %4 %5")
-			       // TRANSLATORS: Full phrase is "Time averaged flux density at XXXMHz"
-			       .arg(q_("Time averaged flux density at"))
-			       .arg(400)
-			       // TRANSLATORS: Unit of measurement of frequency
-			       .arg(q_("MHz"))
-			       .arg(QString::number(s400, 'f', 2))
-			       // TRANSLATORS: mJy is milliJansky(10-26W/m2/Hz)
-			       .arg(q_("mJy")) << "<br>";
-		}
-		if (s600>0)
-		{
-			oss << QString("%1 %2%3: %4 %5")
-			       // TRANSLATORS: Full phrase is "Time averaged flux density at XXXMHz"
-			       .arg(q_("Time averaged flux density at"))
-			       .arg(600)
-			       // TRANSLATORS: Unit of measurement of frequency
-			       .arg(q_("MHz"))
-			       .arg(QString::number(s600, 'f', 2))
-			       // TRANSLATORS: mJy is milliJansky(10-26W/m2/Hz)
-			       .arg(q_("mJy")) << "<br>";
-		}
-		if (s1400>0)
-		{
-			oss << QString("%1 %2%3: %4 %5")
-			       // TRANSLATORS: Full phrase is "Time averaged flux density at XXXMHz"
-			       .arg(q_("Time averaged flux density at"))
-			       .arg(1400)
-			       // TRANSLATORS: Unit of measurement of frequency
-			       .arg(q_("MHz"))
-			       .arg(QString::number(s1400, 'f', 2))
-			       // TRANSLATORS: mJy is milliJansky(10-26W/m2/Hz)
-			       .arg(q_("mJy")) << "<br>";
-		}		
-		if (notes.length()>0)
-		{
-			oss << "<br>" << q_("Notes: %1").arg(getPulsarTypeInfoString(notes)) << "<br>";
-		}
+
+		// TRANSLATORS: Full phrase is "Time averaged flux density at XXXMHz"
+		QString flux = q_("Time averaged flux density at");
+		// TRANSLATORS: Unit of measurement of frequency
+		QString freq = qc_("MHz", "frequency");
+		// TRANSLATORS: mJy is milliJansky(10-26W/m2/Hz)
+		QString sfd  = qc_("mJy", "spectral flux density");
+
+		if (s400>0.f)
+			oss << QString("%1 %2%3: %4 %5<br />").arg(flux, QString::number(400), freq, QString::number(s400, 'f', 2), sfd);
+
+		if (s600>0.f)
+			oss << QString("%1 %2%3: %4 %5<br />").arg(flux, QString::number(600), freq, QString::number(s600, 'f', 2), sfd);
+
+		if (s1400>0.f)
+			oss << QString("%1 %2%3: %4 %5<br />").arg(flux, QString::number(1400), freq, QString::number(s1400, 'f', 2), sfd);
+
+		if (!notes.isEmpty())
+			oss << StelUtils::wrapText(QString("%1: %2").arg(q_("Notes"), getPulsarTypeInfoString(notes))) << "<br />";
 	}
 
+	oss << getSolarLunarInfoString(core, flags);
 	postProcessInfoString(str, flags);
 	return str;
 }
@@ -286,19 +333,15 @@ QVariantMap Pulsar::getInfoMap(const StelCore *core) const
 	map["s600"] = s600;
 	map["s1400"] = s1400;
 	map["distance"] = distance;
+	map["adistance"] = adistance;
 	map["glitch"] = glitch;
 	map["notes"] = notes;
 	return map;
 }
 
-Vec3f Pulsar::getInfoColor(void) const
-{
-	return Vec3f(1.0, 1.0, 1.0);
-}
-
 float Pulsar::getVMagnitude(const StelCore* core) const
 {
-	Q_UNUSED(core);
+	Q_UNUSED(core)
 	// Calculate fake visual magnitude as function by distance - minimal magnitude is 6
 	float vmag = distance + 6.f;
 
@@ -319,7 +362,7 @@ float Pulsar::getVMagnitudeWithExtinction(const StelCore *core) const
 
 double Pulsar::getEdot(double p0, double p1) const
 {
-	if (p0>0 && p1!=0)
+	if (p0>0 && !qFuzzyCompare(p1,0))
 	{
 		// Calculate spin down energy loss rate (ergs/s)
 		return 4.0 * M_PI * M_PI * PSR_INERTIA * p1 / pow(p0,3);
@@ -332,7 +375,7 @@ double Pulsar::getEdot(double p0, double p1) const
 
 double Pulsar::getP1(double p0, double f1) const
 {
-	if (p0>0 && f1!=0)
+	if (p0>0 && !qFuzzyCompare(f1,0))
 	{
 		// Calculate derivative of barycentric period
 		return -1.0 * p0 * p0 * f1;
@@ -344,7 +387,7 @@ double Pulsar::getP1(double p0, double f1) const
 }
 
 
-QString Pulsar::getPulsarTypeInfoString(QString pcode) const
+QString Pulsar::getPulsarTypeInfoString(const QString &pcode) const
 {
 	QStringList out;
 
@@ -383,49 +426,62 @@ QString Pulsar::getPulsarTypeInfoString(QString pcode) const
 		out.append(q_("isolated neutron star with pulsed thermal X-ray emission but no detectable radio emission"));
 	}
 
-	return out.join(",<br />");
-}
-
-double Pulsar::getAngularSize(const StelCore*) const
-{
-	return 0.00001;
-}
-
-void Pulsar::update(double deltaTime)
-{
-	labelsFader.update((int)(deltaTime*1000));
+	return out.join(", ");
 }
 
 void Pulsar::draw(StelCore* core, StelPainter *painter)
 {
-	StelSkyDrawer* sd = core->getSkyDrawer();
-	double mag = getVMagnitudeWithExtinction(core);
-	StelUtils::spheToRect(RA, DE, XYZ);
-
-	Vec3d win;
+	Vec3d win, coord = getJ2000EquatorialPos(core);
 	// Check visibility of pulsar
-	if (!(painter->getProjector()->projectCheck(XYZ, win)))
+	if (!(painter->getProjector()->projectCheck(coord, win)))
 		return;
 
-	painter->setBlending(true, GL_ONE, GL_ONE);
+	float mag = getVMagnitudeWithExtinction(core);
+	StelSkyDrawer* sd = core->getSkyDrawer();
+	const float mlimit = sd->getLimitMagnitude();
+	const float shift = 8.f;
+	bool visible = true;
+	if (filteredMode && s400<filterValue)
+		visible = false;
 
-	if (glitch>0 && glitchFlag)
-		painter->setColor(glitchColor[0], glitchColor[1], glitchColor[2], 1.f);
-	else
-		painter->setColor(markerColor[0], markerColor[1], markerColor[2], 1.f);
-	float mlimit = sd->getLimitMagnitude();
-
-	if (mag <= mlimit)
+	if (mag <= mlimit && visible)
 	{		
 		Pulsar::markerTexture->bind();
-		float size = getAngularSize(Q_NULLPTR)*M_PI/180.*painter->getProjector()->getPixelPerRadAtCenter();
-		float shift = 5.f + size/1.6f;		
+		if (glitch>0 && glitchFlag)
+			painter->setColor(glitchColor, 1.f);
+		else
+			painter->setColor(markerColor, 1.f);
+		painter->setBlending(true, GL_ONE, GL_ONE);
+		painter->drawSprite2dMode(coord, distributionMode ? 4.f : 5.f);
 
-		painter->drawSprite2dMode(XYZ, distributionMode ? 4.f : 5.f);
-
-		if (labelsFader.getInterstate()<=0.f && !distributionMode && (mag+2.f)<mlimit)
+		if (!distributionMode && (mag+2.f)<mlimit)
 		{
-			painter->drawText(XYZ, designation, 0, shift, shift, false);
+			QString name = getDesignation();
+			if (!getNameI18n().isEmpty())
+				name = getNameI18n();
+			painter->drawText(coord, name, 0, shift, shift, false);
 		}
+	}
+}
+
+Vec3d Pulsar::getJ2000EquatorialPos(const StelCore* core) const
+{
+	static const double d2000 = 2451545.0;
+	const double movementFactor = (M_PI/180.)*(0.0001/3600.) * (core->getJDE()-d2000)/365.25;
+	Vec3d v;
+	const double cRA = RA + movementFactor*pmRA/::cos(DE*M_180_PI);
+	const double cDE = DE + movementFactor*pmDE;
+	StelUtils::spheToRect(cRA, cDE, v);
+
+	if ((core) && (core->getUseAberration()) && (core->getCurrentPlanet()))
+	{
+		const Vec3d vel = core->getAberrationVec(core->getJDE());
+		Vec3d pos=v+vel;
+		pos.normalize();
+		return pos;
+	}
+	else
+	{
+		return v;
 	}
 }

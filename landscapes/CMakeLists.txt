@@ -1,3 +1,5 @@
+# Exclude from standard package
+#ADD_SUBDIRECTORY( armintxe_cave ) 
 ADD_SUBDIRECTORY( guereins ) 
 ADD_SUBDIRECTORY( trees ) 
 ADD_SUBDIRECTORY( moon ) 
@@ -12,3 +14,4 @@ ADD_SUBDIRECTORY( neptune )
 ADD_SUBDIRECTORY( grossmugl ) 
 ADD_SUBDIRECTORY( geneva ) 
 ADD_SUBDIRECTORY( zero ) 
+ADD_SUBDIRECTORY( sun ) 

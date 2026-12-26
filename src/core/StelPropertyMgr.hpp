@@ -16,20 +16,29 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELPROPERTYMGR_HPP_
-#define _STELPROPERTYMGR_HPP_
+#ifndef STELPROPERTYMGR_HPP
+#define STELPROPERTYMGR_HPP
 
 #include <QObject>
 #include <QSet>
 #include <QMetaProperty>
+#include "StelApp.hpp"
+#include <QLoggingCategory>
+
+Q_DECLARE_LOGGING_CATEGORY(Property)
 
 class StelProperty;
 
 //! Abstract base class for a StelProperty proxy implementation, which allow reacting to the
 //! StelProperty::changed event using a specific type instead of reacting to the QVariant version.
 //! This is required for some connections such as in the UI.
-//! The intented use is to subclass this class and implement the onPropertyChanged() slot,
+//! The intended use is to subclass this class and implement the onPropertyChanged() slot,
 //! re-emitting the "changed" event with a type-converted value.
+//!
+//! @note You can finetune the amount of Property-related messages in the logfile by configuring the logging category stel.Properties.
+//! For this, e.g. set environment variable QT_LOGGING_RULES="*.debug=false;stel.Properties.debug=true;".
+//! By default, only Info and more severe messages are displayed.
+
 class StelPropertyProxy : public QObject
 {
 	Q_OBJECT
@@ -53,7 +62,7 @@ class StelPropertyIntProxy : public StelPropertyProxy
 public:
 	StelPropertyIntProxy(StelProperty* prop,QObject* parent);
 protected slots:
-	void onPropertyChanged(const QVariant &value) Q_DECL_OVERRIDE;
+	void onPropertyChanged(const QVariant &value) override;
 signals:
 	//! Emitted when the property value changes
 	void propertyChanged(int value);
@@ -66,7 +75,7 @@ class StelPropertyBoolProxy : public StelPropertyProxy
 public:
 	StelPropertyBoolProxy(StelProperty* prop,QObject* parent);
 protected slots:
-	void onPropertyChanged(const QVariant &value) Q_DECL_OVERRIDE;
+	void onPropertyChanged(const QVariant &value) override;
 signals:
 	//! Emitted when the property value changes
 	void propertyChanged(bool value);
@@ -79,12 +88,24 @@ class StelPropertyDoubleProxy : public StelPropertyProxy
 public:
 	StelPropertyDoubleProxy(StelProperty* prop,QObject* parent);
 protected slots:
-	void onPropertyChanged(const QVariant &value) Q_DECL_OVERRIDE;
+	void onPropertyChanged(const QVariant &value) override;
 signals:
 	//! Emitted when the property value changes
 	void propertyChanged(double value);
 };
 
+//! A StelPropertyProxy for QString-based properties
+class StelPropertyStringProxy : public StelPropertyProxy
+{
+	Q_OBJECT
+public:
+	StelPropertyStringProxy(StelProperty* prop,QObject* parent);
+protected slots:
+	void onPropertyChanged(const QVariant &value) override;
+signals:
+	//! Emitted when the property value changes
+	void propertyChanged(QString value);
+};
 
 //! Wrapper around a Q_PROPERTY (see the [Qt property system](https://doc.qt.io/qt-5/properties.html) for more information) of a specific object, which provides access to the property through a unique ID.
 //! A StelProperty basically is a tuple of `<QObject* target, QMetaProperty prop>` identified by a unique string ID
@@ -148,7 +169,7 @@ signals:
 //!			setObjectName("MyCustomModule");
 //!		}
 //!		...
-//!		void init() Q_DECL_OVERRIDE
+//!		void init() override
 //!		{
 //!			...
 //!			// to manually register the property as a StelProperty, this could be used,
@@ -182,6 +203,8 @@ signals:
 //!
 //!	//alternatively, use this to skip having to get the StelProperty instance:
 //!	//StelApp::getInstance().getStelPropertyManager()->setStelPropertyValue("MyCustomModule.awesomeProperty", 123);
+//!     // or even, much shorter, assuming awesomeProperty is an int,
+//!     // GETSTELPROPERTYVALUE("MyCustomModule.awesomeProperty").toInt();
 //!
 //!	//to see the effect
 //!	MyCustomModule *module = GETSTELMODULE(MyCustomModule);
@@ -202,6 +225,11 @@ signals:
 //! @note Good candidates for a StelProperty are properties that do not change too often. This includes most settings
 //! configurable through the GUI. Bad examples are properties which potentially change very often (e.g. each frame), such as the
 //! current view vector, field of view etc. They may cause considerable overhead if used, and therefore should be avoided.
+//!
+//! @note You can finetune the amount of Property-related messages in the logfile by configuring the logging category stel.Properties.
+//! For this, e.g. set environment variable QT_LOGGING_RULES="*.debug=false;stel.Properties.debug=true;".
+//! By default, only Info and more severe messages are displayed.
+//!
 //! @sa StelPropertyMgr, StelDialog, StelAction
 class StelProperty : public QObject
 {
@@ -289,20 +317,29 @@ public:
 	//! Returns a map from property IDs to StelProperty objects
 	const StelPropertyMap& getPropertyMap() const { return propMap; }
 
-	//! Returns the StelProperty with the specified ID, or Q_NULLPTR if not registered
-	StelProperty* getProperty(const QString& id) const;
+	//! Returns the StelProperty with the specified ID, or Q_NULLPTR if not registered.
+	//! If not registered, a warning is written to logfile unless noWarning is true.
+	//! This may be useful to suppress warnings about plugin module properties
+	//! when these are not loaded, but should else be left true.
+	StelProperty* getProperty(const QString& id, const bool noWarning=false) const;
 
 	//! Retrieves the current value of the given StelProperty,
 	//! without requiring the retrieval of its object first.
 	//! @returns the current value of the StelProperty with the ID \p id,
 	//! or an invalid QVariant when no property with the given ID is found.
-	QVariant getStelPropertyValue(const QString& id) const;
+	//! If not found, a warning is written to logfile unless noWarning is true.
+	//! This may be useful to suppress warnings about plugin module properties
+	//! when these are not loaded, but should else be left true.
+	QVariant getStelPropertyValue(const QString& id, const bool noWarning=false) const;
 	//! Sets the value of the given StelProperty,
 	//! without requiring the retrieval of its object first.
 	//! @returns \c true when the value of the StelProperty with the ID \p id
 	//! has been successfully changed, and \c false if the value change failed
 	//! or when no property with the given ID is found.
-	bool setStelPropertyValue(const QString& id, const QVariant &value) const;
+	//! If not found, a warning is written to logfile unless noWarning is true.
+	//! This may be useful to suppress warnings about plugin module properties
+	//! when these are not loaded, but should else be left true.
+	bool setStelPropertyValue(const QString& id, const QVariant &value, const bool noWarning=false) const;
 	//! Returns the QMetaProperty information for the given \p id.
 	QMetaProperty getMetaProperty(const QString& id) const;
 signals:
@@ -318,5 +355,7 @@ private:
 	QMap<QString,QObject*> registeredObjects;
 	StelPropertyMap propMap;
 };
+
+#define GETSTELPROPERTYVALUE(pName) StelApp::getInstance().getStelPropertyManager()->getStelPropertyValue(pName, false)
 
 #endif

@@ -16,8 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _SKYBRIGHT_HPP_
-#define _SKYBRIGHT_HPP_
+#ifndef SKYBRIGHT_HPP
+#define SKYBRIGHT_HPP
 
 //! @class Skybright
 //! Compute the luminance of the sky according to some parameters like sun moon position
@@ -77,7 +77,6 @@ private:
 	float K;            // Summary extinction coefficient
 	float C3;           // Term for moon brightness computation
 	float C4;           // Term for sky brightness computation
-	float SN;           // Snellen Ratio (20/20=1.0, good 20/10=2.0)
 
 	// Optimisation variables
 	float bNightTerm;
@@ -85,4 +84,4 @@ private:
 	float bTwilightTerm;
 };
 
-#endif // _SKYBRIGHT_HPP_
+#endif // SKYBRIGHT_HPP

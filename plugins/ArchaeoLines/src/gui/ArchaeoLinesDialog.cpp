@@ -17,27 +17,35 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <QRegularExpression>
+
 #include "ArchaeoLines.hpp"
 #include "ArchaeoLinesDialog.hpp"
 #include "ui_archaeoLinesDialog.h"
 
+#include "ArchaeoLinesDialogLocations.hpp"
+
 #include "StelApp.hpp"
-#include "StelLocaleMgr.hpp"
+#include "StelGui.hpp"
 #include "StelModule.hpp"
 #include "StelModuleMgr.hpp"
-#include "StelMainView.hpp"
-#include "StelOpenGL.hpp"
+#include "StelTranslator.hpp"
+#include "AngleSpinBox.hpp"
+#include "StelUtils.hpp"
+#include "StelVersion.hpp"
 
 ArchaeoLinesDialog::ArchaeoLinesDialog()
 	: StelDialog("ArchaeoLines")
-	, al(Q_NULLPTR)
+	, al(nullptr)
 {
 	ui = new Ui_archaeoLinesDialog();
+	locationsDialog = new ArchaeoLinesDialogLocations();
 }
 
 ArchaeoLinesDialog::~ArchaeoLinesDialog()
 {
-	delete ui;          ui=Q_NULLPTR;
+	delete locationsDialog; locationsDialog=nullptr;
+	delete ui;              ui=nullptr;
 }
 
 void ArchaeoLinesDialog::retranslate()
@@ -54,32 +62,81 @@ void ArchaeoLinesDialog::createDialogContent()
 	al = GETSTELMODULE(ArchaeoLines);
 	ui->setupUi(dialog);
 
-#ifdef Q_OS_WIN
-	//Kinetic scrolling for tablet pc and pc
-	QList<QWidget *> addscroll;
-	addscroll << ui->aboutTextBrowser;
-	installKineticScrolling(addscroll);
-#endif
+	// Kinetic scrolling
+	kineticScrollingList << ui->aboutTextBrowser;
+	StelGui* gui= static_cast<StelGui*>(StelApp::getInstance().getGui());
+	enableKineticScrolling(gui->getFlagUseKineticScrolling());
+	connect(gui, &StelGui::flagUseKineticScrollingChanged, this, &ArchaeoLinesDialog::enableKineticScrolling);
 
-	connect(&StelApp::getInstance(), SIGNAL(languageChanged()), this, SLOT(retranslate()));
-	connect(ui->closeStelWindow, SIGNAL(clicked()), this, SLOT(close()));
-	connect(ui->TitleBar, SIGNAL(movedTo(QPoint)), this, SLOT(handleMovedTo(QPoint)));
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &ArchaeoLinesDialog::retranslate);
+	connect(ui->titleBar, &TitleBar::closeClicked, this, &StelDialog::close);
+	connect(ui->titleBar, &TitleBar::movedTo, this, &ArchaeoLinesDialog::handleMovedTo);
+
+	connectIntProperty(ui->lineWidthSpinBox, "ArchaeoLines.lineWidth");
 
 	connectBoolProperty(ui->equinoxCheckBox,         "ArchaeoLines.flagShowEquinox");
 	connectBoolProperty(ui->solsticesCheckBox,       "ArchaeoLines.flagShowSolstices");
 	connectBoolProperty(ui->crossquarterCheckBox,    "ArchaeoLines.flagShowCrossquarters");
 	connectBoolProperty(ui->majorStandstillCheckBox, "ArchaeoLines.flagShowMajorStandstills");
 	connectBoolProperty(ui->minorStandstillCheckBox, "ArchaeoLines.flagShowMinorStandstills");
+	connectBoolProperty(ui->polarCirclesCheckBox,    "ArchaeoLines.flagShowPolarCircles");
 	connectBoolProperty(ui->zenithPassageCheckBox,   "ArchaeoLines.flagShowZenithPassage");
 	connectBoolProperty(ui->nadirPassageCheckBox,    "ArchaeoLines.flagShowNadirPassage");
 	connectBoolProperty(ui->selectedObjectCheckBox,  "ArchaeoLines.flagShowSelectedObject");
+	connectBoolProperty(ui->selectedObjectAzimuthCheckBox,    "ArchaeoLines.flagShowSelectedObjectAzimuth");
+	connectBoolProperty(ui->selectedObjectHourAngleCheckBox,  "ArchaeoLines.flagShowSelectedObjectHourAngle");
 	connectBoolProperty(ui->currentSunCheckBox,      "ArchaeoLines.flagShowCurrentSun");
 	connectBoolProperty(ui->currentMoonCheckBox,     "ArchaeoLines.flagShowCurrentMoon");
-	// Planet ComboBox requires special handling!
-	setCurrentPlanetFromApp();
-	//connect(al, SIGNAL(currentPlanetChanged(ArchaeoLine::Line)), this, SLOT(setCurrentPlanetFromApp()));
-	//connect(ui->currentPlanetComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(setCurrentPlanetFromGUI(int)));
+
 	connectIntProperty(ui->currentPlanetComboBox, "ArchaeoLines.enumShowCurrentPlanet");
+
+	ui->geographicLocation1LatitudeDoubleSpinBox->setPrefixType(AngleSpinBox::Latitude);
+	ui->geographicLocation1LatitudeDoubleSpinBox->setMinimum(-90., true);
+	ui->geographicLocation1LatitudeDoubleSpinBox->setMaximum(90., true);
+	ui->geographicLocation1LatitudeDoubleSpinBox->setWrapping(false);
+	ui->geographicLocation2LatitudeDoubleSpinBox->setPrefixType(AngleSpinBox::Latitude);
+	ui->geographicLocation2LatitudeDoubleSpinBox->setMinimum(-90., true);
+	ui->geographicLocation2LatitudeDoubleSpinBox->setMaximum(90., true);
+	ui->geographicLocation2LatitudeDoubleSpinBox->setWrapping(false);
+	ui->geographicLocation1LongitudeDoubleSpinBox->setPrefixType(AngleSpinBox::Longitude);
+	ui->geographicLocation1LongitudeDoubleSpinBox->setMinimum(-180., true);
+	ui->geographicLocation1LongitudeDoubleSpinBox->setMaximum(180., true);
+	ui->geographicLocation1LongitudeDoubleSpinBox->setWrapping(true);
+	ui->geographicLocation2LongitudeDoubleSpinBox->setPrefixType(AngleSpinBox::Longitude);
+	ui->geographicLocation2LongitudeDoubleSpinBox->setMinimum(-180., true);
+	ui->geographicLocation2LongitudeDoubleSpinBox->setMaximum(180., true);
+	ui->geographicLocation2LongitudeDoubleSpinBox->setWrapping(true);
+	ui->customAzimuth1DoubleSpinBox->setPrefixType(AngleSpinBox::Normal);
+	ui->customAzimuth1DoubleSpinBox->setMinimum(0., true);
+	ui->customAzimuth1DoubleSpinBox->setMaximum(360., true);
+	ui->customAzimuth1DoubleSpinBox->setWrapping(true);
+	ui->customAzimuth2DoubleSpinBox->setPrefixType(AngleSpinBox::Normal);
+	ui->customAzimuth2DoubleSpinBox->setMinimum(0., true);
+	ui->customAzimuth2DoubleSpinBox->setMaximum(360., true);
+	ui->customAzimuth2DoubleSpinBox->setWrapping(true);
+	ui->customAltitude1DoubleSpinBox->setPrefixType(AngleSpinBox::Normal);
+	ui->customAltitude1DoubleSpinBox->setMinimum(-90., true);
+	ui->customAltitude1DoubleSpinBox->setMaximum( 90., true);
+	ui->customAltitude1DoubleSpinBox->setWrapping(false);
+	ui->customAltitude2DoubleSpinBox->setPrefixType(AngleSpinBox::Normal);
+	ui->customAltitude2DoubleSpinBox->setMinimum(-90., true);
+	ui->customAltitude2DoubleSpinBox->setMaximum( 90., true);
+	ui->customAltitude2DoubleSpinBox->setWrapping(false);
+	ui->customDeclination1DoubleSpinBox->setPrefixType(AngleSpinBox::NormalPlus);
+	ui->customDeclination1DoubleSpinBox->setMinimum(-90., true);
+	ui->customDeclination1DoubleSpinBox->setMaximum(90., true);
+	ui->customDeclination1DoubleSpinBox->setWrapping(false);
+	ui->customDeclination2DoubleSpinBox->setPrefixType(AngleSpinBox::NormalPlus);
+	ui->customDeclination2DoubleSpinBox->setMinimum(-90., true);
+	ui->customDeclination2DoubleSpinBox->setMaximum(90., true);
+	ui->customDeclination2DoubleSpinBox->setWrapping(false);
+
+	// TBD: Store a decimal/DMS selection property separately?
+	setDisplayFormatForSpins(StelApp::getInstance().getFlagUseDecDegreesCoords());
+	connect(&StelApp::getInstance(), &StelApp::flagUseDecDegreesCoordsChanged, this, &ArchaeoLinesDialog::setDisplayFormatForSpins);
+
+	connect(ui->geographicLocation1PickPushButton, &QPushButton::clicked, this, [=](){locationsDialog->setVisible(true); locationsDialog->setModalContext(1);});
+	connect(ui->geographicLocation2PickPushButton, &QPushButton::clicked, this, [=](){locationsDialog->setVisible(true); locationsDialog->setModalContext(2);});
 
 	connectBoolProperty(ui->geographicLocation1CheckBox,                 "ArchaeoLines.flagShowGeographicLocation1");
 	connectBoolProperty(ui->geographicLocation2CheckBox,                 "ArchaeoLines.flagShowGeographicLocation2");
@@ -87,166 +144,75 @@ void ArchaeoLinesDialog::createDialogContent()
 	connectDoubleProperty(ui->geographicLocation1LatitudeDoubleSpinBox,  "ArchaeoLines.geographicLocation1Latitude");
 	connectDoubleProperty(ui->geographicLocation2LongitudeDoubleSpinBox, "ArchaeoLines.geographicLocation2Longitude");
 	connectDoubleProperty(ui->geographicLocation2LatitudeDoubleSpinBox,  "ArchaeoLines.geographicLocation2Latitude");
-	ui->geographicLocation1LineEdit->setText(al->getLineLabel(ArchaeoLine::GeographicLocation1));
-	ui->geographicLocation2LineEdit->setText(al->getLineLabel(ArchaeoLine::GeographicLocation2));
-	connect(ui->geographicLocation1LineEdit, SIGNAL(textChanged(QString)), al, SLOT(setGeographicLocation1Label(QString)));
-	connect(ui->geographicLocation2LineEdit, SIGNAL(textChanged(QString)), al, SLOT(setGeographicLocation2Label(QString)));
+	connectStringProperty(ui->geographicLocation1LineEdit,               "ArchaeoLines.geographicLocation1Name");
+	connectStringProperty(ui->geographicLocation2LineEdit,               "ArchaeoLines.geographicLocation2Name");
 
 	connectBoolProperty(ui->customAzimuth1CheckBox,        "ArchaeoLines.flagShowCustomAzimuth1");
 	connectBoolProperty(ui->customAzimuth2CheckBox,        "ArchaeoLines.flagShowCustomAzimuth2");
 	connectDoubleProperty(ui->customAzimuth1DoubleSpinBox, "ArchaeoLines.customAzimuth1");
 	connectDoubleProperty(ui->customAzimuth2DoubleSpinBox, "ArchaeoLines.customAzimuth2");
-	ui->customAzimuth1LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomAzimuth1));
-	ui->customAzimuth2LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomAzimuth2));
-	connect(ui->customAzimuth1LineEdit, SIGNAL(textChanged(QString)), al, SLOT(setCustomAzimuth1Label(QString)));
-	connect(ui->customAzimuth2LineEdit, SIGNAL(textChanged(QString)), al, SLOT(setCustomAzimuth2Label(QString)));
+	connectStringProperty(ui->customAzimuth1LineEdit,      "ArchaeoLines.customAzimuth1Label");
+	connectStringProperty(ui->customAzimuth2LineEdit,      "ArchaeoLines.customAzimuth2Label");
+
+	connectBoolProperty(ui->customAltitude1CheckBox,        "ArchaeoLines.flagShowCustomAltitude1");
+	connectBoolProperty(ui->customAltitude2CheckBox,        "ArchaeoLines.flagShowCustomAltitude2");
+	connectDoubleProperty(ui->customAltitude1DoubleSpinBox, "ArchaeoLines.customAltitude1");
+	connectDoubleProperty(ui->customAltitude2DoubleSpinBox, "ArchaeoLines.customAltitude2");
+	connectStringProperty(ui->customAltitude1LineEdit,      "ArchaeoLines.customAltitude1Label");
+	connectStringProperty(ui->customAltitude2LineEdit,      "ArchaeoLines.customAltitude2Label");
 
 	connectBoolProperty(ui->customDeclination1CheckBox,        "ArchaeoLines.flagShowCustomDeclination1");
 	connectBoolProperty(ui->customDeclination2CheckBox,        "ArchaeoLines.flagShowCustomDeclination2");
 	connectDoubleProperty(ui->customDeclination1DoubleSpinBox, "ArchaeoLines.customDeclination1");
 	connectDoubleProperty(ui->customDeclination2DoubleSpinBox, "ArchaeoLines.customDeclination2");
-	ui->customDeclination1LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomDeclination1));
-	ui->customDeclination2LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomDeclination2));
-	connect(ui->customDeclination1LineEdit, SIGNAL(textChanged(QString)), al, SLOT(setCustomDeclination1Label(QString)));
-	connect(ui->customDeclination2LineEdit, SIGNAL(textChanged(QString)), al, SLOT(setCustomDeclination2Label(QString)));
+	connectStringProperty(ui->customDeclination1LineEdit,      "ArchaeoLines.customDeclination1Label");
+	connectStringProperty(ui->customDeclination2LineEdit,      "ArchaeoLines.customDeclination2Label");
 
-	{ // just to allow code folding.
-	equinoxColor         = al->getLineColor(ArchaeoLine::Equinox);
-	solsticeColor        = al->getLineColor(ArchaeoLine::Solstices);
-	crossquarterColor    = al->getLineColor(ArchaeoLine::Crossquarters);
-	majorStandstillColor = al->getLineColor(ArchaeoLine::MajorStandstill);
-	minorStandstillColor = al->getLineColor(ArchaeoLine::MinorStandstill);
-	zenithPassageColor   = al->getLineColor(ArchaeoLine::ZenithPassage);
-	nadirPassageColor    = al->getLineColor(ArchaeoLine::NadirPassage);
-	selectedObjectColor  = al->getLineColor(ArchaeoLine::SelectedObject);
-	currentSunColor      = al->getLineColor(ArchaeoLine::CurrentSun);
-	currentMoonColor     = al->getLineColor(ArchaeoLine::CurrentMoon);
-	currentPlanetColor   = al->getLineColor(ArchaeoLine::CurrentPlanetNone);
-	geographicLocation1Color  = al->getLineColor(ArchaeoLine::GeographicLocation1);
-	geographicLocation2Color  = al->getLineColor(ArchaeoLine::GeographicLocation2);
-	customAzimuth1Color  = al->getLineColor(ArchaeoLine::CustomAzimuth1);
-	customAzimuth2Color  = al->getLineColor(ArchaeoLine::CustomAzimuth2);
-	customDeclination1Color  = al->getLineColor(ArchaeoLine::CustomDeclination1);
-	customDeclination2Color  = al->getLineColor(ArchaeoLine::CustomDeclination2);
-	equinoxColorPixmap=QPixmap(48, 12);
-	equinoxColorPixmap.fill(equinoxColor);
-	ui->equinoxColorToolButton->setIconSize(QSize(48, 12));
-	ui->equinoxColorToolButton->setIcon(QIcon(equinoxColorPixmap));
-	solsticeColorPixmap=QPixmap(48, 12);
-	solsticeColorPixmap.fill(solsticeColor);
-	ui->solsticesColorToolButton->setIconSize(QSize(48, 12));
-	ui->solsticesColorToolButton->setIcon(QIcon(solsticeColorPixmap));
-	crossquarterColorPixmap=QPixmap(48, 12);
-	crossquarterColorPixmap.fill(crossquarterColor);
-	ui->crossquarterColorToolButton->setIconSize(QSize(48, 12));
-	ui->crossquarterColorToolButton->setIcon(QIcon(crossquarterColorPixmap));
-	minorStandstillColorPixmap=QPixmap(48, 12);
-	minorStandstillColorPixmap.fill(minorStandstillColor);
-	ui->minorStandstillColorToolButton->setIconSize(QSize(48, 12));
-	ui->minorStandstillColorToolButton->setIcon(QIcon(minorStandstillColorPixmap));
-	majorStandstillColorPixmap=QPixmap(48, 12);
-	majorStandstillColorPixmap.fill(majorStandstillColor);
-	ui->majorStandstillColorToolButton->setIconSize(QSize(48, 12));
-	ui->majorStandstillColorToolButton->setIcon(QIcon(majorStandstillColorPixmap));
-	zenithPassageColorPixmap=QPixmap(48, 12);
-	zenithPassageColorPixmap.fill(zenithPassageColor);
-	ui->zenithPassageColorToolButton->setIconSize(QSize(48, 12));
-	ui->zenithPassageColorToolButton->setIcon(QIcon(zenithPassageColorPixmap));
-	nadirPassageColorPixmap=QPixmap(48, 12);
-	nadirPassageColorPixmap.fill(nadirPassageColor);
-	ui->nadirPassageColorToolButton->setIconSize(QSize(48, 12));
-	ui->nadirPassageColorToolButton->setIcon(QIcon(nadirPassageColorPixmap));
-	selectedObjectColorPixmap=QPixmap(48, 12);
-	selectedObjectColorPixmap.fill(selectedObjectColor);
-	ui->selectedObjectColorToolButton->setIconSize(QSize(48, 12));
-	ui->selectedObjectColorToolButton->setIcon(QIcon(selectedObjectColorPixmap));
-	currentSunColorPixmap=QPixmap(48, 12);
-	currentSunColorPixmap.fill(currentSunColor);
-	ui->currentSunColorToolButton->setIconSize(QSize(48, 12));
-	ui->currentSunColorToolButton->setIcon(QIcon(currentSunColorPixmap));
-	currentMoonColorPixmap=QPixmap(48, 12);
-	currentMoonColorPixmap.fill(currentMoonColor);
-	ui->currentMoonColorToolButton->setIconSize(QSize(48, 12));
-	ui->currentMoonColorToolButton->setIcon(QIcon(currentMoonColorPixmap));
-	currentPlanetColorPixmap=QPixmap(48, 12);
-	currentPlanetColorPixmap.fill(currentPlanetColor);
-	ui->currentPlanetColorToolButton->setIconSize(QSize(48, 12));
-	ui->currentPlanetColorToolButton->setIcon(QIcon(currentPlanetColorPixmap));
-	geographicLocation1ColorPixmap=QPixmap(48, 12);
-	geographicLocation1ColorPixmap.fill(geographicLocation1Color);
-	ui->geographicLocation1ColorToolButton->setIconSize(QSize(48, 12));
-	ui->geographicLocation1ColorToolButton->setIcon(QIcon(geographicLocation1ColorPixmap));
-	geographicLocation2ColorPixmap=QPixmap(48, 12);
-	geographicLocation2ColorPixmap.fill(geographicLocation2Color);
-	ui->geographicLocation2ColorToolButton->setIconSize(QSize(48, 12));
-	ui->geographicLocation2ColorToolButton->setIcon(QIcon(geographicLocation2ColorPixmap));
-	customAzimuth1ColorPixmap=QPixmap(48, 12);
-	customAzimuth1ColorPixmap.fill(customAzimuth1Color);
-	ui->customAzimuth1ColorToolButton->setIconSize(QSize(48, 12));
-	ui->customAzimuth1ColorToolButton->setIcon(QIcon(customAzimuth1ColorPixmap));
-	customAzimuth2ColorPixmap=QPixmap(48, 12);
-	customAzimuth2ColorPixmap.fill(customAzimuth2Color);
-	ui->customAzimuth2ColorToolButton->setIconSize(QSize(48, 12));
-	ui->customAzimuth2ColorToolButton->setIcon(QIcon(customAzimuth2ColorPixmap));
-	customDeclination1ColorPixmap=QPixmap(48, 12);
-	customDeclination1ColorPixmap.fill(customDeclination1Color);
-	ui->customDeclination1ColorToolButton->setIconSize(QSize(48, 12));
-	ui->customDeclination1ColorToolButton->setIcon(QIcon(customDeclination1ColorPixmap));
-	customDeclination2ColorPixmap=QPixmap(48, 12);
-	customDeclination2ColorPixmap.fill(customDeclination2Color);
-	ui->customDeclination2ColorToolButton->setIconSize(QSize(48, 12));
-	ui->customDeclination2ColorToolButton->setIcon(QIcon(customDeclination2ColorPixmap));
-}
+	ui->equinoxColorToolButton                ->setup("ArchaeoLines.equinoxColor",                 "ArchaeoLines/color_equinox");
+	ui->solsticesColorToolButton              ->setup("ArchaeoLines.solsticesColor",               "ArchaeoLines/color_solstices");
+	ui->crossquarterColorToolButton           ->setup("ArchaeoLines.crossquartersColor",           "ArchaeoLines/color_crossquarters");
+	ui->majorStandstillColorToolButton        ->setup("ArchaeoLines.majorStandstillColor",         "ArchaeoLines/color_major_standstill");
+	ui->minorStandstillColorToolButton        ->setup("ArchaeoLines.minorStandstillColor",         "ArchaeoLines/color_minor_standstill");
+	ui->polarCirclesColorToolButton           ->setup("ArchaeoLines.polarCirclesColor",            "ArchaeoLines/color_polar_circles");
+	ui->zenithPassageColorToolButton          ->setup("ArchaeoLines.zenithPassageColor",           "ArchaeoLines/color_zenith_passage");
+	ui->nadirPassageColorToolButton           ->setup("ArchaeoLines.nadirPassageColor",            "ArchaeoLines/color_nadir_passage");
+	ui->selectedObjectColorToolButton         ->setup("ArchaeoLines.selectedObjectColor",          "ArchaeoLines/color_selected_object");
+	ui->selectedObjectAzimuthColorToolButton  ->setup("ArchaeoLines.selectedObjectAzimuthColor",   "ArchaeoLines/color_selected_object_azimuth");
+	ui->selectedObjectHourAngleColorToolButton->setup("ArchaeoLines.selectedObjectHourAngleColor", "ArchaeoLines/color_selected_object_hour_angle");
+	ui->currentSunColorToolButton             ->setup("ArchaeoLines.currentSunColor",              "ArchaeoLines/color_current_sun");
+	ui->currentMoonColorToolButton            ->setup("ArchaeoLines.currentMoonColor",             "ArchaeoLines/color_current_moon");
+	ui->currentPlanetColorToolButton          ->setup("ArchaeoLines.currentPlanetColor",           "ArchaeoLines/color_current_planet");
+	ui->geographicLocation1ColorToolButton    ->setup("ArchaeoLines.geographicLocation1Color",     "ArchaeoLines/color_geographic_location_1");
+	ui->geographicLocation2ColorToolButton    ->setup("ArchaeoLines.geographicLocation2Color",     "ArchaeoLines/color_geographic_location_2");
+	ui->customAzimuth1ColorToolButton         ->setup("ArchaeoLines.customAzimuth1Color",          "ArchaeoLines/color_custom_azimuth_1");
+	ui->customAzimuth2ColorToolButton         ->setup("ArchaeoLines.customAzimuth2Color",          "ArchaeoLines/color_custom_azimuth_2");
+	ui->customAltitude1ColorToolButton        ->setup("ArchaeoLines.customAltitude1Color",         "ArchaeoLines/color_custom_altitude_1");
+	ui->customAltitude2ColorToolButton        ->setup("ArchaeoLines.customAltitude2Color",         "ArchaeoLines/color_custom_altitude_2");
+	ui->customDeclination1ColorToolButton     ->setup("ArchaeoLines.customDeclination1Color",      "ArchaeoLines/color_custom_declination_1");
+	ui->customDeclination2ColorToolButton     ->setup("ArchaeoLines.customDeclination2Color",      "ArchaeoLines/color_custom_declination_2");
 
-	connect(ui->equinoxColorToolButton,             SIGNAL(released()), this, SLOT(askEquinoxColor()));
-	connect(ui->solsticesColorToolButton,           SIGNAL(released()), this, SLOT(askSolsticeColor()));
-	connect(ui->crossquarterColorToolButton,        SIGNAL(released()), this, SLOT(askCrossquarterColor()));
-	connect(ui->majorStandstillColorToolButton,     SIGNAL(released()), this, SLOT(askMajorStandstillColor()));
-	connect(ui->minorStandstillColorToolButton,     SIGNAL(released()), this, SLOT(askMinorStandstillColor()));
-	connect(ui->zenithPassageColorToolButton,       SIGNAL(released()), this, SLOT(askZenithPassageColor()));
-	connect(ui->nadirPassageColorToolButton,        SIGNAL(released()), this, SLOT(askNadirPassageColor()));
-	connect(ui->selectedObjectColorToolButton,      SIGNAL(released()), this, SLOT(askSelectedObjectColor()));
-	connect(ui->currentSunColorToolButton,          SIGNAL(released()), this, SLOT(askCurrentSunColor()));
-	connect(ui->currentMoonColorToolButton,         SIGNAL(released()), this, SLOT(askCurrentMoonColor()));
-	connect(ui->currentPlanetColorToolButton,       SIGNAL(released()), this, SLOT(askCurrentPlanetColor()));
-	connect(ui->geographicLocation1ColorToolButton, SIGNAL(released()), this, SLOT(askGeographicLocation1Color()));
-	connect(ui->geographicLocation2ColorToolButton, SIGNAL(released()), this, SLOT(askGeographicLocation2Color()));
-	connect(ui->customAzimuth1ColorToolButton,      SIGNAL(released()), this, SLOT(askCustomAzimuth1Color()));
-	connect(ui->customAzimuth2ColorToolButton,      SIGNAL(released()), this, SLOT(askCustomAzimuth2Color()));
-	connect(ui->customDeclination1ColorToolButton,  SIGNAL(released()), this, SLOT(askCustomDeclination1Color()));
-	connect(ui->customDeclination2ColorToolButton,  SIGNAL(released()), this, SLOT(askCustomDeclination2Color()));
+	connect(ui->customAzimuth1PushButton,     &QPushButton::clicked, this, &ArchaeoLinesDialog::assignCustomAzimuth1FromSelection);
+	connect(ui->customAzimuth2PushButton,     &QPushButton::clicked, this, &ArchaeoLinesDialog::assignCustomAzimuth2FromSelection);
+	connect(ui->customAltitude1PushButton,    &QPushButton::clicked, this, &ArchaeoLinesDialog::assignCustomAltitude1FromSelection);
+	connect(ui->customAltitude2PushButton,    &QPushButton::clicked, this, &ArchaeoLinesDialog::assignCustomAltitude2FromSelection);
+	connect(ui->customDeclination1PushButton, &QPushButton::clicked, this, &ArchaeoLinesDialog::assignCustomDeclination1FromSelection);
+	connect(ui->customDeclination2PushButton, &QPushButton::clicked, this, &ArchaeoLinesDialog::assignCustomDeclination2FromSelection);
 
-	connect(ui->restoreDefaultsButton, SIGNAL(clicked()), this, SLOT(resetArchaeoLinesSettings()));
+	connect(ui->restoreDefaultsButton,   &QPushButton::clicked, this, &ArchaeoLinesDialog::resetArchaeoLinesSettings);
+	connect(ui->restoreDefaultsButtonCL, &QPushButton::clicked, this, &ArchaeoLinesDialog::resetArchaeoLinesSettings);
 
-	// We must apparently warn about a potential problem, but only on Windows in OpenGL mode. (QTBUG-35302?)
-	#ifndef Q_OS_WIN
-	ui->switchToWindowedModeLabel->hide();
-	#else
-	// don't call GL functions in GUI code please
-	if (StelMainView::getInstance().getGLInformation().renderer.startsWith("ANGLE", Qt::CaseSensitive))
-		ui->switchToWindowedModeLabel->hide();
-	#endif
 	setAboutHtml();
 }
 
-void ArchaeoLinesDialog::setCurrentPlanetFromGUI(int index)
-{
-	Q_ASSERT(al);
-	al->showCurrentPlanet((ArchaeoLine::Line) (ArchaeoLine::CurrentPlanetNone+index));
-}
-
-void ArchaeoLinesDialog::setCurrentPlanetFromApp()
-{
-	Q_ASSERT(al);
-	ui->currentPlanetComboBox->setCurrentIndex(al->whichCurrentPlanetDisplayed()-ArchaeoLine::CurrentPlanetNone);
-}
-
-
 void ArchaeoLinesDialog::setAboutHtml(void)
 {
+	// Regexp to replace {text} with an HTML link.
+	static const QRegularExpression a_rx("[{]([^{]*)[}]");
+
 	QString html = "<html><head></head><body>";
-	html += "<h2>" + q_("ArchaeoLines Plug-in") + "</h2><table width=\"90%\">";
-	html += "<tr width=\"30%\"><td><strong>" + q_("Version") + ":</strong></td><td>" + ARCHAEOLINES_VERSION + "</td></tr>";
+	html += "<h2>" + q_("ArchaeoLines Plug-in") + "</h2><table class='layout' width=\"90%\">";
+	html += "<tr width=\"30%\"><td><strong>" + q_("Version") + ":</strong></td><td>" + PACKAGE_VERSION + "</td></tr>";
+	html += "<tr><td><strong>" + q_("License") + ":</strong></td><td>" + ARCHAEOLINES_PLUGIN_LICENSE + "</td></tr>";
 	html += "<tr><td><strong>" + q_("Author") + ":</strong></td><td>Georg Zotti</td></tr>";
 	//html += "<tr><td><strong>" + q_("Contributors") + ":</strong></td><td> List with br separators </td></tr>";
 	html += "</table>";
@@ -256,9 +222,12 @@ void ArchaeoLinesDialog::setAboutHtml(void)
 	html += "<li>" + q_("Declinations of the crossquarter days (days right between solstices and equinoxes)") + "</li>";
 	html += "<li>" + q_("Declinations of the Major Lunar Standstills") + "</li>";
 	html += "<li>" + q_("Declinations of the Minor Lunar Standstills") + "</li>";
+	html += "<li>" + q_("Declination of the Polar circles") + "</li>";
 	html += "<li>" + q_("Declination of the Zenith passage") + "</li>";
 	html += "<li>" + q_("Declination of the Nadir passage") + "</li>";
 	html += "<li>" + q_("Declination of the currently selected object") + "</li>";
+	html += "<li>" + q_("Azimuth of the currently selected object") + "</li>";
+	html += "<li>" + q_("Hour Angle of the currently selected object") + "</li>";
 	html += "<li>" + q_("Current declination of the sun") + "</li>";
 	html += "<li>" + q_("Current declination of the moon") + "</li>";
 	html += "<li>" + q_("Current declination of a naked-eye planet") + "</li></ul>";
@@ -267,25 +236,26 @@ void ArchaeoLinesDialog::setAboutHtml(void)
 			   "Note that declination of the moon at the major standstill can exceed the "
 			   "indicated limits if it is high in the sky due to parallax effects.") + "</p>";	
 	html += "<p>" + q_("Some religions, most notably Islam, adhere to a practice of observing a prayer direction towards a particular location. "
-			   "Azimuth lines for two locations can be shown. Default locations are Mecca (Kaaba) and Jerusalem. "
+			   "Azimuth lines for two locations can be shown. Default locations are Mecca (Kaaba) and Jerusalem, "
+			   "but you can select locations from Stellarium's locations list or enter arbitrary locations. "
 			   "The directions are computed based on spherical trigonometry on a spherical Earth.") + "</p>";
-	html += "<p>" + q_("In addition, up to two vertical lines with arbitrary azimuth and declination lines with custom label can be shown.") + "</p>";
+	html += "<p>" + q_("In addition, up to two lines each with arbitrary azimuth, altitude and declination lines with custom label can be shown.") + "</p>";
 
-	html += "<h3>" + q_("Links") + "</h3>";
-	html += "<p>" + QString(q_("Support is provided via the Launchpad website.  Be sure to put \"%1\" in the subject when posting.")).arg("ArchaeoLines plugin") + "</p>";
-	html += "<p><ul>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + QString(q_("If you have a question, you can %1get an answer here%2").arg("<a href=\"https://answers.launchpad.net/stellarium\">")).arg("</a>") + "</li>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + QString(q_("Bug reports can be made %1here%2.")).arg("<a href=\"https://bugs.launchpad.net/stellarium\">").arg("</a>") + "</li>";
-	// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	html += "<li>" + q_("If you would like to make a feature request, you can create a bug report, and set the severity to \"wishlist\".") + "</li>";
-	//// TRANSLATORS: The numbers contain the opening and closing tag of an HTML link
-	//html += "<li>" + q_("If you want to read full information about this plugin and its history, you can %1get info here%2.").arg("<a href=\"http://stellarium.org/wiki/index.php/ArchaeoLines_plugin\">").arg("</a>") + "</li>";
-	html += "</ul></p></body></html>";
+	html += "<h3>" + q_("Publications") + "</h3>";
+	html += "<p>"  + q_("If you use this plugin in your publications, please cite:") + "</p>";
+	html += "<ul>";
+	html += "<li>" + QString("{Georg Zotti: Open Source Virtual Archaeoastronomy}. Mediterranean Archaeology and Archaeometry, Vol. 16, No 4 (2016), pp. 17-24.")
+			.toHtmlEscaped().replace(a_rx, "<a href=\"https://www.maajournal.com/index.php/maa/article/view/596\">\\1</a>") + "</li>";
+	html += "<li>" + QString("{Georg Zotti, Susanne M. Hoffmann, Alexander Wolf, Fabien Chéreau, Guillaume Chéreau: The simulated sky: Stellarium for cultural astronomy research.} Journal for Skyscape Archaeology, 6.2, 2021, pp. 221-258.")
+			     .toHtmlEscaped().replace(a_rx, "<a href=\"https://doi.org/10.1558/jsa.17822\">\\1</a>") + "</li>";
+	html += "</ul>";
+
+	html += StelApp::getInstance().getModuleMgr().getStandardSupportLinksInfo("ArchaeoLines plugin");
+
+	html += "</body></html>";
 
 	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
-	if(gui!=Q_NULLPTR)
+	if(gui!=nullptr)
 	{
 		QString htmlStyleSheet(gui->getStelStyle().htmlStyleSheet);
 		ui->aboutTextBrowser->document()->setDefaultStyleSheet(htmlStyleSheet);
@@ -297,255 +267,138 @@ void ArchaeoLinesDialog::setAboutHtml(void)
 
 void ArchaeoLinesDialog::resetArchaeoLinesSettings()
 {
-	al->restoreDefaultSettings();
-	equinoxColor         = al->getLineColor(ArchaeoLine::Equinox);
-	solsticeColor        = al->getLineColor(ArchaeoLine::Solstices);
-	crossquarterColor    = al->getLineColor(ArchaeoLine::Crossquarters);
-	majorStandstillColor = al->getLineColor(ArchaeoLine::MajorStandstill);
-	minorStandstillColor = al->getLineColor(ArchaeoLine::MinorStandstill);
-	zenithPassageColor   = al->getLineColor(ArchaeoLine::ZenithPassage);
-	nadirPassageColor    = al->getLineColor(ArchaeoLine::NadirPassage);
-	selectedObjectColor  = al->getLineColor(ArchaeoLine::SelectedObject);
-	currentSunColor      = al->getLineColor(ArchaeoLine::CurrentSun);
-	currentMoonColor     = al->getLineColor(ArchaeoLine::CurrentMoon);
-	currentPlanetColor   = al->getLineColor(ArchaeoLine::CurrentPlanetNone);
-	geographicLocation1Color  = al->getLineColor(ArchaeoLine::GeographicLocation1);
-	geographicLocation2Color  = al->getLineColor(ArchaeoLine::GeographicLocation2);
-	customAzimuth1Color  = al->getLineColor(ArchaeoLine::CustomAzimuth1);
-	customAzimuth2Color  = al->getLineColor(ArchaeoLine::CustomAzimuth2);
-	customDeclination1Color  = al->getLineColor(ArchaeoLine::CustomDeclination1);
-	customDeclination2Color  = al->getLineColor(ArchaeoLine::CustomDeclination2);
-	equinoxColorPixmap.fill(equinoxColor);
-	ui->equinoxColorToolButton->setIcon(QIcon(equinoxColorPixmap));
-	solsticeColorPixmap.fill(solsticeColor);
-	ui->solsticesColorToolButton->setIcon(QIcon(solsticeColorPixmap));
-	crossquarterColorPixmap.fill(crossquarterColor);
-	ui->crossquarterColorToolButton->setIcon(QIcon(crossquarterColorPixmap));
-	minorStandstillColorPixmap.fill(minorStandstillColor);
-	ui->minorStandstillColorToolButton->setIcon(QIcon(minorStandstillColorPixmap));
-	majorStandstillColorPixmap.fill(majorStandstillColor);
-	ui->majorStandstillColorToolButton->setIcon(QIcon(majorStandstillColorPixmap));
-	zenithPassageColorPixmap.fill(zenithPassageColor);
-	ui->zenithPassageColorToolButton->setIcon(QIcon(zenithPassageColorPixmap));
-	nadirPassageColorPixmap.fill(nadirPassageColor);
-	ui->nadirPassageColorToolButton->setIcon(QIcon(nadirPassageColorPixmap));
-	selectedObjectColorPixmap.fill(selectedObjectColor);
-	ui->selectedObjectColorToolButton->setIcon(QIcon(selectedObjectColorPixmap));
-	currentSunColorPixmap.fill(currentSunColor);
-	ui->currentSunColorToolButton->setIcon(QIcon(currentSunColorPixmap));
-	currentMoonColorPixmap.fill(currentMoonColor);
-	ui->currentMoonColorToolButton->setIcon(QIcon(currentMoonColorPixmap));
-	currentPlanetColorPixmap.fill(currentPlanetColor);
-	ui->currentPlanetColorToolButton->setIcon(QIcon(currentPlanetColorPixmap));
-	geographicLocation1ColorPixmap.fill(geographicLocation1Color);
-	ui->geographicLocation1ColorToolButton->setIcon(QIcon(geographicLocation1ColorPixmap));
-	geographicLocation2ColorPixmap.fill(geographicLocation2Color);
-	ui->geographicLocation2ColorToolButton->setIcon(QIcon(geographicLocation2ColorPixmap));
-	customAzimuth1ColorPixmap.fill(customAzimuth1Color);
-	ui->customAzimuth1ColorToolButton->setIcon(QIcon(customAzimuth1ColorPixmap));
-	customAzimuth2ColorPixmap.fill(customAzimuth2Color);
-	ui->customAzimuth2ColorToolButton->setIcon(QIcon(customAzimuth2ColorPixmap));
-	customDeclination1ColorPixmap.fill(customDeclination1Color);
-	ui->customDeclination1ColorToolButton->setIcon(QIcon(customDeclination1ColorPixmap));
-	customDeclination2ColorPixmap.fill(customDeclination2Color);
-	ui->customDeclination2ColorToolButton->setIcon(QIcon(customDeclination2ColorPixmap));
-
-	ui->geographicLocation1LineEdit->setText(al->getLineLabel(ArchaeoLine::GeographicLocation1));
-	ui->geographicLocation2LineEdit->setText(al->getLineLabel(ArchaeoLine::GeographicLocation2));
-	ui->customAzimuth1LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomAzimuth1));
-	ui->customAzimuth2LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomAzimuth2));
-	ui->customDeclination1LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomDeclination1));
-	ui->customDeclination2LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomDeclination2));
+	if (askConfirmation())
+	{
+		qDebug() << "[ArchaeoLines] restore defaults...";
+		al->restoreDefaultSettings();
+		ui->geographicLocation1LineEdit->setText(al->getLineLabel(ArchaeoLine::GeographicLocation1));
+		ui->geographicLocation2LineEdit->setText(al->getLineLabel(ArchaeoLine::GeographicLocation2));
+		ui->customAzimuth1LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomAzimuth1));
+		ui->customAzimuth2LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomAzimuth2));
+		ui->customAltitude1LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomAltitude1));
+		ui->customAltitude2LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomAltitude2));
+		ui->customDeclination1LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomDeclination1));
+		ui->customDeclination2LineEdit->setText(al->getLineLabel(ArchaeoLine::CustomDeclination2));
+	}
+	else
+		qDebug() << "[ArchaeoLines] restore defaults is canceled...";
 }
 
-// These are called by the respective buttons.
-void ArchaeoLinesDialog::askEquinoxColor()
+void ArchaeoLinesDialog::setDisplayFormatForSpins(bool flagDecimalDegrees)
 {
-	QColor c=QColorDialog::getColor(equinoxColor, Q_NULLPTR, q_("Select color for equinox line"));
-	if (c.isValid())
+	int places = 2;
+	AngleSpinBox::DisplayFormat format = AngleSpinBox::DMSSymbols;
+	if (flagDecimalDegrees)
 	{
-		equinoxColor=c;
-		al->setLineColor(ArchaeoLine::Equinox, c);
-		equinoxColorPixmap.fill(c);
-		ui->equinoxColorToolButton->setIcon(QIcon(equinoxColorPixmap));
+		places = 6;
+		format = AngleSpinBox::DecimalDeg;
+	}
+	const QList<AngleSpinBox *> list={ui->geographicLocation1LatitudeDoubleSpinBox,  ui->geographicLocation2LatitudeDoubleSpinBox,
+					  ui->geographicLocation1LongitudeDoubleSpinBox, ui->geographicLocation2LongitudeDoubleSpinBox,
+					  ui->customAzimuth1DoubleSpinBox,               ui->customAzimuth2DoubleSpinBox,
+					  ui->customAltitude1DoubleSpinBox,              ui->customAltitude2DoubleSpinBox,
+					  ui->customDeclination1DoubleSpinBox,           ui->customDeclination2DoubleSpinBox};
+	QList<AngleSpinBox *>::const_iterator i;
+	for (i=list.constBegin(); i!=list.constEnd(); ++i)
+	{
+		(*i)->setDecimals(places);
+		(*i)->setDisplayFormat(format);
 	}
 }
-void ArchaeoLinesDialog::askSolsticeColor()
+
+void ArchaeoLinesDialog::assignCustomAzimuth1FromSelection()
 {
-	QColor c=QColorDialog::getColor(solsticeColor, Q_NULLPTR, q_("Select color for solstice lines"));
-	if (c.isValid())
-	{
-		solsticeColor=c;
-		al->setLineColor(ArchaeoLine::Solstices, c);
-		solsticeColorPixmap.fill(c);
-		ui->solsticesColorToolButton->setIcon(QIcon(solsticeColorPixmap));
-	}
+	StelObjectMgr *mgr=GETSTELMODULE(StelObjectMgr);
+	if (!mgr->getWasSelected())
+		return;
+
+	StelCore *core=StelApp::getInstance().getCore();
+	StelObjectP sel=mgr->getSelectedObject().at(0);
+	Vec3d altAz=sel->getAltAzPosAuto(core);
+	double az, alt;
+	StelUtils::rectToSphe(&az, &alt, altAz);
+	az=M_PI-az;
+	al->setCustomAzimuth1(az*M_180_PI);
+	al->setCustomAzimuth1Label(sel->getNameI18n());
+	al->showCustomAzimuth1(true);
 }
-void ArchaeoLinesDialog::askCrossquarterColor()
+void ArchaeoLinesDialog::assignCustomAzimuth2FromSelection()
 {
-	QColor c=QColorDialog::getColor(crossquarterColor, Q_NULLPTR, q_("Select color for crossquarter lines"));
-	if (c.isValid())
-	{
-		crossquarterColor=c;
-		al->setLineColor(ArchaeoLine::Crossquarters, c);
-		crossquarterColorPixmap.fill(c);
-		ui->crossquarterColorToolButton->setIcon(QIcon(crossquarterColorPixmap));
-	}
+	StelObjectMgr *mgr=GETSTELMODULE(StelObjectMgr);
+	if (!mgr->getWasSelected())
+		return;
+
+	StelCore *core=StelApp::getInstance().getCore();
+	StelObjectP sel=mgr->getSelectedObject().at(0);
+	Vec3d altAz=sel->getAltAzPosAuto(core);
+	double az, alt;
+	StelUtils::rectToSphe(&az, &alt, altAz);
+	az=M_PI-az;
+	al->setCustomAzimuth2(az*M_180_PI);
+	al->setCustomAzimuth2Label(sel->getNameI18n());
+	al->showCustomAzimuth2(true);
 }
-void ArchaeoLinesDialog::askMajorStandstillColor()
+void ArchaeoLinesDialog::assignCustomAltitude1FromSelection()
 {
-	QColor c=QColorDialog::getColor(majorStandstillColor, Q_NULLPTR, q_("Select color for major standstill lines"));
-	if (c.isValid())
-	{
-		majorStandstillColor=c;
-		al->setLineColor(ArchaeoLine::MajorStandstill, c);
-		majorStandstillColorPixmap.fill(c);
-		ui->majorStandstillColorToolButton->setIcon(QIcon(majorStandstillColorPixmap));
-	}
+	StelObjectMgr *mgr=GETSTELMODULE(StelObjectMgr);
+	if (!mgr->getWasSelected())
+		return;
+
+	StelCore *core=StelApp::getInstance().getCore();
+	StelObjectP sel=mgr->getSelectedObject().at(0);
+	Vec3d altAz=sel->getAltAzPosAuto(core);
+	double az, alt;
+	StelUtils::rectToSphe(&az, &alt, altAz);
+	al->setCustomAltitude1(alt*M_180_PI);
+	al->setCustomAltitude1Label(sel->getNameI18n());
+	al->showCustomAltitude1(true);
 }
-void ArchaeoLinesDialog::askMinorStandstillColor()
+void ArchaeoLinesDialog::assignCustomAltitude2FromSelection()
 {
-	QColor c=QColorDialog::getColor(minorStandstillColor, Q_NULLPTR, q_("Select color for minor standstill lines"));
-	if (c.isValid())
-	{
-		minorStandstillColor=c;
-		al->setLineColor(ArchaeoLine::MinorStandstill, c);
-		minorStandstillColorPixmap.fill(c);
-		ui->minorStandstillColorToolButton->setIcon(QIcon(minorStandstillColorPixmap));
-	}
+	StelObjectMgr *mgr=GETSTELMODULE(StelObjectMgr);
+	if (!mgr->getWasSelected())
+		return;
+
+	StelCore *core=StelApp::getInstance().getCore();
+	StelObjectP sel=mgr->getSelectedObject().at(0);
+	Vec3d altAz=sel->getAltAzPosAuto(core);
+	double az, alt;
+	StelUtils::rectToSphe(&az, &alt, altAz);
+	al->setCustomAltitude2(alt*M_180_PI);
+	al->setCustomAltitude2Label(sel->getNameI18n());
+	al->showCustomAltitude2(true);
 }
-void ArchaeoLinesDialog::askZenithPassageColor()
+void ArchaeoLinesDialog::assignCustomDeclination1FromSelection()
 {
-	QColor c=QColorDialog::getColor(zenithPassageColor, Q_NULLPTR, q_("Select color for zenith passage line"));
-	if (c.isValid())
-	{
-		zenithPassageColor=c;
-		al->setLineColor(ArchaeoLine::ZenithPassage, c);
-		zenithPassageColorPixmap.fill(c);
-		ui->zenithPassageColorToolButton->setIcon(QIcon(zenithPassageColorPixmap));
-	}
+	StelObjectMgr *mgr=GETSTELMODULE(StelObjectMgr);
+	if (!mgr->getWasSelected())
+		return;
+
+	StelCore *core=StelApp::getInstance().getCore();
+	StelObjectP sel=mgr->getSelectedObject().at(0);
+	Vec3d eq=sel->getEquinoxEquatorialPos(core);
+	double ra, dec;
+	StelUtils::rectToSphe(&ra, &dec, eq);
+	al->setCustomDeclination1(dec*M_180_PI);
+	al->setCustomDeclination1Label(sel->getNameI18n());
+	al->showCustomDeclination1(true);
 }
-void ArchaeoLinesDialog::askNadirPassageColor()
+void ArchaeoLinesDialog::assignCustomDeclination2FromSelection()
 {
-	QColor c=QColorDialog::getColor(nadirPassageColor, Q_NULLPTR, q_("Select color for nadir passage line"));
-	if (c.isValid())
-	{
-		nadirPassageColor=c;
-		al->setLineColor(ArchaeoLine::NadirPassage, c);
-		nadirPassageColorPixmap.fill(c);
-		ui->nadirPassageColorToolButton->setIcon(QIcon(nadirPassageColorPixmap));
-	}
+	StelObjectMgr *mgr=GETSTELMODULE(StelObjectMgr);
+	if (!mgr->getWasSelected())
+		return;
+
+	StelCore *core=StelApp::getInstance().getCore();
+	StelObjectP sel=mgr->getSelectedObject().at(0);
+	Vec3d eq=sel->getEquinoxEquatorialPos(core);
+	double ra, dec;
+	StelUtils::rectToSphe(&ra, &dec, eq);
+	al->setCustomDeclination2(dec*M_180_PI);
+	al->setCustomDeclination2Label(sel->getNameI18n());
+	al->showCustomDeclination2(true);
 }
-void ArchaeoLinesDialog::askSelectedObjectColor()
-{
-	QColor c=QColorDialog::getColor(selectedObjectColor, Q_NULLPTR, q_("Select color for selected object line"));
-	if (c.isValid())
-	{
-		selectedObjectColor=c;
-		al->setLineColor(ArchaeoLine::SelectedObject, c);
-		selectedObjectColorPixmap.fill(c);
-		ui->selectedObjectColorToolButton->setIcon(QIcon(selectedObjectColorPixmap));
-	}
-}
-void ArchaeoLinesDialog::askCurrentSunColor()
-{
-	QColor c=QColorDialog::getColor(currentSunColor, Q_NULLPTR, q_("Select color for current sun line"));
-	if (c.isValid())
-	{
-		currentSunColor=c;
-		al->setLineColor(ArchaeoLine::CurrentSun, c);
-		currentSunColorPixmap.fill(c);
-		ui->currentSunColorToolButton->setIcon(QIcon(currentSunColorPixmap));
-	}
-}
-void ArchaeoLinesDialog::askCurrentMoonColor()
-{
-	QColor c=QColorDialog::getColor(currentMoonColor, Q_NULLPTR, q_("Select color for current moon line"));
-	if (c.isValid())
-	{
-		currentMoonColor=c;
-		al->setLineColor(ArchaeoLine::CurrentMoon, c);
-		currentMoonColorPixmap.fill(c);
-		ui->currentMoonColorToolButton->setIcon(QIcon(currentMoonColorPixmap));
-	}
-}
-void ArchaeoLinesDialog::askCurrentPlanetColor()
-{
-	QColor c=QColorDialog::getColor(currentPlanetColor, Q_NULLPTR, q_("Select color for current planet line"));
-	if (c.isValid())
-	{
-		currentPlanetColor=c;
-		al->setLineColor(ArchaeoLine::CurrentPlanetNone, c);
-		currentPlanetColorPixmap.fill(c);
-		ui->currentPlanetColorToolButton->setIcon(QIcon(currentPlanetColorPixmap));
-	}
-}
-void ArchaeoLinesDialog::askGeographicLocation1Color()
-{
-	QColor c=QColorDialog::getColor(geographicLocation1Color, Q_NULLPTR, q_("Select color for Geographic Location 1 line"));
-	if (c.isValid())
-	{
-		geographicLocation1Color=c;
-		al->setLineColor(ArchaeoLine::GeographicLocation1, c);
-		geographicLocation1ColorPixmap.fill(c);
-		ui->geographicLocation1ColorToolButton->setIcon(QIcon(geographicLocation1ColorPixmap));
-	}
-}
-void ArchaeoLinesDialog::askGeographicLocation2Color()
-{
-	QColor c=QColorDialog::getColor(geographicLocation2Color, Q_NULLPTR, q_("Select color for Geographic Location 2 line"));
-	if (c.isValid())
-	{
-		geographicLocation2Color=c;
-		al->setLineColor(ArchaeoLine::GeographicLocation2, c);
-		geographicLocation2ColorPixmap.fill(c);
-		ui->geographicLocation2ColorToolButton->setIcon(QIcon(geographicLocation2ColorPixmap));
-	}
-}
-void ArchaeoLinesDialog::askCustomAzimuth1Color()
-{
-	QColor c=QColorDialog::getColor(customAzimuth1Color, Q_NULLPTR, q_("Select color for Custom Azimuth 1 line"));
-	if (c.isValid())
-	{
-		customAzimuth1Color=c;
-		al->setLineColor(ArchaeoLine::CustomAzimuth1, c);
-		customAzimuth1ColorPixmap.fill(c);
-		ui->customAzimuth1ColorToolButton->setIcon(QIcon(customAzimuth1ColorPixmap));
-	}
-}
-void ArchaeoLinesDialog::askCustomAzimuth2Color()
-{
-	QColor c=QColorDialog::getColor(customAzimuth2Color, Q_NULLPTR, q_("Select color for Custom Azimuth 2 line"));
-	if (c.isValid())
-	{
-		customAzimuth2Color=c;
-		al->setLineColor(ArchaeoLine::CustomAzimuth2, c);
-		customAzimuth2ColorPixmap.fill(c);
-		ui->customAzimuth2ColorToolButton->setIcon(QIcon(customAzimuth2ColorPixmap));
-	}
-}
-void ArchaeoLinesDialog::askCustomDeclination1Color()
-{
-	QColor c=QColorDialog::getColor(customDeclination1Color, Q_NULLPTR, q_("Select color for Custom Declination 1 line"));
-	if (c.isValid())
-	{
-		customDeclination1Color=c;
-		al->setLineColor(ArchaeoLine::CustomDeclination1, c);
-		customDeclination1ColorPixmap.fill(c);
-		ui->customDeclination1ColorToolButton->setIcon(QIcon(customDeclination1ColorPixmap));
-	}
-}
-void ArchaeoLinesDialog::askCustomDeclination2Color()
-{
-	QColor c=QColorDialog::getColor(customDeclination2Color, Q_NULLPTR, q_("Select color for Custom Declination 2 line"));
-	if (c.isValid())
-	{
-		customDeclination2Color=c;
-		al->setLineColor(ArchaeoLine::CustomDeclination2, c);
-		customDeclination2ColorPixmap.fill(c);
-		ui->customDeclination2ColorToolButton->setIcon(QIcon(customDeclination2ColorPixmap));
-	}
-}
+
 
 // Notes/Observations by GZ in 2015-04 with Qt5.4.0/MinGW on Windows7SP1.
 // (1) There are issues in calling the QColorPanel that seem to be related to QTBUG-35302,

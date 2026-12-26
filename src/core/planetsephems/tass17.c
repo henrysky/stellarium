@@ -7,7 +7,7 @@ ftp://ftp.imcce.fr/pub/ephem/satel/tass17
 I (Johannes Gajdosik) have just taken the Fortran code and data
 obtained from above and rearranged it into this piece of software.
 
-I can neigther allow nor forbid the usage of the TASS 1.7 theory.
+I can neither allow nor forbid the usage of the TASS 1.7 theory.
 The copyright notice below covers not the work of Alain VIENNE and Luc DURIEZ
 but just my work, that is the compilation of the TASS 1.7 theory
 into the software supplied in this file.
@@ -2909,8 +2909,8 @@ static const struct Tass17MultiTerm HYPERION_3[1] = {
   {{ 0, 0, 0, 0, 0, 0, 0, 0}, 58,HYPERION_3_0},
 };
 
-const int nr_of_tass17bodies = 8;
-const struct Tass17Body tass17bodies[8] = {
+//static const int nr_of_tass17bodies = 8;
+static const struct Tass17Body tass17bodies[8] = {
   { "MIMAS",
     8.457558957423141e-08,
     6.667061728781588e+00,
@@ -3057,7 +3057,7 @@ static void CalcLon(double t,double lon[7])
 	}
 }
 
-static void CalcTass17Elem(double t,const double lon[7],int body,double elem[6])
+static void CalcTass17Elem(const double t, const double lon[7],const int body, double elem[6])
 {
 	const struct Tass17MultiTerm *tmt_begin,*tmt;
 	int i;
@@ -3143,55 +3143,62 @@ const double TASS17toJ2000[9] = {
 */
 
 #define TASS17_DIM (8*6)
-static double t_0 = -1e100;
-static double t_1 = -1e100;
-static double t_2 = -1e100;
-static double tass17_elem_0[TASS17_DIM];
-static double tass17_elem_1[TASS17_DIM];
-static double tass17_elem_2[TASS17_DIM];
+static double t_0[TASS17_NMOONS] = {-1e100, -1e100, -1e100, -1e100, -1e100, -1e100, -1e100, -1e100};
+static double t_1[TASS17_NMOONS] = {-1e100, -1e100, -1e100, -1e100, -1e100, -1e100, -1e100, -1e100};
+static double t_2[TASS17_NMOONS] = {-1e100, -1e100, -1e100, -1e100, -1e100, -1e100, -1e100, -1e100};
+static double tass17_elem_0[TASS17_NMOONS][TASS17_DIM];
+static double tass17_elem_1[TASS17_NMOONS][TASS17_DIM];
+static double tass17_elem_2[TASS17_NMOONS][TASS17_DIM];
 /* 1 day: */
 #define DELTA_T 1.0
 
-static double tass17_jd0 = -1e100;
-static double tass17_elem[TASS17_DIM];
+static double tass17_jd0[TASS17_NMOONS] = {-1e100, -1e100, -1e100, -1e100, -1e100, -1e100, -1e100, -1e100};
+static double tass17_elem[TASS17_NMOONS][TASS17_DIM];
 
-void CalcAllTass17Elem(const double t,double elem[TASS17_DIM])
+void CalcAllTass17Elem(const double t,double elem[TASS17_DIM], void *user)
 {
-	int body;
 	double lon[8];
 	CalcLon(t,lon);
-	for (body=0;body<=7;body++) CalcTass17Elem(t,lon,body,elem+(body*6));
+	for (int body=0;body<=7;body++) CalcTass17Elem(t,lon,body,elem+(body*6));
 }
 
-void GetTass17Coor(double jd,int body,double *xyz)
+void GetTass17Coor(double jd,int body,double *xyz, double *xyzdot)
 {
-	GetTass17OsculatingCoor(jd,jd,body,xyz);
+	double xyz6[6];
+	GetTass17OsculatingCoor(jd,jd,body,xyz6);
+	xyz[0]   =xyz6[0]; xyz[1]   =xyz6[1]; xyz[2]   =xyz6[2];
+	xyzdot[0]=xyz6[3]; xyzdot[1]=xyz6[4]; xyzdot[2]=xyz6[5];
 }
 
 void GetTass17OsculatingCoor(const double jd0,const double jd, const int body,double *xyz)
 {
-	double x[3];
-	if (jd0 != tass17_jd0)
+	double x[6];
+	if (jd0 != tass17_jd0[body])
 	{
 		const double t0 = jd0 - 2444240.0;
-		tass17_jd0 = jd0;
-		CalcInterpolatedElements(t0,tass17_elem,
+		tass17_jd0[body] = jd0;
+		CalcInterpolatedElements(t0,tass17_elem[body],
 					 TASS17_DIM,
 					 &CalcAllTass17Elem,DELTA_T,
-					 &t_0,tass17_elem_0,
-					 &t_1,tass17_elem_1,
-					 &t_2,tass17_elem_2);
+					 &t_0[body],tass17_elem_0[body],
+					 &t_1[body],tass17_elem_1[body],
+					 &t_2[body],tass17_elem_2[body],
+					 0);
 		/*
 		printf("GetTass17Coor(%d): %f %f  %f %f  %f %f\n",
 			body,
-			tass17_elem[body*6+0],tass17_elem[body*6+1],tass17_elem[body*6+2],
-			tass17_elem[body*6+3],tass17_elem[body*6+4],tass17_elem[body*6+5]);
+			tass17_elem[body][body*6+0],tass17_elem[body][body*6+1],tass17_elem[body][body*6+2],
+			tass17_elem[body][body*6+3],tass17_elem[body][body*6+4],tass17_elem[body][body*6+5]);
 		*/
 	}
-	EllipticToRectangularN(tass17bodies[body].mu,tass17_elem+(body*6),jd-jd0,x);
+	EllipticToRectangularN(tass17bodies[body].mu,tass17_elem[body]+(body*6),jd-jd0,x);
 	xyz[0] = TASS17toVSOP87[0]*x[0]+TASS17toVSOP87[1]*x[1]+TASS17toVSOP87[2]*x[2];
 	xyz[1] = TASS17toVSOP87[3]*x[0]+TASS17toVSOP87[4]*x[1]+TASS17toVSOP87[5]*x[2];
 	xyz[2] = TASS17toVSOP87[6]*x[0]+TASS17toVSOP87[7]*x[1]+TASS17toVSOP87[8]*x[2];
+	// GZ Updated to a 6-vector including speed...
+	xyz[3] = TASS17toVSOP87[0]*x[3]+TASS17toVSOP87[1]*x[4]+TASS17toVSOP87[2]*x[5];
+	xyz[4] = TASS17toVSOP87[3]*x[3]+TASS17toVSOP87[4]*x[4]+TASS17toVSOP87[5]*x[5];
+	xyz[5] = TASS17toVSOP87[6]*x[3]+TASS17toVSOP87[7]*x[4]+TASS17toVSOP87[8]*x[5];
 }
 
 

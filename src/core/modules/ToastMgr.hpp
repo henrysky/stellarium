@@ -14,11 +14,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _TOASTMGR_HPP_
-#define _TOASTMGR_HPP_
+#ifndef TOASTMGR_HPP
+#define TOASTMGR_HPP
 
 #include "StelModule.hpp"
 
@@ -26,22 +26,22 @@ class ToastMgr : public StelModule
 {
 	Q_OBJECT
 	Q_PROPERTY(bool surveyDisplayed
-			READ getFlagSurveyShow
-			WRITE setFlagSurveyShow
+			READ getFlagShow
+			WRITE setFlagShow
 			NOTIFY surveyDisplayedChanged)
 public:
 	ToastMgr();
-	virtual ~ToastMgr();
-	virtual void init() Q_DECL_OVERRIDE;
-	virtual void deinit() Q_DECL_OVERRIDE;
-	virtual void update(double deltaTime) Q_DECL_OVERRIDE;
-	virtual void draw(StelCore* core) Q_DECL_OVERRIDE;
+	~ToastMgr() override;
+	void init() override;
+	void deinit() override;
+	void update(double deltaTime) override;
+	void draw(StelCore* core) override;
 	//! Used to determine the order in which the various modules are drawn. MilkyWay=1, we use 7 for actionDraw, else 0.
-	virtual double getCallOrder(StelModuleActionName actionName) const Q_DECL_OVERRIDE;
+	double getCallOrder(StelModuleActionName actionName) const override;
 
 public slots:
-	void setFlagSurveyShow(bool displayed);
-	bool getFlagSurveyShow(void) const;
+	void setFlagShow(bool displayed);
+	bool getFlagShow(void) const;
 
 signals:
 	void surveyDisplayedChanged(const bool displayed) const;
@@ -51,4 +51,4 @@ private:
 	class LinearFader* fader;
 };
 
-#endif // _TOASTMGR_HPP_
+#endif // TOASTMGR_HPP

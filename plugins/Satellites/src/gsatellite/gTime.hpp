@@ -30,8 +30,8 @@
 
 /////////////////////////////////////////////////////////////////////////////
 // gTimeSpan and gTime
-#ifndef _GTIME_HPP_
-#define _GTIME_HPP_ 1
+#ifndef GTIME_HPP
+#define GTIME_HPP
 
 #include <time.h>
 #include <iostream> // for operator<<(), see below
@@ -41,21 +41,20 @@ static const double JDAY_JAN1_12H_1900 = 2415020.0; // Jan 1.5 1900 = Jan 1 1900
 static const double JDAY_JAN1_12H_2000 = 2451545.0; // Jan 1.5 2000 = Jan 1 2000 12h UTC
 static const double JDAY_JAN1_00H_1970 = 2440587.5;
 
-static const double OMEGA_E = 1.002737909350795; // earth rotation per sideral day
+static const double OMEGA_E = 1.002737909350795; // earth rotation per sidereal day
 
 static const int KSEC_PER_MIN = 60;
 static const int KSEC_PER_HR  = 3600;
 static const int KSEC_PER_DAY = 86400;
 static const int KMIN_PER_HR  = 60;
 static const int KMIN_PER_DAY = 1440;
-static const int KHR_PER_DAY  = 60;
 
 //! @ingroup satellites
 class gTimeSpan
 {
 public:
 	// Constructors
-	gTimeSpan(double timeSpanSrc = 0); // timeSpanSrc is mesured in days and fraction of day
+	gTimeSpan(double timeSpanSrc = 0); // timeSpanSrc is measured in days and fraction of day
 	gTimeSpan(long lDays, int nHours, int nMins, double nSecs);
 
 	gTimeSpan(const gTimeSpan& timeSpanSrc);
@@ -127,12 +126,7 @@ public:
 
 private:
 	double m_timeSpan; //time span in julian days
-
 };
-
-
-
-
 
 //! @class gTime
 //! This class implements time calculations.
@@ -143,10 +137,9 @@ private:
 class gTime
 {
 public:
-
 	// Constructors
 	gTime(double ai_jDays = 0);
-	gTime(int year, double day);
+	inline gTime(int year, double day){setTime(year, day);};
 	gTime(int nYear, int nMonth, int nDay, int nHour, int nMin, double nSec);
 	gTime(struct tm ai_timestruct);
 
@@ -196,28 +189,26 @@ public:
 		return *this;
 	}
 
-
-
 	//////////////////////////////////////
 	// Time Machine getting operations
 	//////////////////////////////////////
 
 	// Operation  getCurrentTime();
-	//! @brief Returns a gTime object setted with the actual machine time.
+	//! @brief Returns a gTime object set with the actual machine time.
 	//! @warning This method works with the operating system function time. So it doesn't support seconds fractions
 	//! @return
 	//!    gTime Object assigned with real machine time.
 	static gTime     getCurrentTime();
 
 	// Operation  getTimeToUTC();
-	//! @brief Returns a gTimeSpan object setted with the Local Time Span setted in the machine.
+	//! @brief Returns a gTimeSpan object set with the Local Time Span set in the machine.
 	//! @return
 	//!    gTimeSpan Object assigned with the real machine GMT Diff.
 	static gTimeSpan getTimeToUTC();
 
 	// Operation: isLeapYear
 	//! @brief Leap Year Calculation.
-	//! @details  This Operation use the standart algorithm to
+	//! @details  This Operation uses the standard algorithm to
 	//!     calculate Leap Years. Reference: http://en.wikipedia.org/wiki/Leap_year
 	//! @param ai_year Year number
 	//! @return true if ai_year is a Leap Year
@@ -270,7 +261,7 @@ public:
 	//!     http://books.google.com/books?id=uJ4JhGJANb4C&lpg=PA52&hl=es&pg=PA50#v=onepage&q&f=false
 	//!     "Orbital Coordinate Systems, Part II."  Dr. T.Kelzo
 	//!	     Satellite Times, 2, no. 2 (November/December 1995): 78-79.
-	//!       http://www.celestrak.com/columns/v02n02/
+	//!       https://celestrak.org/columns/v02n02/
 	//! @return
 	//!    Theta Angle in radians, measuring eastward from the Vernal Equinox to the
 	//!    prime meridian
@@ -304,7 +295,6 @@ public:
 
 private:
 	double m_time; //Time in Julian Days
-
 };
 
 
@@ -327,4 +317,4 @@ inline std::ostream& operator<<(std::ostream& s, gTimeSpan& ai_gTimeSpan)
 }
 
 
-#endif // _GTIME_HPP_
+#endif // GTIME_HPP

@@ -1,7 +1,13 @@
 //
 // Name:        Save and restore display state
+// Version:     0.22.4
 // License:     Public Domain
-// Author:      Matthew Gates
+// Authors:     Matthew Gates (matthewg42) (Original author)
+//              Alexander Wolf (alex-w)
+//              Georg Zotti (gzotti)
+//              Brian W. Mulligan (astrobit)
+//              Nicolas Martignoni (martignoni)
+//							kutaibaa akraa (kutaibaa)
 // Description: Provide functions for saving and restoring state (view settings etc.)
 //              for use in other scripts via the include feature.  A state is 
 //              associated with some string identifier.  This is arbitrary.  You can 
@@ -9,6 +15,27 @@
 //              restrictions there are...
 //              note - you can pass options to the restoreState function to get it to
 //              ignore some parts of the saved state.  See below for details.
+// Change Log:
+// 2009-05-09   Matthew Gates (matthewg42)
+//     * First version
+// 2010-04-14   Matthew Gates (matthewg42)
+//     * save language
+// 2012-02-19   Matthew Gates (matthewg42)
+//     * add galactic line states
+// 2012-02-20   Matthew Gates (matthewg42)
+//     * remove reference to StelSkyImageMgr.getFlagShow and StelSkyImageMgr.setFlagShow
+// 2012-07-27   Alexander Wolf (alex-w)
+//     * add ecliptic j2000 grid state
+// 2014-09-10   Georg Zotti (gzotti)
+//    * Update Galactic Plane to Galactic Equator
+// 2019-08-14   Brian W. Mulligan (astrobit)
+//    * Fix to work under stellarium 0.19
+//    * Add change log, version, and author list to header
+// 2026-06-29   Nicolas Martignoni (martignoni)
+//    * Remove reference to core.getSkyLanguage and core.setSkyLanguage (removed in Stellarium 25.3)
+// 2026-11-05  kutaibaa akraa (kutaibaa)
+//    * Fix to work with RC auto generated culture tour scripts
+//    * Add more saveState references (Constellations, Asterismis, Lunar, Stars additional, StelSkyDrawer additional SETTINGS)
 
 // declare a global variable to store saved state
 var savedStates = new Array();
@@ -27,8 +54,8 @@ function saveState(stateName)
 	savedStates[stateName]["SolarSystemFlagLightTravelTime"] = SolarSystem.getFlagLightTravelTime();
 	savedStates[stateName]["SolarSystemFlagMoonScale"] = SolarSystem.getFlagMoonScale();
 	savedStates[stateName]["SolarSystemMoonScale"] = SolarSystem.getMoonScale();
-	savedStates[stateName]["MeteorMgrZHR"] = MeteorMgr.getZHR();
-	savedStates[stateName]["MeteorMgrFlagShow"] = MeteorMgr.getFlagShow();
+	savedStates[stateName]["MeteorMgrZHR"] = SporadicMeteorMgr.getZHR();
+	savedStates[stateName]["MeteorMgrFlagShow"] = SporadicMeteorMgr.getFlagShow();
 	savedStates[stateName]["GridLinesMgrFlagAzimuthalGrid"] = GridLinesMgr.getFlagAzimuthalGrid();
 	savedStates[stateName]["GridLinesMgrFlagEquatorGrid"] = GridLinesMgr.getFlagEquatorGrid();
 	savedStates[stateName]["GridLinesMgrFlagEquatorLine"] = GridLinesMgr.getFlagEquatorLine();
@@ -50,21 +77,21 @@ function saveState(stateName)
 	savedStates[stateName]["StarMgrFlagSciNames"] = StarMgr.getFlagSciNames(); 
 	savedStates[stateName]["NebulaMgrFlagHints"] = NebulaMgr.getFlagHints();
 	savedStates[stateName]["NebulaMgrFlagShow"] = NebulaMgr.getFlagShow();
-	savedStates[stateName]["NebulaMgrFlagDisplayNoTexture"] = NebulaMgr.getFlagDisplayNoTexture();
+//	savedStates[stateName]["NebulaMgrFlagDisplayNoTexture"] = NebulaMgr.getFlagDisplayNoTexture();
 	savedStates[stateName]["NebulaMgrLabelsAmount"] = NebulaMgr.getLabelsAmount();
 	savedStates[stateName]["NebulaMgrHintsAmount"] = NebulaMgr.getHintsAmount();
-	savedStates[stateName]["LandscapeMgrFlagCardinalsPoints"] = LandscapeMgr.getFlagCardinalsPoints();
+	savedStates[stateName]["LandscapeMgrFlagCardinalPoints"] = LandscapeMgr.getFlagCardinalPoints();
 	savedStates[stateName]["LandscapeMgrFlagLandscape"] = LandscapeMgr.getFlagLandscape();
 	savedStates[stateName]["LandscapeMgrFlagAtmosphere"] = LandscapeMgr.getFlagAtmosphere();
 	savedStates[stateName]["LandscapeMgrFlagFog"] = LandscapeMgr.getFlagFog();
 	savedStates[stateName]["LandscapeMgrCurrentLandscapeID"] = LandscapeMgr.getCurrentLandscapeID();
-	savedStates[stateName]["LandscapeMgrAtmosphereBortleLightPollution"] = LandscapeMgr.getAtmosphereBortleLightPollution();
+	//savedStates[stateName]["LandscapeMgrAtmosphereBortleLightPollution"] = LandscapeMgr.getAtmosphereBortleLightPollution();
 	savedStates[stateName]["StelSkyDrawerRelativeStarScale"] = StelSkyDrawer.getRelativeStarScale();
 	savedStates[stateName]["StelSkyDrawerAbsoluteStarScale"] = StelSkyDrawer.getAbsoluteStarScale();
 	savedStates[stateName]["StelSkyDrawerTwinkleAmount"] = StelSkyDrawer.getTwinkleAmount();
 	savedStates[stateName]["StelSkyDrawerFlagTwinkle"] = StelSkyDrawer.getFlagTwinkle();
-	savedStates[stateName]["StelSkyDrawerFlagPointStar"] = StelSkyDrawer.getFlagPointStar();
-	savedStates[stateName]["StelSkyDrawerBortleScale"] = StelSkyDrawer.getBortleScale();
+	//savedStates[stateName]["StelSkyDrawerFlagPointStar"] = StelSkyDrawer.getFlagPointStar();
+	//savedStates[stateName]["StelSkyDrawerBortleScale"] = StelSkyDrawer.getBortleScale();
 	savedStates[stateName]["StelSkyDrawerFlagLuminanceAdaptation"] = StelSkyDrawer.getFlagLuminanceAdaptation();
 	savedStates[stateName]["MountMode"] = core.getMountMode();
 	savedStates[stateName]["NightMode"] = core.getNightMode();
@@ -83,9 +110,57 @@ function saveState(stateName)
 	savedStates[stateName]["DecAngle"] = core.getViewDecAngle();
 
 	savedStates[stateName]["AppLanguage"] = core.getAppLanguage();
-	savedStates[stateName]["SkyLanguage"] = core.getSkyLanguage();
 
 	core.debug("saveState() - state saved with ID: " + stateName);
+	
+	// CONSTELLATION SETTINGS
+	savedStates[stateName]["ConstellationMgrFlagHulls"] = ConstellationMgr.getFlagHulls();
+	savedStates[stateName]["ConstellationMgrFlagConstellationPick"] = ConstellationMgr.getFlagConstellationPick();
+	savedStates[stateName]["ConstellationMgrFontSize"] = ConstellationMgr.getFontSize();
+	savedStates[stateName]["ConstellationMgrConstellationLineThickness"] = ConstellationMgr.getConstellationLineThickness();
+	savedStates[stateName]["ConstellationMgrBoundariesThickness"] = ConstellationMgr.getBoundariesThickness();
+	savedStates[stateName]["ConstellationMgrHullsThickness"] = ConstellationMgr.getHullsThickness();
+	savedStates[stateName]["ConstellationMgrLinesColor"] = ConstellationMgr.getLinesColor();
+	savedStates[stateName]["ConstellationMgrLabelsColor"] = ConstellationMgr.getLabelsColor();
+	savedStates[stateName]["ConstellationMgrBoundariesColor"] = ConstellationMgr.getBoundariesColor();
+	savedStates[stateName]["ConstellationMgrHullsColor"] = ConstellationMgr.getHullsColor();
+	savedStates[stateName]["ConstellationMgrLinesFadeDuration"] = ConstellationMgr.getLinesFadeDuration();
+	savedStates[stateName]["ConstellationMgrLabelsFadeDuration"] = ConstellationMgr.getLabelsFadeDuration();
+	savedStates[stateName]["ConstellationMgrBoundariesFadeDuration"] = ConstellationMgr.getBoundariesFadeDuration();
+	savedStates[stateName]["ConstellationMgrHullsFadeDuration"] = ConstellationMgr.getHullsFadeDuration();
+	savedStates[stateName]["ConstellationMgrArtFadeDuration"] = ConstellationMgr.getArtFadeDuration();
+		
+	// ASTERISMS SETTINGS
+	savedStates[stateName]["AsterismMgrFlagLines"] = AsterismMgr.getFlagLines();
+	savedStates[stateName]["AsterismMgrFlagLabels"] = AsterismMgr.getFlagLabels();
+	savedStates[stateName]["AsterismMgrFlagRayHelpers"] = AsterismMgr.getFlagRayHelpers();
+	savedStates[stateName]["AsterismMgrFlagIsolateAsterismSelected"] = AsterismMgr.getFlagIsolateAsterismSelected();
+	savedStates[stateName]["AsterismMgrAsterismLineThickness"] = AsterismMgr.getAsterismLineThickness();
+	savedStates[stateName]["AsterismMgrRayHelperThickness"] = AsterismMgr.getRayHelperThickness();
+	savedStates[stateName]["AsterismMgrFontSize"] = AsterismMgr.getFontSize();
+	savedStates[stateName]["AsterismMgrLinesColor"] = AsterismMgr.getLinesColor();
+	savedStates[stateName]["AsterismMgrLabelsColor"] = AsterismMgr.getLabelsColor();
+	savedStates[stateName]["AsterismMgrRayHelpersColor"] = AsterismMgr.getRayHelpersColor();
+	savedStates[stateName]["AsterismMgrLinesFadeDuration"] = AsterismMgr.getLinesFadeDuration();
+	savedStates[stateName]["AsterismMgrLabelsFadeDuration"] = AsterismMgr.getLabelsFadeDuration();
+	savedStates[stateName]["AsterismMgrRayHelpersFadeDuration"] = AsterismMgr.getRayHelpersFadeDuration();
+	
+	// LUNAR SYSTEM SETTINGS
+	savedStates[stateName]["ConstellationMgrFlagLunarSystem"] = ConstellationMgr.getFlagLunarSystem();
+	savedStates[stateName]["ConstellationMgrLunarSystemColor"] = ConstellationMgr.getLunarSystemColor();
+	savedStates[stateName]["ConstellationMgrLunarSystemThickness"] = ConstellationMgr.getLunarSystemThickness();
+	
+	// STARS ADDITIONAL SETTINGS 
+	savedStates[stateName]["StarMgrFlagAdditionalNames"] = StarMgr.getFlagAdditionalNames();
+	savedStates[stateName]["StarMgrFlagDblStarsDesignation"] = StarMgr.getFlagDblStarsDesignation();
+	savedStates[stateName]["StarMgrFlagVarStarsDesignation"] = StarMgr.getFlagVarStarsDesignation();
+	savedStates[stateName]["StarMgrFlagHIPDesignation"] = StarMgr.getFlagHIPDesignation();
+
+	// STELSKYDRAWER ADDITIONAL SETTINGS
+	savedStates[stateName]["StelSkyDrawerFlagStarSpiky"] = StelSkyDrawer.getFlagStarSpiky();
+	savedStates[stateName]["StelSkyDrawerFlagDrawBigStarHalo"] = StelSkyDrawer.getFlagDrawBigStarHalo();
+	savedStates[stateName]["StelSkyDrawerFlagStarMagnitudeLimit"] = StelSkyDrawer.getFlagStarMagnitudeLimit();
+	savedStates[stateName]["StelSkyDrawerCustomStarMagnitudeLimit"] = StelSkyDrawer.getCustomStarMagnitudeLimit();
 }
 
 // The options parameter is a hash of option values. Supported options:
@@ -129,8 +204,8 @@ function restoreState(stateName, options)
 	SolarSystem.setFlagLightTravelTime(savedStates[stateName]["SolarSystemFlagLightTravelTime"]);
 	SolarSystem.setFlagMoonScale(savedStates[stateName]["SolarSystemFlagMoonScale"]);
 	SolarSystem.setMoonScale(savedStates[stateName]["SolarSystemMoonScale"]);
-	MeteorMgr.setZHR(savedStates[stateName]["MeteorMgrZHR"]);
-	MeteorMgr.setFlagShow(savedStates[stateName]["MeteorMgrFlagShow"]);
+	SporadicMeteorMgr.setZHR(savedStates[stateName]["MeteorMgrZHR"]);
+	SporadicMeteorMgr.setFlagShow(savedStates[stateName]["MeteorMgrFlagShow"]);
 	GridLinesMgr.setFlagAzimuthalGrid(savedStates[stateName]["GridLinesMgrFlagAzimuthalGrid"]);
 	GridLinesMgr.setFlagEquatorGrid(savedStates[stateName]["GridLinesMgrFlagEquatorGrid"]);
 	GridLinesMgr.setFlagEquatorLine(savedStates[stateName]["GridLinesMgrFlagEquatorLine"]);
@@ -152,21 +227,21 @@ function restoreState(stateName, options)
 	StarMgr.setFlagSciNames(savedStates[stateName]["StarMgrFlagSciNames"]);
 	NebulaMgr.setFlagHints(savedStates[stateName]["NebulaMgrFlagHints"]);
 	NebulaMgr.setFlagShow(savedStates[stateName]["NebulaMgrFlagShow"]);
-	NebulaMgr.setFlagDisplayNoTexture(savedStates[stateName]["NebulaMgrFlagDisplayNoTexture"]);
+//	NebulaMgr.setFlagDisplayNoTexture(savedStates[stateName]["NebulaMgrFlagDisplayNoTexture"]);
 	NebulaMgr.setLabelsAmount(savedStates[stateName]["NebulaMgrLabelsAmount"]);
 	NebulaMgr.setHintsAmount(savedStates[stateName]["NebulaMgrHintsAmount"]);
-	LandscapeMgr.setFlagCardinalsPoints(savedStates[stateName]["LandscapeMgrFlagCardinalsPoints"]);
+	LandscapeMgr.setFlagCardinalPoints(savedStates[stateName]["LandscapeMgrFlagCardinalPoints"]);
 	LandscapeMgr.setFlagLandscape(savedStates[stateName]["LandscapeMgrFlagLandscape"]);
 	LandscapeMgr.setFlagAtmosphere(savedStates[stateName]["LandscapeMgrFlagAtmosphere"]);
 	LandscapeMgr.setFlagFog(savedStates[stateName]["LandscapeMgrFlagFog"]);
 	LandscapeMgr.setCurrentLandscapeID(savedStates[stateName]["LandscapeMgrCurrentLandscapeID"]);
-	LandscapeMgr.setAtmosphereBortleLightPollution(savedStates[stateName]["LandscapeMgrAtmosphereBortleLightPollution"]);
+	//LandscapeMgr.setAtmosphereBortleLightPollution(savedStates[stateName]["LandscapeMgrAtmosphereBortleLightPollution"]);
 	StelSkyDrawer.setRelativeStarScale(savedStates[stateName]["StelSkyDrawerRelativeStarScale"]);
 	StelSkyDrawer.setAbsoluteStarScale(savedStates[stateName]["StelSkyDrawerAbsoluteStarScale"]);
 	StelSkyDrawer.setTwinkleAmount(savedStates[stateName]["StelSkyDrawerTwinkleAmount"]);
 	StelSkyDrawer.setFlagTwinkle(savedStates[stateName]["StelSkyDrawerFlagTwinkle"]);
-	StelSkyDrawer.setFlagPointStar(savedStates[stateName]["StelSkyDrawerFlagPointStar"]);
-	StelSkyDrawer.setBortleScale(savedStates[stateName]["StelSkyDrawerBortleScale"]);
+	//StelSkyDrawer.setFlagPointStar(savedStates[stateName]["StelSkyDrawerFlagPointStar"]);
+	//StelSkyDrawer.setBortleScale(savedStates[stateName]["StelSkyDrawerBortleScale"]);
 	StelSkyDrawer.setFlagLuminanceAdaptation(savedStates[stateName]["StelSkyDrawerFlagLuminanceAdaptation"]);
 	core.setMountMode(savedStates[stateName]["MountMode"]);
 	core.setNightMode(savedStates[stateName]["NightMode"]);
@@ -176,8 +251,56 @@ function restoreState(stateName, options)
 	core.setDiskViewport(savedStates[stateName]["DiskViewport"]);
 	core.setObserverLocation(savedStates[stateName]["ObserverLocation"]);
 	core.setAppLanguage(savedStates[stateName]["AppLanguage"]);
-	core.setSkyLanguage(savedStates[stateName]["SkyLanguage"]);
 
+	// RESTORE CONSTELLATION ADDITIONAL SETTINGS
+	ConstellationMgr.setFlagHulls(savedStates[stateName]["ConstellationMgrFlagHulls"]);
+	ConstellationMgr.setFlagConstellationPick(savedStates[stateName]["ConstellationMgrFlagConstellationPick"]);
+	ConstellationMgr.setFontSize(savedStates[stateName]["ConstellationMgrFontSize"]);
+	ConstellationMgr.setConstellationLineThickness(savedStates[stateName]["ConstellationMgrConstellationLineThickness"]);
+	ConstellationMgr.setBoundariesThickness(savedStates[stateName]["ConstellationMgrBoundariesThickness"]);
+	ConstellationMgr.setHullsThickness(savedStates[stateName]["ConstellationMgrHullsThickness"]);
+	ConstellationMgr.setLinesColor(savedStates[stateName]["ConstellationMgrLinesColor"]);
+	ConstellationMgr.setLabelsColor(savedStates[stateName]["ConstellationMgrLabelsColor"]);
+	ConstellationMgr.setBoundariesColor(savedStates[stateName]["ConstellationMgrBoundariesColor"]);
+	ConstellationMgr.setHullsColor(savedStates[stateName]["ConstellationMgrHullsColor"]);
+	ConstellationMgr.setLinesFadeDuration(savedStates[stateName]["ConstellationMgrLinesFadeDuration"]);
+	ConstellationMgr.setLabelsFadeDuration(savedStates[stateName]["ConstellationMgrLabelsFadeDuration"]);
+	ConstellationMgr.setBoundariesFadeDuration(savedStates[stateName]["ConstellationMgrBoundariesFadeDuration"]);
+	ConstellationMgr.setHullsFadeDuration(savedStates[stateName]["ConstellationMgrHullsFadeDuration"]);
+	ConstellationMgr.setArtFadeDuration(savedStates[stateName]["ConstellationMgrArtFadeDuration"]);
+
+	// RESTORE ASTERISMS SETTINGS
+	AsterismMgr.setFlagLines(savedStates[stateName]["AsterismMgrFlagLines"]);
+	AsterismMgr.setFlagLabels(savedStates[stateName]["AsterismMgrFlagLabels"]);
+	AsterismMgr.setFlagRayHelpers(savedStates[stateName]["AsterismMgrFlagRayHelpers"]);
+	AsterismMgr.setFlagIsolateAsterismSelected(savedStates[stateName]["AsterismMgrFlagIsolateAsterismSelected"]);
+	AsterismMgr.setAsterismLineThickness(savedStates[stateName]["AsterismMgrAsterismLineThickness"]);
+	AsterismMgr.setRayHelperThickness(savedStates[stateName]["AsterismMgrRayHelperThickness"]);
+	AsterismMgr.setFontSize(savedStates[stateName]["AsterismMgrFontSize"]);
+	AsterismMgr.setLinesColor(savedStates[stateName]["AsterismMgrLinesColor"]);
+	AsterismMgr.setLabelsColor(savedStates[stateName]["AsterismMgrLabelsColor"]);
+	AsterismMgr.setRayHelpersColor(savedStates[stateName]["AsterismMgrRayHelpersColor"]);
+	AsterismMgr.setLinesFadeDuration(savedStates[stateName]["AsterismMgrLinesFadeDuration"]);
+	AsterismMgr.setLabelsFadeDuration(savedStates[stateName]["AsterismMgrLabelsFadeDuration"]);
+	AsterismMgr.setRayHelpersFadeDuration(savedStates[stateName]["AsterismMgrRayHelpersFadeDuration"]);
+	
+	// RESTORE LUNAR SYSTEM SETTINGS
+	ConstellationMgr.setFlagLunarSystem(savedStates[stateName]["ConstellationMgrFlagLunarSystem"]);
+	ConstellationMgr.setLunarSystemColor(savedStates[stateName]["ConstellationMgrLunarSystemColor"]);
+	ConstellationMgr.setLunarSystemThickness(savedStates[stateName]["ConstellationMgrLunarSystemThickness"]);
+	
+	// RESTORE STARS ADDITIONAL SETTINGS
+	StarMgr.setFlagAdditionalNames(savedStates[stateName]["StarMgrFlagAdditionalNames"]);
+	StarMgr.setFlagDblStarsDesignation(savedStates[stateName]["StarMgrFlagDblStarsDesignation"]);
+	StarMgr.setFlagVarStarsDesignation(savedStates[stateName]["StarMgrFlagVarStarsDesignation"]);
+	StarMgr.setFlagHIPDesignation(savedStates[stateName]["StarMgrFlagHIPDesignation"]);
+
+	// RESTORE STELSKYDRAWER ADDITIONAL SETTINGS
+	StelSkyDrawer.setFlagStarSpiky(savedStates[stateName]["StelSkyDrawerFlagStarSpiky"]);
+	StelSkyDrawer.setFlagDrawBigStarHalo(savedStates[stateName]["StelSkyDrawerFlagDrawBigStarHalo"]);
+	StelSkyDrawer.setFlagStarMagnitudeLimit(savedStates[stateName]["StelSkyDrawerFlagStarMagnitudeLimit"]);
+	StelSkyDrawer.setCustomStarMagnitudeLimit(savedStates[stateName]["StelSkyDrawerCustomStarMagnitudeLimit"]);
+	
 	// optional restoration options...
 	if (!options["time"])
 	{
@@ -216,5 +339,4 @@ function restoreState(stateName, options)
 
 	core.debug("restoreState() - state restored with ID: " + stateName);
 }
-
 

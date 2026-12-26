@@ -18,20 +18,22 @@
  */
 
 #include "RemoteSync.hpp"
-#include "RemoteSyncDialog.hpp"
+#ifndef NO_GUI
+  #include "RemoteSyncDialog.hpp"
+#endif
 
 #include "SyncServer.hpp"
 #include "SyncClient.hpp"
 
-#include "CLIProcessor.hpp"
-#include "StelUtils.hpp"
 #include "StelApp.hpp"
 #include "StelCore.hpp"
-#include "StelModuleMgr.hpp"
+#include "StelTranslator.hpp"
 
 #include <QApplication>
 #include <QDebug>
 #include <QSettings>
+
+#include <stdexcept>
 
 Q_LOGGING_CATEGORY(remoteSync,"stel.plugin.remoteSync")
 
@@ -50,11 +52,19 @@ StelPluginInfo RemoteSyncStelPluginInterface::getPluginInfo() const
 	info.id = "RemoteSync";
 	info.displayedName = N_("Remote Sync");
 	info.authors = "Florian Schaukowitsch and Georg Zotti";
-	info.contact = "http://homepage.univie.ac.at/Georg.Zotti";
+	info.contact = "https://homepage.univie.ac.at/Georg.Zotti";
 	info.description = N_("Provides state synchronization for multiple Stellarium instances running in a network. See manual for detailed description.");
-	info.version = REMOTESYNC_VERSION;
+	info.acknowledgements = N_("This plugin was created in the 2015/2016 campaigns of the ESA Summer of Code in Space programme.");
+	info.version = REMOTESYNC_PLUGIN_VERSION;
+	info.license = REMOTESYNC_PLUGIN_LICENSE;
 	return info;
 }
+
+
+// A list that holds properties that cannot be sync'ed for technical reasons.
+// Currently only HipsMgr.surveys cannot be synchronized.
+QStringList RemoteSync::propertyBlacklist;
+
 
 RemoteSync::RemoteSync()
 	: clientServerPort(20180)
@@ -62,28 +72,95 @@ RemoteSync::RemoteSync()
 	, connectionLostBehavior(ClientBehavior::RECONNECT)
 	, quitBehavior(ClientBehavior::NONE)
 	, state(IDLE)
-	, server(Q_NULLPTR)
-	, client(Q_NULLPTR)
+	, server(nullptr)
+	, client(nullptr)
+	, allowVersionMismatch(false)
 {
 	setObjectName("RemoteSync");
 
+#ifndef NO_GUI
 	configDialog = new RemoteSyncDialog();
+#endif
 	conf = StelApp::getInstance().getSettings();
 
 	reconnectTimer.setSingleShot(true);
-	connect(&reconnectTimer, SIGNAL(timeout()), this, SLOT(connectToServer()));
+	connect(&reconnectTimer, &QTimer::timeout, this, &RemoteSync::connectToServer);
+
+	// There are a few unsynchronizable properties. They must be listed here!
+	propertyBlacklist.push_back("HipsMgr.surveys");
 }
 
 RemoteSync::~RemoteSync()
 {
+#ifndef NO_GUI
 	delete configDialog;
+#endif
 }
 
 bool RemoteSync::configureGui(bool show)
 {
+#ifdef NO_GUI
+	return false;
+#else
 	if (show)
 		configDialog->setVisible(true);
 	return true;
+#endif
+}
+
+QVariant RemoteSync::argsGetOptionWithArg(const QStringList& args, const QString &shortOpt, const QString &longOpt, const QVariant &defaultValue)
+{
+	// Don't see anything after a -- as an option
+	int lastOptIdx = args.indexOf("--");
+	if (lastOptIdx == -1)
+		lastOptIdx = args.size();
+
+	for (int i=0; i<lastOptIdx; i++)
+	{
+		bool match(false);
+		QString argStr;
+
+		// form -n=arg
+		if ((!shortOpt.isEmpty() && args.at(i).left(shortOpt.length()+1)==shortOpt+"="))
+		{
+			match=true;
+			argStr=args.at(i).right(args.at(i).length() - shortOpt.length() - 1);
+		}
+		// form --number=arg
+		else if (args.at(i).left(longOpt.length()+1)==longOpt+"=")
+		{
+			match=true;
+			argStr=args.at(i).right(args.at(i).length() - longOpt.length() - 1);
+		}
+		// forms -n arg and --number arg
+		else if ((!shortOpt.isEmpty() && args.at(i)==shortOpt) || args.at(i)==longOpt)
+		{
+			if (i+1>=lastOptIdx)
+			{
+				// i.e., option given as last option, but without arguments. Last chance: default value!
+				if (defaultValue.isValid())
+				{
+					return defaultValue;
+				}
+				else
+				{
+					throw (std::runtime_error(qPrintable("optarg_missing ("+longOpt+")")));
+				}
+			}
+			else
+			{
+				match=true;
+				argStr=args.at(i+1);
+				i++;  // skip option argument in next iteration
+			}
+		}
+
+		if (match)
+		{
+			return QVariant(argStr);
+		}
+	}
+	return defaultValue;
 }
 
 void RemoteSync::init()
@@ -93,19 +170,19 @@ void RemoteSync::init()
 
 	loadSettings();
 
-	qCDebug(remoteSync)<<"Plugin initialized";
+	qCInfo(remoteSync)<<"Plugin initialized";
 
 	//parse command line args
-	QStringList args = StelApp::getCommandlineArguments();;
-	QString syncMode = CLIProcessor::argsGetOptionWithArg(args,"","--syncMode","").toString();
-	QString syncHost = CLIProcessor::argsGetOptionWithArg(args,"","--syncHost","").toString();
-	int syncPort = CLIProcessor::argsGetOptionWithArg(args,"","--syncPort",0).toInt();
+	QStringList args = StelApp::getCommandlineArguments();
+	QString syncMode = argsGetOptionWithArg(args,"","--syncMode","").toString();
+	QString syncHost = argsGetOptionWithArg(args,"","--syncHost","").toString();
+	int syncPort = argsGetOptionWithArg(args,"","--syncPort",0).toInt();
 
 	if(syncMode=="server")
 	{
 		if(syncPort!=0)
 			setServerPort(syncPort);
-		qCDebug(remoteSync)<<"Starting server from command line";
+		qCInfo(remoteSync)<<"Starting server from command line";
 		startServer();
 	}
 	else if(syncMode=="client")
@@ -114,14 +191,16 @@ void RemoteSync::init()
 			setClientServerHost(syncHost);
 		if(syncPort!=0)
 			setClientServerPort(syncPort);
-		qCDebug(remoteSync)<<"Connecting to server from command line";
+		qCInfo(remoteSync)<<"Connecting to server from command line";
 		connectToServer();
 	}
+
+	connect(StelApp::getInstance().getCore(), &StelCore::configurationDataSaved, this, &RemoteSync::saveSettings);
 }
 
 void RemoteSync::update(double deltaTime)
 {
-	Q_UNUSED(deltaTime);
+	Q_UNUSED(deltaTime)
 	if(server)
 	{
 		//pass update on to server, client does not need this
@@ -152,7 +231,7 @@ void RemoteSync::setClientServerPort(const int port)
 {
 	if(port != this->clientServerPort)
 	{
-		this->clientServerPort = port;
+		this->clientServerPort = static_cast<quint16>(port);
 		emit clientServerPortChanged(port);
 	}
 }
@@ -161,7 +240,7 @@ void RemoteSync::setServerPort(const int port)
 {
 	if(port!= serverPort)
 	{
-		serverPort = port;
+		serverPort = static_cast<quint16>(port);
 		emit serverPortChanged(port);
 	}
 }
@@ -206,14 +285,14 @@ void RemoteSync::startServer()
 {
 	if(state == IDLE)
 	{
-		server = new SyncServer(this);
+		server = new SyncServer(this, allowVersionMismatch);
 		if(server->start(serverPort))
 			setState(SERVER);
 		else
 		{
 			setError(server->errorString());
 			delete server;
-			server = Q_NULLPTR;
+			server = nullptr;
 		}
 	}
 	else
@@ -224,9 +303,9 @@ void RemoteSync::stopServer()
 {
 	if(state == SERVER)
 	{
-		connect(server, SIGNAL(serverStopped()), server, SLOT(deleteLater()));
+		connect(server, &SyncServer::serverStopped, server, &SyncServer::deleteLater);
 		server->stop();
-		server = Q_NULLPTR;
+		server = nullptr;
 		setState(IDLE);
 	}
 	else
@@ -238,8 +317,8 @@ void RemoteSync::connectToServer()
 	if(state == IDLE || state == CLIENT_WAIT_RECONNECT)
 	{
 		client = new SyncClient(syncOptions, stelPropFilter, this);
-		connect(client, SIGNAL(connected()), this, SLOT(clientConnected()));
-		connect(client, SIGNAL(disconnected(bool)), this, SLOT(clientDisconnected(bool)));
+		connect(client, &SyncClient::connected, this, &RemoteSync::clientConnected);
+		connect(client, &SyncClient::disconnected, this, &RemoteSync::clientDisconnected);
 		setState(CLIENT_CONNECTING);
 		client->connectToServer(clientServerHost,clientServerPort);
 	}
@@ -257,7 +336,7 @@ void RemoteSync::clientDisconnected(bool clean)
 {
 	QString errStr = client->errorString();
 	client->deleteLater();
-	client = Q_NULLPTR;
+	client = nullptr;
 
 	if(!clean)
 	{
@@ -317,13 +396,14 @@ void RemoteSync::loadSettings()
 {
 	conf->beginGroup("RemoteSync");
 	setClientServerHost(conf->value("clientServerHost","127.0.0.1").toString());
-	setClientServerPort(conf->value("clientServerPort",20180).toInt());
-	setServerPort(conf->value("serverPort",20180).toInt());
+	setClientServerPort(static_cast<quint16>(conf->value("clientServerPort",20180).toUInt()));
+	setServerPort(static_cast<quint16>(conf->value("serverPort",20180).toUInt()));
 	setClientSyncOptions(SyncClient::SyncOptions(conf->value("clientSyncOptions", SyncClient::ALL).toInt()));
 	setStelPropFilter(unpackStringList(conf->value("stelPropFilter").toString()));
 	setConnectionLostBehavior(static_cast<ClientBehavior>(conf->value("connectionLostBehavior",1).toInt()));
 	setQuitBehavior(static_cast<ClientBehavior>(conf->value("quitBehavior").toInt()));
 	reconnectTimer.setInterval(conf->value("clientReconnectInterval", 5000).toInt());
+	allowVersionMismatch=conf->value("allowVersionMismatch", false).toBool();
 	conf->endGroup();
 }
 
@@ -338,15 +418,16 @@ void RemoteSync::saveSettings()
 	conf->setValue("connectionLostBehavior", connectionLostBehavior);
 	conf->setValue("quitBehavior", quitBehavior);
 	conf->setValue("clientReconnectInterval", reconnectTimer.interval());
+	conf->setValue("allowVersionMismatch", allowVersionMismatch);
 	conf->endGroup();
 }
 
-QString RemoteSync::packStringList(const QStringList props)
+QString RemoteSync::packStringList(const QStringList &props)
 {
 	return props.join("|");
 }
 
-QStringList RemoteSync::unpackStringList(const QString packedProps)
+QStringList RemoteSync::unpackStringList(const QString &packedProps)
 {
 	return packedProps.split("|");
 }
@@ -367,28 +448,7 @@ void RemoteSync::setError(const QString &errorString)
 	emit errorOccurred(errorString);
 }
 
-QDebug operator<<(QDebug deb, RemoteSync::SyncState state)
+bool RemoteSync::isPropertyBlacklisted(const QString &name)
 {
-	switch (state) {
-		case RemoteSync::IDLE:
-			deb<<"IDLE";
-			break;
-		case RemoteSync::SERVER:
-			deb<<"SERVER";
-			break;
-		case RemoteSync::CLIENT:
-			deb<<"CLIENT";
-			break;
-		case RemoteSync::CLIENT_CONNECTING:
-			deb<<"CLIENT_CONNECTING";
-			break;
-		case RemoteSync::CLIENT_WAIT_RECONNECT:
-			deb<<"CLIENT_WAIT_RECONNECT";
-			break;
-		default:
-			deb<<"RemoteSync::SyncState(" <<int(state)<<')';
-			break;
-	}
-
-	return deb;
+	return propertyBlacklist.contains(name);
 }

@@ -16,8 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
  
-#ifndef _TUINODECOLOR_HPP_
-#define _TUINODECOLOR_HPP_ 1
+#ifndef TUINODECOLOR_HPP
+#define TUINODECOLOR_HPP
 
 #include "TuiNodeEditable.hpp"
 #include "VecMath.hpp"
@@ -30,17 +30,27 @@
 class TuiNodeColor : public TuiNodeEditable
 {
 	Q_OBJECT
+
 public:
 	//! Create a TuiNodeColor node.
 	//! @param text the text to be displayed for this node
 	//! @param receiver a QObject which will receive a signal when the value is changed
-	//! @param method the method in the receiver which will be called when the value is changed.  Note that this should be passed using the SLOT() macro.
+	//! @param method the method that will be called when the value is changed.
 	//! @param defValue the default value for the node
 	//! @param parent the node for the parent menu item
 	//! @param prev the previous node in the current menu (typically shares the same parent)
-	TuiNodeColor(const QString& text, QObject* receiver, const char* method, Vec3f defValue, TuiNode* parent=Q_NULLPTR, TuiNode* prev=Q_NULLPTR);
-	virtual TuiNodeResponse handleEditingKey(int key);
-	virtual QString getDisplayText() const;
+	template<typename PointerToMethod, typename Receiver>
+	TuiNodeColor(const QString& text, Receiver* receiver, PointerToMethod method,
+	             Vec3f defValue, TuiNode* parent=nullptr, TuiNode* prev=nullptr)
+		: TuiNodeEditable(text, parent, prev)
+		, value(defValue)
+		, editingPart(0)
+	{
+		this->connect(this, &TuiNodeColor::setValue, receiver, method);
+	}
+
+	TuiNodeResponse handleEditingKey(int key) override;
+	QString getDisplayText() const override;
 
 signals:
 	void setValue(Vec3f c);
@@ -49,8 +59,7 @@ private:
 	Vec3f value;
 	int editingPart;
 	void incPart(int part, bool add);
-
 };
 
-#endif /*_TUINODECOLOR_HPP_*/
+#endif /*TUINODECOLOR_HPP*/
 

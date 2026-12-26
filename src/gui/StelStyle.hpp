@@ -17,25 +17,22 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELSTYLE_HPP_
-#define _STELSTYLE_HPP_
+#ifndef STELSTYLE_HPP
+#define STELSTYLE_HPP
 
 #include <QString>
 #include <QByteArray>
 
 //! @class StelStyle 
-//! Holds the information related to a color style for GUI and modules of Stellarium
+//! Holds the contents of CSS style files for GUI and HTML of Stellarium
 class StelStyle
 {
 public:
 	//! The content of the associated Qt Style Sheet for styling widgets
-	QByteArray qtStyleSheet;
+	QString qtStyleSheet;
 	
-	//! The content of the associated Html Style Sheet for styling rich text
-	QByteArray htmlStyleSheet;
-	
-	//! The name of the config.ini section where the modules store style data
-	QString confSectionName;
+	//! The content of the associated HTML Style Sheet for styling rich text
+	QString htmlStyleSheet;
 };
 
-#endif // _STELSTYLE_HPP_
+#endif // STELSTYLE_HPP

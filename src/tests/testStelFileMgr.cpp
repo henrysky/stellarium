@@ -26,8 +26,7 @@
 #include <QString>
 #include <QStringList>
 #include <QDebug>
-#include <QTest>
-#include <QRegExp>
+#include <QRegularExpression>
 
 #include "StelFileMgr.hpp"
 
@@ -38,13 +37,13 @@ void TestStelFileMgr::initTestCase()
 	partialPath1 = "testfilemgr/path1";
 	partialPath2 = "testfilemgr/path2";
 	workingDir = tempDir.path();
-	workingDir.replace(QRegExp("/+$"), "");  // sometimes the temp path will have / on the end... zap it.
+	workingDir.replace(QRegularExpression("/+$"), "");  // sometimes the temp path will have / on the end... zap it.
 	if (!QDir::setCurrent(workingDir))
 	{
 		QFAIL(qPrintable("could not set the working directory to: "+workingDir));
 	}
 
-	qDebug() << "working directory: " << QDir::toNativeSeparators(QDir::currentPath());
+	//qDebug() << "working directory: " << QDir::toNativeSeparators(QDir::currentPath());
 
 	// set up a directory hierarchy to test on...
 	testDirs << "data"
@@ -69,7 +68,7 @@ void TestStelFileMgr::initTestCase()
 			  << partialPath2+"/landscapes/ls3/landscape.ini"
 			  << partialPath2+"/inboth.txt";
 
-	foreach(QString path, testDirs)
+	for (const auto& path : std::as_const(testDirs))
 	{
 		if (!QDir().mkdir(path))
 		{
@@ -78,7 +77,7 @@ void TestStelFileMgr::initTestCase()
 	}
 
 	// create test files as empty files...
-	foreach(QString path, testFiles)
+	for (const auto& path : std::as_const(testFiles))
 	{
 		QFile f(path);
 		if (!f.open(QIODevice::WriteOnly))
@@ -94,7 +93,7 @@ void TestStelFileMgr::initTestCase()
 
 	StelFileMgr::init();
 	StelFileMgr::setSearchPaths(path);
-	qDebug() << "search paths are:  " << path;
+	//qDebug() << "search paths are:  " << path;
 }
 
 void TestStelFileMgr::testFindFileVanilla()
@@ -181,11 +180,11 @@ void TestStelFileMgr::testFindFileNew()
 	//QVERIFY(existsInBoth.isEmpty());
 
 	QVERIFY(!notExistsInOne.isEmpty());
-	QVERIFY(!QFileInfo(notExistsInOne).exists());
+	QVERIFY(!QFileInfo::exists(notExistsInOne));
 	QVERIFY(QFileInfo(notExistsInOne).fileName()=="config.ini");
 
 	QVERIFY(!notExistsInBoth.isEmpty());
-	QVERIFY(!QFileInfo(notExistsInBoth).exists());
+	QVERIFY(!QFileInfo::exists(notExistsInBoth));
 	QVERIFY(QFileInfo(notExistsInBoth).fileName()=="notexists");
 }
 
@@ -198,7 +197,7 @@ void TestStelFileMgr::testFindFileNewAbs()
 	QVERIFY(existsInBoth.isEmpty());
 
 	QVERIFY(!notExistsInOne.isEmpty());
-	QVERIFY(!QFileInfo(notExistsInOne).exists());
+	QVERIFY(!QFileInfo::exists(notExistsInOne));
 	QVERIFY(QFileInfo(notExistsInOne).fileName()=="config.ini");
 }
 
@@ -285,4 +284,3 @@ void TestStelFileMgr::testListContentsDirAbs()
 	resultSetQueryExpected << "ls1" << "ls3";
 	QVERIFY(resultSetQuery==resultSetQueryExpected);
 }
-

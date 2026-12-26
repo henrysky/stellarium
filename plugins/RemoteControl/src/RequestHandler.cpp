@@ -33,9 +33,8 @@
 #include "ViewService.hpp"
 
 #include "StelApp.hpp"
-#include "StelUtils.hpp"
+#include "StelVersion.hpp"
 #include "StelTranslator.hpp"
-#include "StelFileMgr.hpp"
 #include "StelModuleMgr.hpp"
 
 #include <QDir>
@@ -47,11 +46,11 @@ const QByteArray RequestHandler::AUTH_REALM = "Basic realm=\"Stellarium remote c
 class HtmlTranslationProvider : public ITemplateTranslationProvider
 {
 public:
-	HtmlTranslationProvider(StelTranslator* localInstance)
+	HtmlTranslationProvider(StelTranslator* localInstance):
+		rcTranslator(localInstance)
 	{
-		rcTranslator = localInstance;
 	}
-	QString getTranslation(const QString &key) Q_DECL_OVERRIDE
+	QString getTranslation(const QString &key) override
 	{
 		//try to get a RemoteControl specific translation first
 		QString trans = rcTranslator->tryQtranslate(key);
@@ -67,12 +66,12 @@ private:
 class JsTranslationProvider : public ITemplateTranslationProvider
 {
 public:
-	JsTranslationProvider(StelTranslator* localInstance)
+	JsTranslationProvider(StelTranslator* localInstance):
+		rcTranslator(localInstance)
 	{
-		rcTranslator = localInstance;
 	}
 
-	QString getTranslation(const QString &key) Q_DECL_OVERRIDE
+	QString getTranslation(const QString &key) override
 	{
 		//try to get a RemoteControl specific translation first
 		QString trans = rcTranslator->tryQtranslate(key);
@@ -85,7 +84,11 @@ private:
 	StelTranslator* rcTranslator;
 };
 
-RequestHandler::RequestHandler(const StaticFileControllerSettings& settings, QObject* parent) : HttpRequestHandler(parent), usePassword(false), templateMutex(QMutex::Recursive)
+#if (QT_VERSION>=QT_VERSION_CHECK(5,14,0))
+RequestHandler::RequestHandler(const StaticFileControllerSettings& settings, QObject* parent) : HttpRequestHandler(parent), usePassword(false), enableCors(false), templateMutex()
+#else
+RequestHandler::RequestHandler(const StaticFileControllerSettings& settings, QObject* parent) : HttpRequestHandler(parent), usePassword(false), enableCors(false), templateMutex(QMutex::Recursive)
+#endif
 {
 	apiController = new APIController(QByteArray("/api/").size(),this);
 
@@ -94,7 +97,9 @@ RequestHandler::RequestHandler(const StaticFileControllerSettings& settings, QOb
 	//executed in the HTTP handler threads
 	apiController->registerService(new MainService(apiController));
 	apiController->registerService(new ObjectService(apiController));
+#ifdef ENABLE_SCRIPTING
 	apiController->registerService(new ScriptService(apiController));
+#endif
 	apiController->registerService(new SimbadService(apiController));
 	apiController->registerService(new StelActionService(apiController));
 	apiController->registerService(new StelPropertyService(apiController));
@@ -102,11 +107,11 @@ RequestHandler::RequestHandler(const StaticFileControllerSettings& settings, QOb
 	apiController->registerService(new LocationSearchService(apiController));
 	apiController->registerService(new ViewService(apiController));
 
-	connect(&StelApp::getInstance().getModuleMgr(), SIGNAL(extensionsAdded(QObjectList)), this, SLOT(addExtensionServices(QObjectList)));
+	connect(&StelApp::getInstance().getModuleMgr(), &StelModuleMgr::extensionsAdded, this, &RequestHandler::addExtensionServices);
 	addExtensionServices(StelApp::getInstance().getModuleMgr().getExtensionList());
 
 	staticFiles = new StaticFileController(settings,this);
-	connect(&StelApp::getInstance(),SIGNAL(languageChanged()),this,SLOT(refreshTemplates()));
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &RequestHandler::refreshTemplates);
 	refreshTemplates();
 }
 
@@ -116,7 +121,7 @@ RequestHandler::~RequestHandler()
 
 void RequestHandler::addExtensionServices(QObjectList services)
 {
-	foreach(QObject* obj, services)
+	for (auto* obj : services)
 	{
 		RemoteControlServiceInterface* sv = qobject_cast<RemoteControlServiceInterface*>(obj);
 		if(sv)
@@ -134,15 +139,26 @@ void RequestHandler::update(double deltaTime)
 
 void RequestHandler::service(HttpRequest &request, HttpResponse &response)
 {
+	static const QByteArray serverHeader = QByteArrayLiteral("Stellarium RemoteControl ") + PACKAGE_VERSION;
+	response.setHeader("Server", serverHeader);
 
-#define SERVER_HEADER "Stellarium RemoteControl " REMOTECONTROL_VERSION
-	response.setHeader("Server",SERVER_HEADER);
+	if(QString::compare(request.getMethod(),"OPTIONS",Qt::CaseInsensitive)==0) {
+		handleCorsPreflightRequest(request,response);
+		return;
+	}
 
 	//try to support keep-alive connections
 	if(QString::compare(request.getHeader("Connection"),"keep-alive",Qt::CaseInsensitive)==0)
 		response.setHeader("Connection","keep-alive");
 	else
 		response.setHeader("Connection","close");
+
+	if(enableCors)
+	{
+		response.setHeader("Access-Control-Allow-Origin",corsOrigin.toUtf8());
+		response.setHeader("Access-Control-Allow-Methods","GET, PUT, POST, HEAD, OPTIONS");
+		response.setHeader("Vary","Origin");
+	}
 
 	if(usePassword)
 	{
@@ -217,6 +233,17 @@ void RequestHandler::setPassword(const QString &pw)
 	passwordReply = "Basic " + arr.toBase64();
 }
 
+void RequestHandler::setEnableCors(bool v)
+{
+	enableCors = v;
+}
+
+void RequestHandler::setCorsOrigin(const QString &origin)
+{
+	corsOrigin = origin;
+}
+
+
 void RequestHandler::refreshTemplates()
 {
 	//multiple threads can potentially enter here,
@@ -255,7 +282,7 @@ void RequestHandler::refreshTemplates()
 				Template tmp(f);
 				tmp.translate(*transProv);
 				//check if the file was correctly loaded
-				if(tmp.size()>0)
+				if(!tmp.isEmpty())
 				{
 					templateMap.insert('/'+line.toUtf8(),tmp);
 				}
@@ -269,4 +296,13 @@ void RequestHandler::refreshTemplates()
 	{
 		qWarning()<<"[RemoteControl] "<<transFileList.fileName()<<" could not be opened, can not automatically translate files with StelTranslator!";
 	}
+}
+
+void RequestHandler::handleCorsPreflightRequest(HttpRequest &request, HttpResponse &response) {
+	response.setStatus(204,"No Content");
+	response.setHeader("Access-Control-Allow-Origin",corsOrigin.toUtf8());
+	response.setHeader("Access-Control-Allow-Methods","GET, POST");
+	response.setHeader("Access-Control-Allow-Headers",request.getHeader("Access-Control-Request-Headers"));
+	response.setHeader("Access-Control-Max-Age","0");
+	response.setHeader("Vary","Origin");
 }

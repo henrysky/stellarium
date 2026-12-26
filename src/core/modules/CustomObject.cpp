@@ -17,7 +17,7 @@
  */
 
 #include "CustomObject.hpp"
-#include "CustomObjectMgr.hpp"
+#include "Planet.hpp"
 #include "StelObject.hpp"
 #include "StelPainter.hpp"
 #include "StelApp.hpp"
@@ -25,23 +25,24 @@
 #include "StelTextureMgr.hpp"
 #include "StelFileMgr.hpp"
 #include "StelTexture.hpp"
-#include "StelTranslator.hpp"
-#include "StelModuleMgr.hpp"
 #include "StelProjector.hpp"
+#include "StelUtils.hpp"
 
 const QString CustomObject::CUSTOMOBJECT_TYPE = QStringLiteral("CustomObject");
 Vec3f CustomObject::markerColor = Vec3f(0.1f,1.0f,0.1f);
 float CustomObject::markerSize = 1.f;
+float CustomObject::selectPriority = 0.f;
 
-CustomObject::CustomObject(const QString& codesignation, const Vec3d& coordinates, const bool isVisible)
+CustomObject::CustomObject(const QString& codesignation, const Vec3d& coordJ2000, const bool isaMarker)
 	: initialized(false)
-	, XYZ(coordinates)
-	, markerTexture(Q_NULLPTR)
+	, XYZ(coordJ2000)
+	, markerTexture(StelApp::getInstance().getTextureManager().createTexture(StelFileMgr::getInstallationDir()+"/textures/cross.png"))
 	, designation(codesignation)
-	, isMarker(isVisible)
+	, isMarker(isaMarker)
+	, objectType(isaMarker ? N_("custom marker") : N_("custom object"))
 {
-	markerTexture = StelApp::getInstance().getTextureManager().createTexture(StelFileMgr::getInstallationDir()+"/textures/cross.png");
-	initialized = true;	
+	XYZ.normalize();
+	initialized = true;
 }
 
 CustomObject::~CustomObject()
@@ -51,7 +52,8 @@ CustomObject::~CustomObject()
 
 float CustomObject::getSelectPriority(const StelCore* core) const
 {
-	return StelObject::getSelectPriority(core)-2.f;
+	Q_UNUSED(core)
+	return selectPriority;
 }
 
 QString CustomObject::getNameI18n() const
@@ -60,7 +62,10 @@ QString CustomObject::getNameI18n() const
 	if (isMarker)
 	{
 		QStringList cod = designation.split(" ");
-		r = QString("%1 %2").arg(q_(cod.at(0))).arg(cod.at(1));
+		if (cod.count()>1)
+			r = QString("%1 %2").arg(q_(cod.at(0)), cod.at(1));
+		else
+			r = q_(r);
 	}
 	return r;
 }
@@ -74,65 +79,70 @@ QString CustomObject::getInfoString(const StelCore* core, const InfoStringGroup&
 		oss << "<h2>" << getNameI18n() << "</h2>";
 
 	if (flags&ObjectType)
-	{
-		if (isMarker)
-			oss << q_("Type: <b>%1</b>").arg(q_("custom marker")) << "<br />";
-		else
-			oss << q_("Type: <b>%1</b>").arg(q_("custom object")) << "<br />";
-	}
+		oss << QString("%1: <b>%2</b>").arg(q_("Type"), getObjectTypeI18n()) << "<br />";
 
 	// Ra/Dec etc.
-	oss << getPositionInfoString(core, flags);
+	oss << getCommonInfoString(core, flags);
+	oss << getSolarLunarInfoString(core, flags);
 	postProcessInfoString(str, flags);
 	return str;
 }
 
 Vec3f CustomObject::getInfoColor(void) const
 {
-	return Vec3f(1.0, 1.0, 1.0);
+	return Vec3f(1.f, 1.f, 1.f);
+}
+
+Vec3d CustomObject::getJ2000EquatorialPos(const StelCore* core) const
+{
+	if (getEnglishName()=="NCP") // regions: https://simbad.cds.unistra.fr/simbad/sim-basic?Ident=NCP&submit=SIMBAD+search
+		return XYZ;
+
+	if  (!isMarker && (core && core->getUseAberration() && core->getCurrentPlanet()))
+	{
+		const Vec3d vel = core->getAberrationVec(core->getJDE());
+		Vec3d pos=XYZ+vel;
+		pos.normalize();
+		return pos;
+	}
+	else
+		return XYZ;
 }
 
 float CustomObject::getVMagnitude(const StelCore* core) const
 {
-	Q_UNUSED(core);
+	Q_UNUSED(core)
 	if (isMarker)
 		return 3.f;
 	else
 		return 99.f;
 }
 
-double CustomObject::getAngularSize(const StelCore*) const
-{
-	return 0.00001;
-}
-
 void CustomObject::update(double deltaTime)
 {
-	labelsFader.update((int)(deltaTime*1000));
+	labelsFader.update(static_cast<int>(deltaTime*1000));
 }
 
 void CustomObject::draw(StelCore* core, StelPainter *painter)
 {
-	Q_UNUSED(core);
 	Vec3d pos;
 	// Check visibility of custom object
-	if (!(painter->getProjector()->projectCheck(XYZ, pos)))
+	if (!(painter->getProjector()->projectCheck(getJ2000EquatorialPos(core), pos)))
 		return;
 
 	painter->setBlending(true, GL_ONE, GL_ONE);
-	painter->setColor(markerColor[0], markerColor[1], markerColor[2], 1.f);
+	painter->setColor(markerColor, 1.f);
 
 	if (isMarker)
 	{
 		markerTexture->bind();
-		float size = getAngularSize(Q_NULLPTR)*M_PI/180.*painter->getProjector()->getPixelPerRadAtCenter();
-		float shift = markerSize + size/1.6f;
+		const float shift = markerSize + 2.f;
 
-		painter->drawSprite2dMode(pos[0], pos[1], markerSize);
+		painter->drawSprite2dMode(static_cast<float>(pos[0]), static_cast<float>(pos[1]), markerSize);
 
 		if (labelsFader.getInterstate()<=0.f)
 		{
-			painter->drawText(pos[0], pos[1], getNameI18n(), 0, shift, shift, false);
+			painter->drawText(static_cast<float>(pos[0]), static_cast<float>(pos[1]), getNameI18n(), 0, shift, shift, false);
 		}
 	}
 }

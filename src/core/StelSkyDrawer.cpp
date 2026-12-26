@@ -25,17 +25,21 @@
 #include "StelToneReproducer.hpp"
 #include "StelTextureMgr.hpp"
 #include "StelApp.hpp"
+#include "StelSRGB.hpp"
 #include "StelCore.hpp"
-#include "StelUtils.hpp"
 #include "StelMovementMgr.hpp"
 #include "StelPainter.hpp"
+#include "StelMainView.hpp"
+#include "precession.h"
 
 #include "StelModuleMgr.hpp"
 #include "LandscapeMgr.hpp"
 #include "Landscape.hpp"
 
 #include <QOpenGLContext>
+#include <QOpenGLVertexArrayObject>
 #include <QOpenGLShaderProgram>
+#include <QOpenGLBuffer>
 #include <QStringList>
 #include <QSettings>
 #include <QDebug>
@@ -48,32 +52,37 @@
 StelSkyDrawer::StelSkyDrawer(StelCore* acore) :
 	core(acore),
 	eye(acore->getToneReproducer()),
+	vao(new QOpenGLVertexArrayObject),
+	vbo(new QOpenGLBuffer(QOpenGLBuffer::VertexBuffer)),
 	maxAdaptFov(180.f),
 	minAdaptFov(0.1f),
 	lnfovFactor(0.f),
 	flagStarTwinkle(false),
 	flagForcedTwinkle(false),
 	twinkleAmount(0.0),
+	flagDrawBigStarHalo(true),
+	flagStarSpiky(false),
 	flagStarMagnitudeLimit(false),
 	flagNebulaMagnitudeLimit(false),
 	flagPlanetMagnitudeLimit(false),
-	starRelativeScale(1.f),
-	starAbsoluteScaleF(1.f),
+	starRelativeScale(1.),
+	starAbsoluteScaleF(1.),
 	starLinearScale(19.569f),
 	limitMagnitude(-100.f),
 	limitLuminance(0.f),
 	customStarMagLimit(0.0),
 	customNebulaMagLimit(0.0),
 	customPlanetMagLimit(0.0),
-	bortleScaleIndex(3),
 	inScale(1.f),
 	starShaderProgram(Q_NULLPTR),
 	starShaderVars(StarShaderVars()),
 	nbPointSources(0),
-	maxPointSources(1000),
 	maxLum(0.f),
 	oldLum(-1.f),
+	coronaMeshDim(5), // low odd number: 3/5/7
+	coronaTextureCoords(),
 	flagLuminanceAdaptation(false),
+	daylightLabelThreshold(250.0),
 	big3dModelHaloRadius(150.f)
 {
 	setObjectName("StelSkyDrawer");
@@ -81,36 +90,26 @@ StelSkyDrawer::StelSkyDrawer(StelCore* acore) :
 	initColorTableFromConfigFile(conf);
 
 	setFlagHasAtmosphere(conf->value("landscape/flag_atmosphere", true).toBool());
-	setTwinkleAmount(conf->value("stars/star_twinkle_amount",0.3).toFloat());
+	setTwinkleAmount(conf->value("stars/star_twinkle_amount",0.3).toDouble());
 	setFlagTwinkle(conf->value("stars/flag_star_twinkle",true).toBool());
 	setFlagForcedTwinkle(conf->value("stars/flag_forced_twinkle",false).toBool());
+	setFlagDrawBigStarHalo(conf->value("stars/flag_star_halo",true).toBool());
+	flagStarSpiky=(conf->value("stars/flag_star_spiky", false).toBool()); // too early to use the set method here!
 	setMaxAdaptFov(conf->value("stars/mag_converter_max_fov",70.0).toFloat());
 	setMinAdaptFov(conf->value("stars/mag_converter_min_fov",0.1).toFloat());
 	setFlagLuminanceAdaptation(conf->value("viewing/use_luminance_adaptation",true).toBool());
-	setFlagStarMagnitudeLimit((conf->value("astro/flag_star_magnitude_limit", false).toBool()));
-	setCustomStarMagnitudeLimit(conf->value("astro/star_magnitude_limit", 6.5).toFloat());
-	setFlagPlanetMagnitudeLimit((conf->value("astro/flag_planet_magnitude_limit", false).toBool()));
-	setCustomPlanetMagnitudeLimit(conf->value("astro/planet_magnitude_limit", 6.5).toFloat());
-	setFlagNebulaMagnitudeLimit((conf->value("astro/flag_nebula_magnitude_limit", false).toBool()));
-	setCustomNebulaMagnitudeLimit(conf->value("astro/nebula_magnitude_limit", 8.5).toFloat());
+	setDaylightLabelThreshold(conf->value("viewing/sky_brightness_label_threshold", 250.0).toDouble());
+	setFlagStarMagnitudeLimit(conf->value("astro/flag_star_magnitude_limit", false).toBool());
+	setCustomStarMagnitudeLimit(conf->value("astro/star_magnitude_limit", 6.5).toDouble());
+	setFlagPlanetMagnitudeLimit(conf->value("astro/flag_planet_magnitude_limit", false).toBool());
+	setCustomPlanetMagnitudeLimit(conf->value("astro/planet_magnitude_limit", 6.5).toDouble());
+	setFlagNebulaMagnitudeLimit(conf->value("astro/flag_nebula_magnitude_limit", false).toBool());
+	setCustomNebulaMagnitudeLimit(conf->value("astro/nebula_magnitude_limit", 8.5).toDouble());
 
-	bool ok=true;
-
-	setBortleScaleIndex(conf->value("stars/init_bortle_scale",3).toInt(&ok));
-	if (!ok)
-		setBortleScaleIndex(3);
-
-	setRelativeStarScale(conf->value("stars/relative_scale",1.0).toFloat(&ok));
-	if (!ok)
-		setRelativeStarScale(1.0);
-
-	setAbsoluteStarScale(conf->value("stars/absolute_scale",1.0).toFloat(&ok));
-	if (!ok)
-		setAbsoluteStarScale(1.0);
-
-	setExtinctionCoefficient(conf->value("landscape/atmospheric_extinction_coefficient",0.13).toDouble(&ok));
-	if (!ok)
-		setExtinctionCoefficient(0.2);
+	setLightPollutionLuminance(conf->value("stars/init_light_pollution_luminance", StelCore::bortleScaleIndexToLuminance(3)).toFloat());
+	setRelativeStarScale(conf->value("stars/relative_scale", 1.0).toDouble());
+	setAbsoluteStarScale(conf->value("stars/absolute_scale", 1.0).toDouble());
+	setExtinctionCoefficient(conf->value("landscape/atmospheric_extinction_coefficient", 0.13).toDouble());
 
 	const QString extinctionMode = conf->value("astro/extinction_mode_below_horizon", "zero").toString();
 	// zero by default
@@ -119,16 +118,16 @@ StelSkyDrawer::StelSkyDrawer(StelCore* acore) :
 	else if (extinctionMode=="max")
 		extinction.setUndergroundExtinctionMode(Extinction::UndergroundExtinctionMax);
 
-	setAtmosphereTemperature(conf->value("landscape/temperature_C",15.0).toDouble(&ok));
-	if (!ok)
-		setAtmosphereTemperature(15.0);
+	setAtmosphereTemperature(conf->value("landscape/temperature_C", 15.0).toDouble());
+	setAtmospherePressure(conf->value("landscape/pressure_mbar", 1013.0).toDouble());
 
-	setAtmospherePressure(conf->value("landscape/pressure_mbar",1013.0).toDouble(&ok));
-	if (!ok)
-		setAtmospherePressure(1013.0);
+	// four extras for finetuning
+	setFlagDrawSunAfterAtmosphere(conf->value("landscape/draw_sun_after_atmosphere",false).toBool());
+	setFlagEarlySunHalo(conf->value("landscape/early_solar_halo",false).toBool());
+	setFlagTfromK(conf->value("landscape/use_T_from_k",false).toBool());
+	setT(conf->value("landscape/turbidity",5.).toDouble());
 
-	// Initialize buffers for use by gl vertex array	
-	
+	// Initialize buffers for use by gl vertex array
 	vertexArray = new StarVertex[maxPointSources*6];
 	
 	textureCoordArray = new unsigned char[maxPointSources*6*2];
@@ -136,7 +135,23 @@ StelSkyDrawer::StelSkyDrawer(StelCore* acore) :
 	{
 		static const unsigned char texElems[] = {0, 0, 255, 0, 255, 255, 0, 0, 255, 255, 0, 255};
 		unsigned char* elem = &textureCoordArray[i*6*2];
-		memcpy(elem, texElems, 12);
+		std::memcpy(elem, texElems, 12);
+	}
+	texImgHalo=QImage(StelFileMgr::getInstallationDir()+"/textures/star16x16.png");
+	texImgHaloSpiky=QImage(StelFileMgr::getInstallationDir()+"/textures/star16x16_rays.png");
+
+	// Tessellate texture into an equispaced 5x5 field. Vertices have to be computed per frame.
+	for (int j=0;j<coronaMeshDim-1;++j)
+	{
+		for (int i=0;i<coronaMeshDim-1;++i)
+		{
+			coronaTextureCoords << Vec2f((float(i))/(coronaMeshDim-1),     (float(j))/(coronaMeshDim-1));
+			coronaTextureCoords << Vec2f((float(i)+1.f)/(coronaMeshDim-1), (float(j))/(coronaMeshDim-1));
+			coronaTextureCoords << Vec2f((float(i))/(coronaMeshDim-1),     (float(j)+1.f)/(coronaMeshDim-1));
+			coronaTextureCoords << Vec2f((float(i)+1.f)/(coronaMeshDim-1), (float(j))/(coronaMeshDim-1));
+			coronaTextureCoords << Vec2f((float(i)+1.f)/(coronaMeshDim-1), (float(j)+1.f)/(coronaMeshDim-1));
+			coronaTextureCoords << Vec2f((float(i))/(coronaMeshDim-1),     (float(j)+1.f)/(coronaMeshDim-1));
+		}
 	}
 }
 
@@ -157,7 +172,8 @@ void StelSkyDrawer::init()
 	initializeOpenGLFunctions();
 
 	// Load star texture no mipmap:
-	texHalo = StelApp::getInstance().getTextureManager().createTexture(StelFileMgr::getInstallationDir()+"/textures/star16x16.png");
+	texHalo = StelApp::getInstance().getTextureManager().createTexture(texImgHalo);
+	texHaloRayed = StelApp::getInstance().getTextureManager().createTexture(texImgHaloSpiky);
 	texBigHalo = StelApp::getInstance().getTextureManager().createTexture(StelFileMgr::getInstallationDir()+"/textures/haloLune.png");
 	texSunHalo = StelApp::getInstance().getTextureManager().createTexture(StelFileMgr::getInstallationDir()+"/textures/halo.png");	
 	texSunCorona = StelApp::getInstance().getTextureManager().createTexture(StelFileMgr::getInstallationDir()+"/textures/corona.png");
@@ -165,31 +181,31 @@ void StelSkyDrawer::init()
 	// Create shader program
 	QOpenGLShader vshader(QOpenGLShader::Vertex);
 	const char *vsrc =
-		"attribute mediump vec2 pos;\n"
-		"attribute mediump vec2 texCoord;\n"
-		"attribute mediump vec3 color;\n"
+		"ATTRIBUTE mediump vec2 pos;\n"
+		"ATTRIBUTE mediump vec2 texCoord;\n"
+		"ATTRIBUTE mediump vec3 color;\n"
 		"uniform mediump mat4 projectionMatrix;\n"
-		"varying mediump vec2 texc;\n"
-		"varying mediump vec3 outColor;\n"
+		"VARYING mediump vec2 texc;\n"
+		"VARYING mediump vec3 outColor;\n"
 		"void main(void)\n"
 		"{\n"
 		"    gl_Position = projectionMatrix * vec4(pos.x, pos.y, 0, 1);\n"
 		"    texc = texCoord;\n"
 		"    outColor = color;\n"
 		"}\n";
-	vshader.compileSourceCode(vsrc);
+	vshader.compileSourceCode(StelOpenGL::globalShaderPrefix(StelOpenGL::VERTEX_SHADER) + vsrc);
 	if (!vshader.log().isEmpty()) { qWarning() << "StelSkyDrawer::init(): Warnings while compiling vshader: " << vshader.log(); }
 
 	QOpenGLShader fshader(QOpenGLShader::Fragment);
 	const char *fsrc =
-		"varying mediump vec2 texc;\n"
-		"varying mediump vec3 outColor;\n"
+		"VARYING mediump vec2 texc;\n"
+		"VARYING mediump vec3 outColor;\n"
 		"uniform sampler2D tex;\n"
 		"void main(void)\n"
 		"{\n"
-		"    gl_FragColor = texture2D(tex, texc)*vec4(outColor, 1.);\n"
+		"    FRAG_COLOR = texture2D(tex, texc)*vec4(outColor, 1.);\n"
 		"}\n";
-	fshader.compileSourceCode(fsrc);
+	fshader.compileSourceCode(StelOpenGL::globalShaderPrefix(StelOpenGL::FRAGMENT_SHADER) + fsrc);
 	if (!fshader.log().isEmpty()) { qWarning() << "StelSkyDrawer::init(): Warnings while compiling fshader: " << fshader.log(); }
 
 	starShaderProgram = new QOpenGLShaderProgram(QOpenGLContext::currentContext());
@@ -202,12 +218,60 @@ void StelSkyDrawer::init()
 	starShaderVars.color = starShaderProgram->attributeLocation("color");
 	starShaderVars.texture = starShaderProgram->uniformLocation("tex");
 
+	vbo->create();
+	vbo->bind();
+	vbo->setUsagePattern(QOpenGLBuffer::StreamDraw);
+	vbo->allocate(maxPointSources*6*sizeof(StarVertex) + maxPointSources*6*2);
+
+	if(vao->create())
+	{
+		vao->bind();
+		setupCurrentVAO();
+		vao->release();
+	}
+
+	vbo->release();
+
 	update(0);
+}
+
+void StelSkyDrawer::setupCurrentVAO()
+{
+	vbo->bind();
+	starShaderProgram->setAttributeBuffer(starShaderVars.pos, GL_FLOAT, 0, 2, sizeof(StarVertex));
+	starShaderProgram->setAttributeBuffer(starShaderVars.color, GL_UNSIGNED_BYTE, offsetof(StarVertex,color), 3, sizeof(StarVertex));
+	starShaderProgram->setAttributeBuffer(starShaderVars.texCoord, GL_UNSIGNED_BYTE, maxPointSources*6*sizeof(StarVertex), 2, 0);
+	vbo->release();
+	starShaderProgram->enableAttributeArray(starShaderVars.pos);
+	starShaderProgram->enableAttributeArray(starShaderVars.color);
+	starShaderProgram->enableAttributeArray(starShaderVars.texCoord);
+}
+
+void StelSkyDrawer::bindVAO()
+{
+	if(vao->isCreated())
+		vao->bind();
+	else
+		setupCurrentVAO();
+}
+
+void StelSkyDrawer::releaseVAO()
+{
+	if(vao->isCreated())
+	{
+		vao->release();
+	}
+	else
+	{
+		starShaderProgram->disableAttributeArray(starShaderVars.pos);
+		starShaderProgram->disableAttributeArray(starShaderVars.color);
+		starShaderProgram->disableAttributeArray(starShaderVars.texCoord);
+	}
 }
 
 void StelSkyDrawer::update(double)
 {
-	float fov = core->getMovementMgr()->getCurrentFov();
+	float fov = static_cast<float>(core->getMovementMgr()->getCurrentFov());
 	if (fov > maxAdaptFov)
 	{
 		fov = maxAdaptFov;
@@ -218,15 +282,17 @@ void StelSkyDrawer::update(double)
 			fov = minAdaptFov;
 	}
 
-	// GZ: Light pollution must take global atmosphere setting into acount!
-	// moved parts from setBortleScale() here
-	// These value have been calibrated by hand, looking at the faintest star in stellarium at around 40 deg FOV
-	// They should roughly match the scale described at http://en.wikipedia.org/wiki/Bortle_Dark-Sky_Scale
-	static const float bortleToInScale[9] = {2.45f, 1.55f, 1.0f, 0.63f, 0.40f, 0.24f, 0.23f, 0.145f, 0.09f};
 	if (getFlagHasAtmosphere() && core->getJD()>2387627.5) // JD given is J1825.0; ignore Bortle scale index before that.
-	    setInputScale(bortleToInScale[bortleScaleIndex-1]);
+	{
+        // GZ: Light pollution must take global atmosphere setting into account!
+        // moved parts from setBortleScale() here
+        // This formula is a fit to a set of values calibrated by hand, looking at the faintest star in stellarium at around 40 deg FOV.
+        // It should roughly match the scale described at http://en.wikipedia.org/wiki/Bortle_Dark-Sky_Scale
+		const auto nelm = StelCore::luminanceToNELM(lightPollutionLuminance);
+		setInputScale(3.3541f*std::exp(-0.404f*(16.5f-2*nelm)));
+	}
 	else
-	    setInputScale(bortleToInScale[0]);
+	    setInputScale(2.45f);
 
 	// This factor is fully arbitrary. It corresponds to the collecting area x exposure time of the instrument
 	// It is based on a power law, so that it varies progressively with the FOV to smoothly switch from human
@@ -239,7 +305,7 @@ void StelSkyDrawer::update(double)
 	lnfovFactor = std::log(1.f/50.f*2025000.f* 60.f*60.f / (fov*fov) / (EYE_RESOLUTION*EYE_RESOLUTION)/powFactor/1.4f);
 
 	// Precompute
-	starLinearScale = std::pow(35.f*2.0f*starAbsoluteScaleF, 1.40f/2.f*starRelativeScale);
+	starLinearScale = static_cast<float>(std::pow(35.*2.0*starAbsoluteScaleF, 1.40*0.5*starRelativeScale));
 
 	// update limit mag
 	limitMagnitude = computeLimitMagnitude();
@@ -259,16 +325,15 @@ float StelSkyDrawer::computeLimitMagnitude() const
 	while (std::fabs(lim-a)>0.05f)
 	{
 		computeRCMag(lim, &rcmag);
+		float tmp = lim;
 		if (rcmag.radius<=0.f)
 		{
-			float tmp = lim;
-			lim=(a+lim)*0.5;
+			lim=(a+lim)*0.5f;
 			b=tmp;
 		}
 		else
 		{
-			float tmp = lim;
-			lim=(b+lim)*0.5;
+			lim=(b+lim)*0.5f;
 			a=tmp;
 		}
 		++safety;
@@ -288,20 +353,19 @@ float StelSkyDrawer::computeLimitLuminance() const
 	float b=500000.f;
 	float lim=40.f;
 	int safety=0;
-	float adaptL;
-	while (std::fabs(lim-a)>0.05)
+	while (std::fabs(lim-a)>0.05f)
 	{
-		adaptL = eye->adaptLuminanceScaled(lim);
+		float adaptL = eye->adaptLuminanceScaled(lim);
 		if (adaptL<=0.05f) // Object considered not visible if its adapted scaled luminance<0.05
 		{
 			float tmp = lim;
-			lim=(b+lim)*0.5;
+			lim=(b+lim)*0.5f;
 			a=tmp;
 		}
 		else
 		{
 			float tmp = lim;
-			lim=(a+lim)*0.5;
+			lim=(a+lim)*0.5f;
 			b=tmp;
 		}
 		++safety;
@@ -320,7 +384,7 @@ float StelSkyDrawer::pointSourceMagToLnLuminance(float mag) const
 	return -0.92103f*(mag + 12.12331f) + lnfovFactor;
 }
 
-float StelSkyDrawer::pointSourceLuminanceToMag(float lum)
+float StelSkyDrawer::pointSourceLuminanceToMag(float lum) const
 {
 	return (std::log(lum) - lnfovFactor)/-0.92103f - 12.12331f;
 }
@@ -340,9 +404,8 @@ float StelSkyDrawer::luminanceToSurfacebrightness(float lum)
 // Compute RMag and CMag from magnitude for a point source.
 bool StelSkyDrawer::computeRCMag(float mag, RCMag* rcMag) const
 {
-	rcMag->radius = eye->adaptLuminanceScaledLn(pointSourceMagToLnLuminance(mag), starRelativeScale*1.40f/2.f);
+	rcMag->radius = eye->adaptLuminanceScaledLn(pointSourceMagToLnLuminance(mag), static_cast<float>(starRelativeScale)*1.40f*0.5f);
 	rcMag->radius *=starLinearScale;
-
 	// Use now statically min_rmag = 0.5, because higher and too small values look bad
 	if (rcMag->radius < 0.3f)
 	{
@@ -372,6 +435,7 @@ bool StelSkyDrawer::computeRCMag(float mag, RCMag* rcMag) const
 			rcMag->radius=MAX_LINEAR_RADIUS+std::sqrt(1.f+rcMag->radius-MAX_LINEAR_RADIUS)-1.f;
 		}
 	}
+	rcMag->radius *= StelApp::getInstance().getScreenScale();
 	return true;
 }
 
@@ -386,82 +450,89 @@ void StelSkyDrawer::preDrawPointSource(StelPainter* p)
 }
 
 // Finalize the drawing of point sources
-void StelSkyDrawer::postDrawPointSource(StelPainter* sPainter)
+void StelSkyDrawer::postDrawPointSource(StelPainter* sPainter, bool drawInCorona)
 {
 	Q_ASSERT(sPainter);
 
 	if (nbPointSources==0)
 		return;
-	texHalo->bind();
+	if (drawInCorona)
+	{
+		// Test whether this call is misplaced. TODO: Cleanup in summer of 2026.
+		Q_ASSERT(0);
+	}
+	if (flagStarSpiky)
+		texHaloRayed->bind();
+	else
+		texHalo->bind();
 	sPainter->setBlending(true, GL_ONE, GL_ONE);
 
-	const Mat4f& m = sPainter->getProjector()->getProjectionMatrix();
-	const QMatrix4x4 qMat(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15]);
-	
-	Q_ASSERT(sizeof(StarVertex)==12);
-	
+	const QMatrix4x4 qMat=sPainter->getProjector()->getProjectionMatrix().toQMatrix();
+
+	vbo->bind();
+	vbo->write(0, vertexArray, nbPointSources*6*sizeof(StarVertex));
+	vbo->write(maxPointSources*6*sizeof(StarVertex), textureCoordArray, nbPointSources*6*2);
+	vbo->release();
+
 	starShaderProgram->bind();
-	starShaderProgram->setAttributeArray(starShaderVars.pos, GL_FLOAT, (GLfloat*)vertexArray, 2, 12);
-	starShaderProgram->enableAttributeArray(starShaderVars.pos);
-	starShaderProgram->setAttributeArray(starShaderVars.color, GL_UNSIGNED_BYTE, (GLubyte*)&(vertexArray[0].color), 3, 12);
-	starShaderProgram->enableAttributeArray(starShaderVars.color);
 	starShaderProgram->setUniformValue(starShaderVars.projectionMatrix, qMat);
-	starShaderProgram->setAttributeArray(starShaderVars.texCoord, GL_UNSIGNED_BYTE, (GLubyte*)textureCoordArray, 2, 0);
-	starShaderProgram->enableAttributeArray(starShaderVars.texCoord);
 	
-	glDrawArrays(GL_TRIANGLES, 0, nbPointSources*6);
-	
-	starShaderProgram->disableAttributeArray(starShaderVars.pos);
-	starShaderProgram->disableAttributeArray(starShaderVars.color);
-	starShaderProgram->disableAttributeArray(starShaderVars.texCoord);
+	bindVAO();
+	glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(nbPointSources)*6);
+	releaseVAO();
+
 	starShaderProgram->release();
 	
 	nbPointSources = 0;
 }
 
 // Draw a point source halo.
-bool StelSkyDrawer::drawPointSource(StelPainter* sPainter, const Vec3f& v, const RCMag& rcMag, const Vec3f& color, bool checkInScreen, float twinkleFactor)
+bool StelSkyDrawer::drawPointSource(StelPainter* sPainter, const Vec3d& v, const RCMag& rcMag, const Vec3f& color, bool checkInScreen, float twinkleFactor)
 {
 	Q_ASSERT(sPainter);
 
 	if (rcMag.radius<=0.f)
 		return false;
 
-	Vec3f win;
+	Vec3d win;
 	if (!(checkInScreen ? sPainter->getProjector()->projectCheck(v, win) : sPainter->getProjector()->project(v, win)))
 		return false;
 
 	const float radius = rcMag.radius;
-	// Random coef for star twinkling. twinkleFactor can introduce height-dependent twinkling.
-	const float tw = (flagStarTwinkle && (flagHasAtmosphere || flagForcedTwinkle)) ? (1.f-twinkleFactor*twinkleAmount*qrand()/RAND_MAX)*rcMag.luminance : rcMag.luminance;
+	const float frand=StelApp::getInstance().getRandF();
 
+	// Random coef for star twinkling. twinkleFactor can introduce height-dependent twinkling.
+	const float tw = ((flagStarTwinkle && (flagHasAtmosphere || flagForcedTwinkle))) ? (1.f-twinkleFactor*static_cast<float>(twinkleAmount)*frand)*rcMag.luminance : rcMag.luminance;
+
+	const float scale = StelApp::getInstance().getScreenScale();
 	// If the rmag is big, draw a big halo
-	if (radius>MAX_LINEAR_RADIUS+5.f)
+	const float bigHaloThresholdRadius = (MAX_LINEAR_RADIUS+5)*scale;
+	if (flagDrawBigStarHalo && radius > bigHaloThresholdRadius)
 	{
-		float cmag = qMin(rcMag.luminance,(float)(radius-(MAX_LINEAR_RADIUS+5.f))/30.f);
-		float rmag = 150.f;
-		if (cmag>1.f)
-			cmag = 1.f;
+		const float cmag = qMin(1.0f, qMin(rcMag.luminance, (radius-bigHaloThresholdRadius)/30.f/scale));
+		const float rmag = 150.f * scale;
 
 		texBigHalo->bind();
 		sPainter->setBlending(true, GL_ONE, GL_ONE);
-		sPainter->setColor(color[0]*cmag, color[1]*cmag, color[2]*cmag);
+		sPainter->setColor(color*cmag);
 		sPainter->drawSprite2dModeNoDeviceScale(win[0], win[1], rmag);
 	}
 
-	unsigned char starColor[3] = {0, 0, 0};
-	starColor[0] = (unsigned char)std::min((int)(color[0]*tw*255+0.5f), 255);
-	starColor[1] = (unsigned char)std::min((int)(color[1]*tw*255+0.5f), 255);
-	starColor[2] = (unsigned char)std::min((int)(color[2]*tw*255+0.5f), 255);
+	const auto starColorVec = colorToShader(color*tw+Vec3f(0.5/255))*255;
+	const uint8_t starColor[3] = {
+		static_cast<uint8_t>(std::min(starColorVec[0], 255.f)),
+		static_cast<uint8_t>(std::min(starColorVec[1], 255.f)),
+		static_cast<uint8_t>(std::min(starColorVec[2], 255.f)),
+	};
 	
 	// Store the drawing instructions in the vertex arrays
 	StarVertex* vx = &(vertexArray[nbPointSources*6]);
-	vx->pos.set(win[0]-radius,win[1]-radius); memcpy(vx->color, starColor, 3); ++vx;
-	vx->pos.set(win[0]+radius,win[1]-radius); memcpy(vx->color, starColor, 3); ++vx;
-	vx->pos.set(win[0]+radius,win[1]+radius); memcpy(vx->color, starColor, 3); ++vx;
-	vx->pos.set(win[0]-radius,win[1]-radius); memcpy(vx->color, starColor, 3); ++vx;
-	vx->pos.set(win[0]+radius,win[1]+radius); memcpy(vx->color, starColor, 3); ++vx;
-	vx->pos.set(win[0]-radius,win[1]+radius); memcpy(vx->color, starColor, 3); ++vx;
+	vx->pos.set(win[0]-radius,win[1]-radius); std::memcpy(vx->color, starColor, 3); ++vx;
+	vx->pos.set(win[0]+radius,win[1]-radius); std::memcpy(vx->color, starColor, 3); ++vx;
+	vx->pos.set(win[0]+radius,win[1]+radius); std::memcpy(vx->color, starColor, 3); ++vx;
+	vx->pos.set(win[0]-radius,win[1]-radius); std::memcpy(vx->color, starColor, 3); ++vx;
+	vx->pos.set(win[0]+radius,win[1]+radius); std::memcpy(vx->color, starColor, 3); ++vx;
+	vx->pos.set(win[0]-radius,win[1]+radius); std::memcpy(vx->color, starColor, 3); ++vx;
 
 	++nbPointSources;
 	if (nbPointSources>=maxPointSources)
@@ -473,52 +544,110 @@ bool StelSkyDrawer::drawPointSource(StelPainter* sPainter, const Vec3f& v, const
 }
 
 // Draw's the Sun's corona during a solar eclipse on Earth.
-void StelSkyDrawer::drawSunCorona(StelPainter* painter, const Vec3f& v, float radius, const Vec3f& color, const float alpha)
+// painter: in FrameJ2000
+// posJ2000: solar position, J2000
+// radius: angular radius of the sun, radians
+// color: attenuated sunlight color (extinction may have reddened the sun)
+// alpha: transparency
+void StelSkyDrawer::drawSunCorona(StelPainter* painter, const Vec3d& posJ2000, double radius, const Vec3f& color, const float alpha)
 {
+	radius *= (512.f/193.f); // Texture size is 1024, solar radius within is 192 or 193. Increase radius to the width/height of actual image, in radians.
+	double ra, dec;
+	StelUtils::rectToSphe(&ra, &dec, posJ2000);
+
+	// Define a rotation matrix around the sun that adjusts image rotation in the sky. We must unrotate from the original image orientation and adjust for the new angle of J2000 vs. ecliptic.
+	// Our corona image was made in 2008-08-01 near Khovd, Mongolia. It shows the correct parallactic angle for its location and time, we must add this, and subtract the ecliptic/equatorial angle from that date of 15.43 degrees.
+	// https://en.wikipedia.org/wiki/Rotation_matrix
+	const double eclAngle=getPrecessionAngleVondrakCurrentEpsilonA()*cos(ra);
+	const double theta=(44.65-15.43)*M_PI_180 - eclAngle; // dynamical rotation angle!
+	const double cTh=cos(theta);
+	const double mcTh=1.-cTh;
+	const double sTh=sin(theta);
+	const Mat3d R3(posJ2000[0]*posJ2000[0]*mcTh+cTh,             posJ2000[0]*posJ2000[1]*mcTh-posJ2000[2]*sTh, posJ2000[0]*posJ2000[2]*mcTh+posJ2000[1]*sTh,
+	               posJ2000[0]*posJ2000[1]*mcTh+posJ2000[2]*sTh, posJ2000[1]*posJ2000[1]*mcTh+cTh,             posJ2000[1]*posJ2000[2]*mcTh-posJ2000[0]*sTh,
+	               posJ2000[0]*posJ2000[2]*mcTh-posJ2000[1]*sTh, posJ2000[1]*posJ2000[2]*mcTh+posJ2000[0]*sTh, posJ2000[2]*posJ2000[2]*mcTh+cTh);
+
+	static QVector<Vec3d> contour(coronaTextureCoords.size());
+	contour.clear();
+	const int centerPoint=coronaMeshDim/2; // point 5:2=2 is the point index in sun's center
+	for (int j=-centerPoint;j<coronaMeshDim-1-centerPoint;++j)
+	{
+		for (int i=-centerPoint;i<coronaMeshDim-1-centerPoint;++i)
+		{
+			const double decJ0=dec+j    *(2.0*radius/(coronaMeshDim-1));
+			const double decJ1=dec+(j+1)*(2.0*radius/(coronaMeshDim-1));
+			const double cDecJ0=1./cos(decJ0);
+			const double cDecJ1=1./cos(decJ1);
+			const double dRA0=i*(2.0*radius/(coronaMeshDim-1));
+			const double dRA1=(i+1)*(2.0*radius/(coronaMeshDim-1));
+
+			Vec3d vertex;
+			StelUtils::spheToRect(ra-dRA0*cDecJ0, decJ0, vertex);
+			contour << R3*vertex;
+			StelUtils::spheToRect(ra-dRA1*cDecJ0, decJ0, vertex);
+			contour << R3*vertex;
+			StelUtils::spheToRect(ra-dRA0*cDecJ1, decJ1, vertex);
+			contour << R3*vertex;
+			StelUtils::spheToRect(ra-dRA1*cDecJ0, decJ0, vertex);
+			contour << R3*vertex;
+			StelUtils::spheToRect(ra-dRA1*cDecJ1, decJ1, vertex);
+			contour << R3*vertex;
+			StelUtils::spheToRect(ra-dRA0*cDecJ1, decJ1, vertex);
+			contour << R3*vertex;
+		}
+	}
+	Q_ASSERT(contour.length()==coronaTextureCoords.length());
+
+	coronaMesh.vertex=contour;
+	coronaMesh.texCoords=coronaTextureCoords;
+	coronaMesh.primitiveType=StelVertexArray::Triangles;
+
 	texSunCorona->bind();
-	painter->setBlending(true, GL_ONE, GL_ONE);
-
-	Vec3f win;
-	painter->getProjector()->project(v, win);
 	// For some reason we must mix color with the given alpha as well, else mixing does not work.
-	painter->setColor(color[0]*alpha, color[1]*alpha, color[2]*alpha, alpha);
-	painter->drawSprite2dMode(win[0], win[1], radius);
+	painter->setColor(color*alpha, alpha);
+	painter->setBlending(true, GL_ONE, GL_ONE);
+	painter->drawStelVertexArray(coronaMesh, false);
 
-	postDrawPointSource(painter);
+	// GZ: WHY DO WE NEED THIS?
+	postDrawPointSource(painter, true);
 }
 
 // Terminate drawing of a 3D model, draw the halo
-void StelSkyDrawer::postDrawSky3dModel(StelPainter* painter, const Vec3f& v, float illuminatedArea, float mag, const Vec3f& color)
+void StelSkyDrawer::postDrawSky3dModel(StelPainter* painter, const Vec3d& v, float illuminatedArea, float mag, const Vec3f& color, const bool isSun)
 {
+	const float scale = StelApp::getInstance().getScreenScale();
 	const float pixPerRad = painter->getProjector()->getPixelPerRadAtCenter();
 	// Assume a disk shape
-	float pixRadius = std::sqrt(illuminatedArea/(60.*60.)*M_PI/180.*M_PI/180.*(pixPerRad*pixPerRad))/M_PI;
-
+	float pixRadius = std::sqrt(illuminatedArea/(60.f*60.f)*M_PI_180f*M_PI_180f*(pixPerRad*pixPerRad))/M_PIf;
+	float pxRd = pixRadius*3.f+100.f*scale;
 	bool noStarHalo = false;
 
-	if (mag<-15.f)
+	if (isSun)
 	{
 		// Sun, halo size varies in function of the magnitude because sun as seen from pluto should look dimmer
 		// as the sun as seen from earth
 		texSunHalo->bind();
 		painter->setBlending(true, GL_ONE, GL_ONE);
 
-		float rmag = big3dModelHaloRadius*(mag+15.f)/-11.f;
-		float cmag = 1.f;
-		if (rmag<pixRadius*3.f+100.)
-			cmag = qMax(0.f, 1.f-(pixRadius*3.f+100-rmag)/100);
+		const float rmag = big3dModelHaloRadius*scale*(mag+15.f)/-11.f;
+		const float cmag = (rmag>=pxRd) ? 1.f : qMax(0.15f, 1.f-(pxRd-rmag)/100/scale); // was qMax(0, .), but this would remove the halo when sun is dim.
 		Vec3f win;
 		painter->getProjector()->project(v, win);
-		painter->setColor(color[0]*cmag, color[1]*cmag, color[2]*cmag);
+		painter->setColor(color*cmag);
 		painter->drawSprite2dModeNoDeviceScale(win[0], win[1], rmag);
 		noStarHalo = true;
 	}
 
 	// Now draw the halo according the object brightness
-	bool save = flagStarTwinkle;
+	const bool saveTwinkle = flagStarTwinkle;
 	flagStarTwinkle = false;
-	bool saveP = flagForcedTwinkle;
+	const bool saveForcedTwinkle = flagForcedTwinkle;
 	flagForcedTwinkle = false;
+	const bool saveSpiky = flagStarSpiky;
+	if (mag<-5.f) // exclude very bright objects only
+		flagStarSpiky = false;
+	else
+		flagStarSpiky = saveSpiky;
 
 	RCMag rcm;
 	computeRCMag(mag, &rcm);
@@ -528,15 +657,16 @@ void StelSkyDrawer::postDrawSky3dModel(StelPainter* painter, const Vec3f& v, flo
 	// so that the radius of the halo is small enough to be not visible (so that we see the disk)
 
 	// TODO: Change drawing halo to more realistic view of stars and planets
-	float tStart = 3.f; // Was 2.f: planet's halo is too dim
-	float tStop = 6.f;
+	float tStart = 3.f*scale; // Was 2.f: planet's halo is too dim. Atque 2020-11-12: No need to change these anymore. It appears that this has to do with halo size vs FOV (?).
+	float tStop = 6.f*scale;
 	bool truncated=false;
 
-	float maxHaloRadius = qMax(tStart*3., pixRadius*3.);
+	float maxHaloRadius = qMax(tStart*6.f, pixRadius*3.f); //Atque 2020-11-12: Careful, if tStart*6.f is too big (tStart*10.f or something), the Moon gets a ridiculously big halo.
 	if (rcm.radius>maxHaloRadius)
 	{
 		truncated = true;
-		rcm.radius=maxHaloRadius+std::sqrt(rcm.radius-maxHaloRadius);
+		// One more factor of scale here is needed to compensate for taking a square root of the already included factor
+		rcm.radius=maxHaloRadius+std::sqrt((rcm.radius-maxHaloRadius)*scale);
 	}
 
 	// Fade the halo away when the disk is too big
@@ -554,17 +684,15 @@ void StelSkyDrawer::postDrawSky3dModel(StelPainter* painter, const Vec3f& v, flo
 		float wl = findWorldLumForMag(mag, rcm.radius);
 		if (wl>0)
 		{
-			const float f = core->getMovementMgr()->getCurrentFov();
+			const float fov = static_cast<float>(core->getMovementMgr()->getCurrentFov());
 			// Report to the SkyDrawer that a very bright object (most notably Sun, Moon, bright planet)
 			// is in view. LP:1138533 correctly wants no such effect if object is hidden by landscape horizon.
 			LandscapeMgr* lmgr=GETSTELMODULE(LandscapeMgr);
 			Q_ASSERT(lmgr);
 			Landscape *landscape=lmgr->getCurrentLandscape();
 			Q_ASSERT(landscape);
-			// Preliminary: create new Vec3d here. Later: consider replacing to vec3d in the arguments!
-			Vec3d vec(v[0], v[1], v[2]);
-			float opacity=(landscape->getFlagShow() ? landscape->getOpacity(core->j2000ToAltAz(vec, StelCore::RefractionAuto)) : 0.0f);
-			reportLuminanceInFov(qMin(700.f, qMin(wl/50, (60.f*60.f)/(f*f)*6.f))*(1.0f-opacity));
+			float opacity=(landscape->getFlagShow() ? landscape->getOpacity(core->j2000ToAltAz(v, StelCore::RefractionAuto)) : 0.0f);
+			reportLuminanceInFov(qMin(700.f, qMin(wl/50, (60.f*60.f)/(fov*fov)*6.f))*(1.0f-opacity));
 		}
 	}
 
@@ -574,11 +702,12 @@ void StelSkyDrawer::postDrawSky3dModel(StelPainter* painter, const Vec3f& v, flo
 		drawPointSource(painter, v, rcm, color);
 		postDrawPointSource(painter);
 	}
-	flagStarTwinkle=save;
-	flagForcedTwinkle=saveP;
+	flagStarTwinkle=saveTwinkle;
+	flagForcedTwinkle=saveForcedTwinkle;
+	flagStarSpiky=saveSpiky;
 }
 
-float StelSkyDrawer::findWorldLumForMag(float mag, float targetRadius)
+float StelSkyDrawer::findWorldLumForMag(float mag, float targetRadius) const
 {
 	const float saveLum = eye->getWorldAdaptationLuminance();	// save
 
@@ -589,7 +718,7 @@ float StelSkyDrawer::findWorldLumForMag(float mag, float targetRadius)
 	rcmag.radius=-99;
 	float curLum = 500.f;
 	int safety=0;
-	while (std::fabs(rcmag.radius-targetRadius)>0.1)
+	while (std::fabs(rcmag.radius-targetRadius)>0.1f)
 	{
 		eye->setWorldAdaptationLuminance(curLum);
 		computeRCMag(mag, &rcmag);
@@ -654,199 +783,155 @@ void StelSkyDrawer::preDraw()
 }
 
 
-// Set the parameters so that the stars disappear at about the limit given by the bortle scale
-// See http://en.wikipedia.org/wiki/Bortle_Dark-Sky_Scale
-void StelSkyDrawer::setBortleScaleIndex(int bIndex)
+void StelSkyDrawer::setLightPollutionLuminance(const double luminance)
 {
-	if(bortleScaleIndex!=bIndex)
+	if(lightPollutionLuminance==luminance)
+		return;
+	lightPollutionLuminance=luminance;
+	StelApp::immediateSave("stars/init_light_pollution_luminance", luminance);
+	emit lightPollutionLuminanceChanged(luminance);
+}
+
+void StelSkyDrawer::setFlagStarSpiky(bool b)
+{
+	if (b!=flagStarSpiky)
 	{
-		// Associate the Bortle index (1 to 9) to inScale value
-		if (bIndex<1)
-		{
-			qWarning() << "WARNING: Bortle scale index range is [1;9], given" << bIndex;
-			bIndex = 1;
-		}
-		if (bIndex>9)
-		{
-			qWarning() << "WARNING: Bortle scale index range is [1;9], given" << bIndex;
-			bIndex = 9;
-		}
-
-		bortleScaleIndex = bIndex;
-		emit bortleScaleIndexChanged(bortleScaleIndex);
-		// GZ: I moved this block to update()
-		// These value have been calibrated by hand, looking at the faintest star in stellarium at around 40 deg FOV
-		// They should roughly match the scale described at http://en.wikipedia.org/wiki/Bortle_Dark-Sky_Scale
-		// static const float bortleToInScale[9] = {2.45, 1.55, 1.0, 0.63, 0.40, 0.24, 0.23, 0.145, 0.09};
-		// setInputScale(bortleToInScale[bIndex-1]);
+		flagStarSpiky=b;
+		StelApp::immediateSave("stars/flag_star_spiky", b);
+		emit flagStarSpikyChanged(flagStarSpiky);
 	}
 }
 
-float StelSkyDrawer::getNELMFromBortleScale() const
-{
-	float nelm = 0.f;
-	switch (getBortleScaleIndex()) {
-		case 1:
-			nelm = 7.8f; // Class 1 = NELM 7.6–8.0; average NELM is 7.8
-			break;
-		case 2:
-			nelm = 7.3f; // Class 2 = NELM 7.1–7.5; average NELM is 7.3
-			break;
-		case 3:
-			nelm = 6.8f; // Class 3 = NELM 6.6–7.0; average NELM is 6.8
-			break;
-		case 4:
-			nelm = 6.3f; // Class 4 = NELM 6.1–6.5; average NELM is 6.3
-			break;
-		case 5:
-			nelm = 5.8f; // Class 5 = NELM 5.6–6.0; average NELM is 5.8
-			break;
-		case 6:
-			nelm = 5.3f; // Class 6 = NELM 5.1-5.5; average NELM is 5.3
-			break;
-		case 7:
-			nelm = 4.8f; // Class 7 = NELM 4.6–5.0; average NELM is 4.8
-			break;
-		case 8:
-			nelm = 4.3f; // Class 8 = NELM 4.1–4.5; average NELM is 4.3
-			break;
-		case 9:
-			nelm = 4.0f; // Class 8 = NELM 4.0
-			break;
-	}
-	return nelm;
-}
-
-// New colors
+// colors for B-V display
 Vec3f StelSkyDrawer::colorTable[128] = {
-	Vec3f(0.602745,0.713725,1.000000),
-	Vec3f(0.604902,0.715294,1.000000),
-	Vec3f(0.607059,0.716863,1.000000),
-	Vec3f(0.609215,0.718431,1.000000),
-	Vec3f(0.611372,0.720000,1.000000),
-	Vec3f(0.613529,0.721569,1.000000),
-	Vec3f(0.635490,0.737255,1.000000),
-	Vec3f(0.651059,0.749673,1.000000),
-	Vec3f(0.666627,0.762092,1.000000),
-	Vec3f(0.682196,0.774510,1.000000),
-	Vec3f(0.697764,0.786929,1.000000),
-	Vec3f(0.713333,0.799347,1.000000),
-	Vec3f(0.730306,0.811242,1.000000),
-	Vec3f(0.747278,0.823138,1.000000),
-	Vec3f(0.764251,0.835033,1.000000),
-	Vec3f(0.781223,0.846929,1.000000),
-	Vec3f(0.798196,0.858824,1.000000),
-	Vec3f(0.812282,0.868236,1.000000),
-	Vec3f(0.826368,0.877647,1.000000),
-	Vec3f(0.840455,0.887059,1.000000),
-	Vec3f(0.854541,0.896470,1.000000),
-	Vec3f(0.868627,0.905882,1.000000),
-	Vec3f(0.884627,0.916862,1.000000),
-	Vec3f(0.900627,0.927843,1.000000),
-	Vec3f(0.916627,0.938823,1.000000),
-	Vec3f(0.932627,0.949804,1.000000),
-	Vec3f(0.948627,0.960784,1.000000),
-	Vec3f(0.964444,0.972549,1.000000),
-	Vec3f(0.980261,0.984313,1.000000),
-	Vec3f(0.996078,0.996078,1.000000),
-	Vec3f(1.000000,1.000000,1.000000),
-	Vec3f(1.000000,0.999643,0.999287),
-	Vec3f(1.000000,0.999287,0.998574),
-	Vec3f(1.000000,0.998930,0.997861),
-	Vec3f(1.000000,0.998574,0.997148),
-	Vec3f(1.000000,0.998217,0.996435),
-	Vec3f(1.000000,0.997861,0.995722),
-	Vec3f(1.000000,0.997504,0.995009),
-	Vec3f(1.000000,0.997148,0.994296),
-	Vec3f(1.000000,0.996791,0.993583),
-	Vec3f(1.000000,0.996435,0.992870),
-	Vec3f(1.000000,0.996078,0.992157),
-	Vec3f(1.000000,0.991140,0.981554),
-	Vec3f(1.000000,0.986201,0.970951),
-	Vec3f(1.000000,0.981263,0.960349),
-	Vec3f(1.000000,0.976325,0.949746),
-	Vec3f(1.000000,0.971387,0.939143),
-	Vec3f(1.000000,0.966448,0.928540),
-	Vec3f(1.000000,0.961510,0.917938),
-	Vec3f(1.000000,0.956572,0.907335),
-	Vec3f(1.000000,0.951634,0.896732),
-	Vec3f(1.000000,0.946695,0.886129),
-	Vec3f(1.000000,0.941757,0.875526),
-	Vec3f(1.000000,0.936819,0.864924),
-	Vec3f(1.000000,0.931881,0.854321),
-	Vec3f(1.000000,0.926942,0.843718),
-	Vec3f(1.000000,0.922004,0.833115),
-	Vec3f(1.000000,0.917066,0.822513),
-	Vec3f(1.000000,0.912128,0.811910),
-	Vec3f(1.000000,0.907189,0.801307),
-	Vec3f(1.000000,0.902251,0.790704),
-	Vec3f(1.000000,0.897313,0.780101),
-	Vec3f(1.000000,0.892375,0.769499),
-	Vec3f(1.000000,0.887436,0.758896),
-	Vec3f(1.000000,0.882498,0.748293),
-	Vec3f(1.000000,0.877560,0.737690),
-	Vec3f(1.000000,0.872622,0.727088),
-	Vec3f(1.000000,0.867683,0.716485),
-	Vec3f(1.000000,0.862745,0.705882),
-	Vec3f(1.000000,0.858617,0.695975),
-	Vec3f(1.000000,0.854490,0.686068),
-	Vec3f(1.000000,0.850362,0.676161),
-	Vec3f(1.000000,0.846234,0.666254),
-	Vec3f(1.000000,0.842107,0.656346),
-	Vec3f(1.000000,0.837979,0.646439),
-	Vec3f(1.000000,0.833851,0.636532),
-	Vec3f(1.000000,0.829724,0.626625),
-	Vec3f(1.000000,0.825596,0.616718),
-	Vec3f(1.000000,0.821468,0.606811),
-	Vec3f(1.000000,0.817340,0.596904),
-	Vec3f(1.000000,0.813213,0.586997),
-	Vec3f(1.000000,0.809085,0.577090),
-	Vec3f(1.000000,0.804957,0.567183),
-	Vec3f(1.000000,0.800830,0.557275),
-	Vec3f(1.000000,0.796702,0.547368),
-	Vec3f(1.000000,0.792574,0.537461),
-	Vec3f(1.000000,0.788447,0.527554),
-	Vec3f(1.000000,0.784319,0.517647),
-	Vec3f(1.000000,0.784025,0.520882),
-	Vec3f(1.000000,0.783731,0.524118),
-	Vec3f(1.000000,0.783436,0.527353),
-	Vec3f(1.000000,0.783142,0.530588),
-	Vec3f(1.000000,0.782848,0.533824),
-	Vec3f(1.000000,0.782554,0.537059),
-	Vec3f(1.000000,0.782259,0.540294),
-	Vec3f(1.000000,0.781965,0.543529),
-	Vec3f(1.000000,0.781671,0.546765),
-	Vec3f(1.000000,0.781377,0.550000),
-	Vec3f(1.000000,0.781082,0.553235),
-	Vec3f(1.000000,0.780788,0.556471),
-	Vec3f(1.000000,0.780494,0.559706),
-	Vec3f(1.000000,0.780200,0.562941),
-	Vec3f(1.000000,0.779905,0.566177),
-	Vec3f(1.000000,0.779611,0.569412),
-	Vec3f(1.000000,0.779317,0.572647),
-	Vec3f(1.000000,0.779023,0.575882),
-	Vec3f(1.000000,0.778728,0.579118),
-	Vec3f(1.000000,0.778434,0.582353),
-	Vec3f(1.000000,0.778140,0.585588),
-	Vec3f(1.000000,0.777846,0.588824),
-	Vec3f(1.000000,0.777551,0.592059),
-	Vec3f(1.000000,0.777257,0.595294),
-	Vec3f(1.000000,0.776963,0.598530),
-	Vec3f(1.000000,0.776669,0.601765),
-	Vec3f(1.000000,0.776374,0.605000),
-	Vec3f(1.000000,0.776080,0.608235),
-	Vec3f(1.000000,0.775786,0.611471),
-	Vec3f(1.000000,0.775492,0.614706),
-	Vec3f(1.000000,0.775197,0.617941),
-	Vec3f(1.000000,0.774903,0.621177),
-	Vec3f(1.000000,0.774609,0.624412),
-	Vec3f(1.000000,0.774315,0.627647),
-	Vec3f(1.000000,0.774020,0.630883),
-	Vec3f(1.000000,0.773726,0.634118),
-	Vec3f(1.000000,0.773432,0.637353),
-	Vec3f(1.000000,0.773138,0.640588),
-	Vec3f(1.000000,0.772843,0.643824),
-	Vec3f(1.000000,0.772549,0.647059),
+	Vec3f(0.602745f,0.713725f,1.000000f),
+	Vec3f(0.604902f,0.715294f,1.000000f),
+	Vec3f(0.607059f,0.716863f,1.000000f),
+	Vec3f(0.609215f,0.718431f,1.000000f),
+	Vec3f(0.611372f,0.720000f,1.000000f),
+	Vec3f(0.613529f,0.721569f,1.000000f),
+	Vec3f(0.635490f,0.737255f,1.000000f),
+	Vec3f(0.651059f,0.749673f,1.000000f),
+	Vec3f(0.666627f,0.762092f,1.000000f),
+	Vec3f(0.682196f,0.774510f,1.000000f),
+	Vec3f(0.697764f,0.786929f,1.000000f),
+	Vec3f(0.713333f,0.799347f,1.000000f),
+	Vec3f(0.730306f,0.811242f,1.000000f),
+	Vec3f(0.747278f,0.823138f,1.000000f),
+	Vec3f(0.764251f,0.835033f,1.000000f),
+	Vec3f(0.781223f,0.846929f,1.000000f),
+	Vec3f(0.798196f,0.858824f,1.000000f),
+	Vec3f(0.812282f,0.868236f,1.000000f),
+	Vec3f(0.826368f,0.877647f,1.000000f),
+	Vec3f(0.840455f,0.887059f,1.000000f),
+	Vec3f(0.854541f,0.896470f,1.000000f),
+	Vec3f(0.868627f,0.905882f,1.000000f),
+	Vec3f(0.884627f,0.916862f,1.000000f),
+	Vec3f(0.900627f,0.927843f,1.000000f),
+	Vec3f(0.916627f,0.938823f,1.000000f),
+	Vec3f(0.932627f,0.949804f,1.000000f),
+	Vec3f(0.948627f,0.960784f,1.000000f),
+	Vec3f(0.964444f,0.972549f,1.000000f),
+	Vec3f(0.980261f,0.984313f,1.000000f),
+	Vec3f(0.996078f,0.996078f,1.000000f),
+	Vec3f(1.000000f,1.000000f,1.000000f),
+	Vec3f(1.000000f,0.999643f,0.999287f),
+	Vec3f(1.000000f,0.999287f,0.998574f),
+	Vec3f(1.000000f,0.998930f,0.997861f),
+	Vec3f(1.000000f,0.998574f,0.997148f),
+	Vec3f(1.000000f,0.998217f,0.996435f),
+	Vec3f(1.000000f,0.997861f,0.995722f),
+	Vec3f(1.000000f,0.997504f,0.995009f),
+	Vec3f(1.000000f,0.997148f,0.994296f),
+	Vec3f(1.000000f,0.996791f,0.993583f),
+	Vec3f(1.000000f,0.996435f,0.992870f),
+	Vec3f(1.000000f,0.996078f,0.992157f),
+	Vec3f(1.000000f,0.991140f,0.981554f),
+	Vec3f(1.000000f,0.986201f,0.970951f),
+	Vec3f(1.000000f,0.981263f,0.960349f),
+	Vec3f(1.000000f,0.976325f,0.949746f),
+	Vec3f(1.000000f,0.971387f,0.939143f),
+	Vec3f(1.000000f,0.966448f,0.928540f),
+	Vec3f(1.000000f,0.961510f,0.917938f),
+	Vec3f(1.000000f,0.956572f,0.907335f),
+	Vec3f(1.000000f,0.951634f,0.896732f),
+	Vec3f(1.000000f,0.946695f,0.886129f),
+	Vec3f(1.000000f,0.941757f,0.875526f),
+	Vec3f(1.000000f,0.936819f,0.864924f),
+	Vec3f(1.000000f,0.931881f,0.854321f),
+	Vec3f(1.000000f,0.926942f,0.843718f),
+	Vec3f(1.000000f,0.922004f,0.833115f),
+	Vec3f(1.000000f,0.917066f,0.822513f),
+	Vec3f(1.000000f,0.912128f,0.811910f),
+	Vec3f(1.000000f,0.907189f,0.801307f),
+	Vec3f(1.000000f,0.902251f,0.790704f),
+	Vec3f(1.000000f,0.897313f,0.780101f),
+	Vec3f(1.000000f,0.892375f,0.769499f),
+	Vec3f(1.000000f,0.887436f,0.758896f),
+	Vec3f(1.000000f,0.882498f,0.748293f),
+	Vec3f(1.000000f,0.877560f,0.737690f),
+	Vec3f(1.000000f,0.872622f,0.727088f),
+	Vec3f(1.000000f,0.867683f,0.716485f),
+	Vec3f(1.000000f,0.862745f,0.705882f),
+	Vec3f(1.000000f,0.858617f,0.695975f),
+	Vec3f(1.000000f,0.854490f,0.686068f),
+	Vec3f(1.000000f,0.850362f,0.676161f),
+	Vec3f(1.000000f,0.846234f,0.666254f),
+	Vec3f(1.000000f,0.842107f,0.656346f),
+	Vec3f(1.000000f,0.837979f,0.646439f),
+	Vec3f(1.000000f,0.833851f,0.636532f),
+	Vec3f(1.000000f,0.829724f,0.626625f),
+	Vec3f(1.000000f,0.825596f,0.616718f),
+	Vec3f(1.000000f,0.821468f,0.606811f),
+	Vec3f(1.000000f,0.817340f,0.596904f),
+	Vec3f(1.000000f,0.813213f,0.586997f),
+	Vec3f(1.000000f,0.809085f,0.577090f),
+	Vec3f(1.000000f,0.804957f,0.567183f),
+	Vec3f(1.000000f,0.800830f,0.557275f),
+	Vec3f(1.000000f,0.796702f,0.547368f),
+	Vec3f(1.000000f,0.792574f,0.537461f),
+	Vec3f(1.000000f,0.788447f,0.527554f),
+	Vec3f(1.000000f,0.784319f,0.517647f),
+	Vec3f(1.000000f,0.784025f,0.520882f),
+	Vec3f(1.000000f,0.783731f,0.524118f),
+	Vec3f(1.000000f,0.783436f,0.527353f),
+	Vec3f(1.000000f,0.783142f,0.530588f),
+	Vec3f(1.000000f,0.782848f,0.533824f),
+	Vec3f(1.000000f,0.782554f,0.537059f),
+	Vec3f(1.000000f,0.782259f,0.540294f),
+	Vec3f(1.000000f,0.781965f,0.543529f),
+	Vec3f(1.000000f,0.781671f,0.546765f),
+	Vec3f(1.000000f,0.781377f,0.550000f),
+	Vec3f(1.000000f,0.781082f,0.553235f),
+	Vec3f(1.000000f,0.780788f,0.556471f),
+	Vec3f(1.000000f,0.780494f,0.559706f),
+	Vec3f(1.000000f,0.780200f,0.562941f),
+	Vec3f(1.000000f,0.779905f,0.566177f),
+	Vec3f(1.000000f,0.779611f,0.569412f),
+	Vec3f(1.000000f,0.779317f,0.572647f),
+	Vec3f(1.000000f,0.779023f,0.575882f),
+	Vec3f(1.000000f,0.778728f,0.579118f),
+	Vec3f(1.000000f,0.778434f,0.582353f),
+	Vec3f(1.000000f,0.778140f,0.585588f),
+	Vec3f(1.000000f,0.777846f,0.588824f),
+	Vec3f(1.000000f,0.777551f,0.592059f),
+	Vec3f(1.000000f,0.777257f,0.595294f),
+	Vec3f(1.000000f,0.776963f,0.598530f),
+	Vec3f(1.000000f,0.776669f,0.601765f),
+	Vec3f(1.000000f,0.776374f,0.605000f),
+	Vec3f(1.000000f,0.776080f,0.608235f),
+	Vec3f(1.000000f,0.775786f,0.611471f),
+	Vec3f(1.000000f,0.775492f,0.614706f),
+	Vec3f(1.000000f,0.775197f,0.617941f),
+	Vec3f(1.000000f,0.774903f,0.621177f),
+	Vec3f(1.000000f,0.774609f,0.624412f),
+	Vec3f(1.000000f,0.774315f,0.627647f),
+	Vec3f(1.000000f,0.774020f,0.630883f),
+	Vec3f(1.000000f,0.773726f,0.634118f),
+	Vec3f(1.000000f,0.773432f,0.637353f),
+	Vec3f(1.000000f,0.773138f,0.640588f),
+	Vec3f(1.000000f,0.772843f,0.643824f),
+	Vec3f(1.000000f,0.772549f,0.647059f),
 };
 
 static float Gamma(float gamma, float x)
@@ -863,35 +948,34 @@ static Vec3f Gamma(float gamma,const Vec3f &x)
 void StelSkyDrawer::initColorTableFromConfigFile(QSettings* conf)
 {
 	std::map<float,Vec3f> color_map;
-	for (float bV=-0.5f;bV<=4.0f;bV+=0.01)
+	for (int bV100=-50;bV100<=400;bV100++)
 	{
-		char entry[256];
-		sprintf(entry,"bv_color_%+5.2f",bV);
+		QString entry = QString::asprintf("bv_color_%+5.2f", static_cast<double>(bV100)*0.01);
 		const QStringList s(conf->value(QString("stars/") + entry).toStringList());
 		if (!s.isEmpty())
 		{
 			Vec3f c;
 			if (s.size()==1)
-				c = StelUtils::strToVec3f(s[0]);
+				c = Vec3f(s[0]);
 			else
-				c =StelUtils::strToVec3f(s);
-			color_map[bV] = Gamma(eye->getDisplayGamma(),c);
+				c =Vec3f(s);
+			color_map[bV100*0.01f] = Gamma(eye->getDisplayGamma(),c);
 		}
 	}
 
 	if (color_map.size() > 1)
 	{
-		for (int i=0;i<128;i++)
+		for (unsigned char i=0;i<128;i++)
 		{
 			const float bV = StelSkyDrawer::indexToBV(i);
-			std::map<float,Vec3f>::const_iterator greater(color_map.upper_bound(bV));
+			auto greater = color_map.upper_bound(bV);
 			if (greater == color_map.begin())
 			{
 				colorTable[i] = greater->second;
 			}
 			else
 			{
-				std::map<float,Vec3f>::const_iterator less(greater);--less;
+				auto less = greater;--less;
 				if (greater == color_map.end())
 				{
 					colorTable[i] = less->second;
@@ -910,4 +994,187 @@ void StelSkyDrawer::initColorTableFromConfigFile(QSettings* conf)
 // 		res += QString("Vec3f(%1,%2,%3),\n").arg(colorTable[i][0], 0, 'g', 6).arg(colorTable[i][1], 0, 'g', 6).arg(colorTable[i][2], 0, 'g', 6);
 // 	}
 // 	qDebug() << res;
+}
+
+double StelSkyDrawer::getWorldAdaptationLuminance() const
+{
+	return static_cast<double>(eye->getWorldAdaptationLuminance());
+}
+
+void StelSkyDrawer::setRelativeStarScale(double b)
+{
+	starRelativeScale=b;
+	StelApp::immediateSave("stars/relative_scale", b);
+	emit relativeStarScaleChanged(b);
+}
+
+void StelSkyDrawer::setAbsoluteStarScale(double b)
+{
+	starAbsoluteScaleF=b;
+	StelApp::immediateSave("stars/absolute_scale", b);
+	emit absoluteStarScaleChanged(b);
+}
+
+void StelSkyDrawer::setTwinkleAmount(double b)
+{
+	twinkleAmount=b;
+	StelApp::immediateSave("stars/star_twinkle_amount", b);
+	emit twinkleAmountChanged(b);
+}
+
+void StelSkyDrawer::setFlagTwinkle(bool b)
+{
+	if(b!=flagStarTwinkle)
+	{
+		flagStarTwinkle=b;
+		StelApp::immediateSave("stars/flag_star_twinkle", b);
+		emit flagTwinkleChanged(b);
+	}
+}
+
+void StelSkyDrawer::setFlagForcedTwinkle(bool b)
+{
+	if(b!=flagForcedTwinkle)
+	{
+		flagForcedTwinkle=b;
+		StelApp::immediateSave("stars/flag_forced_twinkle", b);
+		emit flagForcedTwinkleChanged(b);
+	}
+}
+
+void StelSkyDrawer::setFlagDrawBigStarHalo(bool b)
+{
+	if(b!=flagDrawBigStarHalo)
+	{
+		flagDrawBigStarHalo=b;
+		StelApp::immediateSave("stars/flag_star_halo", b);
+		emit flagDrawBigStarHaloChanged(b);
+	}
+}
+
+void StelSkyDrawer::setFlagStarMagnitudeLimit(bool b)
+{
+	if(b!=flagStarMagnitudeLimit)
+	{
+		flagStarMagnitudeLimit = b;
+		StelApp::immediateSave("astro/flag_star_magnitude_limit", b);
+		emit flagStarMagnitudeLimitChanged(b);
+	}
+}
+
+void StelSkyDrawer::setFlagNebulaMagnitudeLimit(bool b)
+{
+	if(b!=flagNebulaMagnitudeLimit)
+	{
+		flagNebulaMagnitudeLimit = b;
+		StelApp::immediateSave("astro/flag_nebula_magnitude_limit", b);
+		emit flagNebulaMagnitudeLimitChanged(b);
+	}
+}
+
+void StelSkyDrawer::setFlagPlanetMagnitudeLimit(bool b)
+{
+	if(b!=flagPlanetMagnitudeLimit)
+	{
+		flagPlanetMagnitudeLimit = b;
+		StelApp::immediateSave("astro/flag_planet_magnitude_limit", b);
+		emit flagPlanetMagnitudeLimitChanged(b);
+	}
+}
+
+void StelSkyDrawer::setCustomStarMagnitudeLimit(double limit)
+{
+	customStarMagLimit=limit;
+	StelApp::immediateSave("astro/star_magnitude_limit", limit);
+	emit customStarMagLimitChanged(limit);
+}
+
+void StelSkyDrawer::setCustomNebulaMagnitudeLimit(double limit)
+{
+	customNebulaMagLimit=limit;
+	StelApp::immediateSave("astro/nebula_magnitude_limit", limit);
+	emit customNebulaMagLimitChanged(limit);
+}
+
+void StelSkyDrawer::setCustomPlanetMagnitudeLimit(double limit)
+{
+	customPlanetMagLimit=limit;
+	StelApp::immediateSave("astro/planet_magnitude_limit", limit);
+	emit customPlanetMagLimitChanged(limit);
+}
+
+void StelSkyDrawer::setFlagLuminanceAdaptation(bool b)
+{
+	if(b!=flagLuminanceAdaptation)
+	{
+		flagLuminanceAdaptation=b;
+		StelApp::immediateSave("viewing/use_luminance_adaptation", b);
+		emit flagLuminanceAdaptationChanged(b);
+	}
+}
+
+void StelSkyDrawer::setDaylightLabelThreshold(double t)
+{
+	daylightLabelThreshold=t;
+	StelApp::immediateSave("viewing/sky_brightness_label_threshold", t);
+	emit daylightLabelThresholdChanged(t);
+}
+
+void StelSkyDrawer::setExtinctionCoefficient(double extCoeff)
+{
+	extinction.setExtinctionCoefficient(static_cast<float>(extCoeff));
+	StelApp::immediateSave("landscape/atmospheric_extinction_coefficient", extCoeff);
+	emit extinctionCoefficientChanged(static_cast<double>(extinction.getExtinctionCoefficient()));
+}
+
+void StelSkyDrawer::setAtmosphereTemperature(double celsius)
+{
+	refraction.setTemperature(static_cast<float>(celsius));
+	StelApp::immediateSave("landscape/temperature_C", celsius);
+	emit atmosphereTemperatureChanged(static_cast<double>(refraction.getTemperature()));
+}
+
+void StelSkyDrawer::setAtmospherePressure(double mbar)
+{
+	refraction.setPressure(static_cast<float>(mbar));
+	StelApp::immediateSave("landscape/pressure_mbar", mbar);
+	emit atmospherePressureChanged(static_cast<double>(refraction.getPressure()));
+}
+
+// These are to find out the best sky parameters. Program feature for debugging/expert mode.
+// These will be connected from AtmosphereDialog and forward the settings to SkyLight class.
+
+void StelSkyDrawer::setFlagDrawSunAfterAtmosphere(bool val)
+{
+	flagDrawSunAfterAtmosphere=val;
+	QSettings* conf = StelApp::getInstance().getSettings();
+	 conf->setValue("landscape/draw_sun_after_atmosphere",val);
+	 conf->sync();
+	 emit flagDrawSunAfterAtmosphereChanged(val);
+}
+
+void StelSkyDrawer::setFlagEarlySunHalo(bool val)
+{
+	flagEarlySunHalo= val;
+	QSettings* conf = StelApp::getInstance().getSettings();
+	conf->setValue("landscape/early_solar_halo", val);
+	conf->sync();
+	emit flagEarlySunHaloChanged(val);
+}
+
+void StelSkyDrawer::setFlagTfromK(bool val)
+{
+	flagTfromK=val;
+	QSettings* conf = StelApp::getInstance().getSettings();
+	conf->setValue("landscape/use_T_from_k", val);
+	conf->sync();
+	emit flagTfromKChanged(val);
+}
+
+void StelSkyDrawer::setT(double newT)
+{
+    turbidity=static_cast<float>(newT);
+        QSettings* conf = StelApp::getInstance().getSettings();
+        conf->setValue("landscape/turbidity", newT);
+        emit turbidityChanged(newT);
 }

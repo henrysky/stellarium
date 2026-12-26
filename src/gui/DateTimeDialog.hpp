@@ -18,10 +18,11 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
 
-#ifndef _DATETIMEDIALOG_HPP_
-#define _DATETIMEDIALOG_HPP_
+#ifndef DATETIMEDIALOG_HPP
+#define DATETIMEDIALOG_HPP
 
 #include <QObject>
+#include <QTimer>
 #include "StelDialog.hpp"
 
 class Ui_dateTimeDialogForm;
@@ -31,23 +32,19 @@ class DateTimeDialog : public StelDialog
 	Q_OBJECT
 public:
 	DateTimeDialog(QObject* parent);
-	~DateTimeDialog();
+	~DateTimeDialog() override;
 	double newJd();
-	bool valid(int y, int m, int d, int h, int min, int s);
-	bool validJd(double jday);	
-	//! Notify that the application style changed
-	void styleChanged();
+	bool makeValidAndApply(int y, int m, int d, int h, int min, int s);
+	bool applyJD(double jday);
 public slots:
-	void retranslate();
+	void retranslate() override;
+	void close() override;
 	//! update the editing display with new JD.
 	void setDateTime(double newJd);
 
-	void close();
-
-
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots
-	virtual void createDialogContent();
+	void createDialogContent() override;
 	void connectSpinnerEvents() const;
 	void disconnectSpinnerEvents()const;
 
@@ -68,9 +65,14 @@ private slots:
 	void jdChanged(double njd);
 	//! MJD slider or dial changed
 	void mjdChanged(double nmjd);
+	//! handle timer-triggered update
+	void onTimerTimeout(void);
+	void setFlagEnableFocus(bool b);
 
 private:
+	StelCore* core;
 	Ui_dateTimeDialogForm* ui;
+	QTimer *updateTimer;
 	int year;
 	int month;
 	int day;
@@ -80,7 +82,13 @@ private:
 	double jd;
 	void pushToWidgets();
 	void setMjd(double mjd) { jd = 2400000.5 + mjd; }
-	double getMjd() { return jd - 2400000.5 ; }
+	double getMjd() const { return jd - 2400000.5 ; }
+
+	int oldyear;
+	int oldmonth;
+	int oldday;
+
+	bool enableFocus;
 };
 
-#endif // _DATETIMEDIALOG_HPP_
+#endif // DATETIMEDIALOG_HPP

@@ -16,60 +16,75 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _CUSTOMOBJECT_HPP_
-#define _CUSTOMOBJECT_HPP_ 1
+#ifndef CUSTOMOBJECT_HPP
+#define CUSTOMOBJECT_HPP
 
 #include <QVariant>
 #include <QString>
 #include <QStringList>
-#include <QFont>
 #include <QList>
 
 #include "StelObject.hpp"
 #include "StelTextureTypes.hpp"
 #include "StelFader.hpp"
+#include "StelTranslator.hpp"
 
 class StelPainter;
 
+//! @class CustomObject
+//! TODO GZ says PLEASE Document this thoroughly! If possible recombine CustomObject and StelMarker & derivatives, or remove one of the two. Or describe why we need both.
+//!
+//! The CustomObject is currently used for custom Markers which can be set and removed interactively. It is drawn exactly at the coordinates given and is not subject to aberration.
+//! As discovered in #2769 it is also used to plot Simbad results, which need to be plotted with aberration.
 class CustomObject : public StelObject
 {
 	friend class CustomObjectMgr;
 public:
 	static const QString CUSTOMOBJECT_TYPE;
 
-	CustomObject(const QString& codesignation, const Vec3d& coordinates, const bool isVisible);
-	~CustomObject();
+	//!
+	CustomObject(const QString& codesignation, const Vec3d& coordJ2000, const bool isaMarker);
+	~CustomObject() override;
 
 	//! Get the type of object
-	virtual QString getType(void) const
+	QString getType(void) const override
 	{
 		return CUSTOMOBJECT_TYPE;
 	}
 
-	virtual QString getID(void) const
+	//! Get the type of object
+	QString getObjectType(void) const override
+	{
+		return objectType;
+	}
+	QString getObjectTypeI18n(void) const override
+	{
+		QString ot = getObjectType();
+		if (ot.contains("SIMBAD", Qt::CaseSensitive))
+			return qc_(ot.replace("SIMBAD; ", ""), "SIMBAD object type"); // a special case for "outer objects"
+		else
+			return q_(ot); // for backward compatibility
+	}
+
+	QString getID(void) const override
 	{
 		return designation;
 	}
 
-	virtual float getSelectPriority(const StelCore* core) const;
+	float getSelectPriority(const StelCore* core) const override;
 
 	//! Get an HTML string to describe the object
 	//! @param core A pointer to the core
-	//! @flags a set of flags with information types to include.
-	virtual QString getInfoString(const StelCore* core, const InfoStringGroup& flags) const;
-	virtual Vec3f getInfoColor(void) const;
-	virtual Vec3d getJ2000EquatorialPos(const StelCore*) const
-	{
-		return XYZ;
-	}
-	//! Get the visual magnitude of pulsar
-	virtual float getVMagnitude(const StelCore* core) const;	
-	//! Get the angular size of pulsar
-	virtual double getAngularSize(const StelCore* core) const;
-	//! Get the localized name of pulsar
-	virtual QString getNameI18n(void) const;
-	//! Get the english name of pulsar
-	virtual QString getEnglishName(void) const
+	//! @param flags a set of flags with information types to include.
+	QString getInfoString(const StelCore* core, const InfoStringGroup& flags) const override;
+	Vec3f getInfoColor(void) const override;
+	Vec3d getJ2000EquatorialPos(const StelCore* core) const override;
+	//! Get the visual magnitude of custom object
+	float getVMagnitude(const StelCore* core) const override;
+	//! Get the localized name of custom object
+	QString getNameI18n(void) const override;
+	//! Get the english name of custom object
+	QString getEnglishName(void) const override
 	{
 		return designation;
 	}
@@ -84,13 +99,15 @@ private:
 	StelTextureSP markerTexture;
 	static Vec3f markerColor;
 	static float markerSize;
+	static float selectPriority;
 
 	void draw(StelCore* core, StelPainter *painter);
 
 	QString designation;
-	bool isMarker;	
+	bool isMarker;
+	QString objectType;
 
 	LinearFader labelsFader;
 };
 
-#endif // _CUSTOMOBJECT_HPP_
+#endif // CUSTOMOBJECT_HPP

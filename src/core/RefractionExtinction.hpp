@@ -20,8 +20,8 @@
  * Implementation: 2010-03-23 GZ=Georg Zotti, Georg.Zotti@univie.ac.at
  * 2010-12 FC split into 2 classes, implemented Refraction */
 
-#ifndef _REFRACTIONEXTINCTION_HPP_
-#define _REFRACTIONEXTINCTION_HPP_
+#ifndef REFRACTIONEXTINCTION_HPP
+#define REFRACTIONEXTINCTION_HPP
 // USABILITY: added 3 more flags/switches in GUI:
 // Temperature [C] [influences refraction]
 // Pressure [mbar]  [influences refraction]
@@ -41,7 +41,8 @@
 //! All the computations should be in effect
 //! (1) only if atmosphere effects are true
 //! (2) only for terrestrial locations, not on Moon/Mars/Saturn etc
-//! config.ini:astro/flag_extinction_below_horizon=true|false controls if extinction kills objects below -2 degrees altitude by setting airmass to 42.
+//! config.ini:astro/extinction_mode_below_horizon=zero|max|mirror controls if extinction kills objects below -2 degrees altitude by setting airmass to 42 (max),
+//! sets it fully transparent (zero, default) or mirrors it to above-horizon values.
 class Extinction
 {
 public:
@@ -54,28 +55,29 @@ public:
 	
 	Extinction();
 	
-	//! Compute extinction effect for arrays of size num position vectors and magnitudes.
-	//! @param altAzPos are the NORMALIZED (!!) (geometrical) star position vectors, and their z components sin(geometric_altitude).
+	//! Compute extinction effect for given position vector and magnitude.
+	//! @param altAzPos is the NORMALIZED (!!) (geometrical) star position vectors, and its z component is therefore sin(geometric_altitude).
 	//! This call must therefore be done before application of Refraction if atmospheric effects are on.
 	//! Note that forward/backward are no absolute reverse operations!
 	void forward(const Vec3d& altAzPos, float* mag) const
 	{
-		Q_ASSERT(std::fabs(altAzPos.length()-1.f)<0.001f);
-		*mag += airmass(altAzPos[2], false) * ext_coeff;
+		//Q_ASSERT(std::fabs(altAzPos.length()-1.)<0.001);
+		*mag += airmass(static_cast<float>(altAzPos[2]), false) * ext_coeff;
 	}
 	
 	void forward(const Vec3f& altAzPos, float* mag) const
 	{
-		Q_ASSERT(std::fabs(altAzPos.length()-1.f)<0.001f);
+		//Q_ASSERT(std::fabs(altAzPos.length()-1.f)<0.001f);
 		*mag += airmass(altAzPos[2], false) * ext_coeff;
 	}
 
-	//! Compute inverse extinction effect for arrays of size num position vectors and magnitudes.
-	//! @param altAzPos are the NORMALIZED (!!) (geometrical) star position vectors, and their z components sin(geometric_altitude).
+	//! Compute inverse extinction effect for given position vector and magnitude.
+	//! @param altAzPos is the NORMALIZED (!!) (geometrical) star position vector, and its z component is therefore sin(geometric_altitude).
+	//! This call must therefore be done after application of Refraction effects if atmospheric effects are on.
 	//! Note that forward/backward are no absolute reverse operations!
 	void backward(const Vec3d& altAzPos, float* mag) const
 	{
-		*mag -= airmass(altAzPos[2], false) * ext_coeff;
+		*mag -= airmass(static_cast<float>(altAzPos[2]), false) * ext_coeff;
 	}
 	
 	void backward(const Vec3f& altAzPos, float* mag) const
@@ -91,7 +93,6 @@ public:
 	void setUndergroundExtinctionMode(UndergroundExtinctionMode mode) {undergroundExtinctionMode=mode;}
 	UndergroundExtinctionMode getUndergroundExtinctionMode() const {return undergroundExtinctionMode;}
 	
-private:
 	//! airmass computation for @param cosZ = cosine of zenith angle z (=sin(altitude)!).
 	//! The default (@param apparent_z = true) is computing airmass from observed altitude, following Rozenberg (1966) [X(90)~40].
 	//! if (@param apparent_z = false), we have geometrical altitude and compute airmass from that,
@@ -101,6 +102,10 @@ private:
 	//! Rozenberg is infinite at Z=92.17 deg, Young at Z=93.6 deg, so this function RETURNS SUBHORIZONTAL_AIRMASS BELOW -2 DEGREES!
 	float airmass(float cosZ, const bool apparent_z=true) const;
 
+	QByteArray getForwardTransformShader() const;
+	void setForwardTransformUniforms(QOpenGLShaderProgram& program) const;
+
+private:
 	//! k, magnitudes/airmass, in [0.00, ... 1.00], (default 0.20).
 	float ext_coeff;
 
@@ -126,31 +131,36 @@ public:
 	//! Apply refraction.
 	//! @param altAzPos is the geometrical star position vector, to be transformed into apparent position.
 	//! Note that forward/backward are no absolute reverse operations!
-	void forward(Vec3d& altAzPos) const;
+	void forward(Vec3d& altAzPos) const override;
 
 	//! Remove refraction from position ("reduce").
 	//! @param altAzPos is the apparent star position vector, to be transformed into geometrical position.
 	//! Note that forward/backward are no absolute reverse operations!
-	void backward(Vec3d& altAzPos) const;
+	void backward(Vec3d& altAzPos) const override;
 
 	//! Apply refraction.
 	//! @param altAzPos is the geometrical star position vector, to be transformed into apparent position.
 	//! Note that forward/backward are no absolute reverse operations!
-	void forward(Vec3f& altAzPos) const;
+	void forward(Vec3f& altAzPos) const override;
 
 	//! Remove refraction from position ("reduce").
 	//! @param altAzPos is the apparent star position vector, to be transformed into geometrical position.
 	//! Note that forward/backward are no absolute reverse operations!
-	void backward(Vec3f& altAzPos) const;
+	void backward(Vec3f& altAzPos) const override;
 
-	void combine(const Mat4d& m)
+	void combine(const Mat4d& m) override
 	{
 		setPreTransfoMat(preTransfoMat*m);
 	}
 
-	Mat4d getApproximateLinearTransfo() const {return postTransfoMat*preTransfoMat;}
+	Mat4d getApproximateLinearTransfo() const override {return postTransfoMat*preTransfoMat;}
 
-	StelProjector::ModelViewTranformP clone() const {Refraction* refr = new Refraction(); *refr=*this; return StelProjector::ModelViewTranformP(refr);}
+	QByteArray getForwardTransformShader() const override;
+	void setForwardTransformUniforms(QOpenGLShaderProgram& program) const override;
+	QByteArray getBackwardTransformShader() const override;
+	void setBackwardTransformUniforms(QOpenGLShaderProgram& program) const override;
+
+	StelProjector::ModelViewTranformP clone() const override {Refraction* refr = new Refraction(); *refr=*this; return StelProjector::ModelViewTranformP(refr);}
 
 	//! Set surface air pressure (mbars), influences refraction computation.
 	void setPressure(float p_mbar);
@@ -192,4 +202,4 @@ private:
 	Mat4f invertPostTransfoMatf;
 };
 
-#endif  // _REFRACTIONEXTINCTION_HPP_
+#endif  // REFRACTIONEXTINCTION_HPP

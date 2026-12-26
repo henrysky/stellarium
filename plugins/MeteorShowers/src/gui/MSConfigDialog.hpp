@@ -17,11 +17,12 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
  
-#ifndef _MSCONFIGDIALOG_HPP_
-#define _MSCONFIGDIALOG_HPP_
+#ifndef MSCONFIGDIALOG_HPP
+#define MSCONFIGDIALOG_HPP
 
-#include "MeteorShowers.hpp"
+#include "MeteorShowersMgr.hpp"
 #include "StelDialog.hpp"
+#include <QTimer>
 
 class Ui_MSConfigDialog;
 
@@ -38,39 +39,33 @@ public:
 	MSConfigDialog(MeteorShowersMgr *mgr);
 
 	//! Destructor
-	~MSConfigDialog();
+	~MSConfigDialog() override;
 
 	//! Initializes the components based on the current settings
 	void init();
 
 protected:
 	//! Initializes the dialog and connect the signals/slots
-	void createDialogContent();
+	void createDialogContent() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 private slots:
 	//! Refresh details about the last update
 	void refreshUpdateTab();
 
-	//! Refresh the color of all markers
-	void refreshMarkersColor();
+	void updateStateReceiver(MeteorShowersMgr::UpdateState state);
+	void updateCompleteReceiver();
 
-	//! Sets the color of the active radiant based on confirmed data.
-	void setColorARC();
-
-	//! Sets the color of the active radiant based on generic data.
-	void setColorARG();
-
-	//! Sets the color of the inactive radiant.
-	void setColorIR();
+	void restoreDefaults();
 
 private:
 	MeteorShowersMgr* m_mgr;
 	Ui_MSConfigDialog* m_ui;
-
+	QTimer* m_updateTimer;
 	void setAboutHtml();
+	void updateGuiFromSettings(void);
 };
 
-#endif // _MSCONFIGDIALOG_HPP_
+#endif // MSCONFIGDIALOG_HPP

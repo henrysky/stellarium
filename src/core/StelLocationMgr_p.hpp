@@ -16,17 +16,17 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELLOCATIONMGR_P_HPP_
-#define _STELLOCATIONMGR_P_HPP_
+#ifndef STELLOCATIONMGR_P_HPP
+#define STELLOCATIONMGR_P_HPP
 
 //! @file
 //! StelLocationMgr private implementation details
 //! Just contains GPS lookup helpers for now
 
 #include "StelLocationMgr.hpp"
+#include <QDebug>
 
-#ifdef ENABLE_GPS
-
+// Abstract dummy class. Must be available even for non-GPS builds.
 class GPSLookupHelper : public QObject
 {
 	Q_OBJECT
@@ -40,7 +40,12 @@ public:
 	//! Performs a GPS query.
 	//! Either the queryFinished() or the queryError() signal
 	//! will be called after this call (or within it)
+public slots:
 	virtual void query() = 0;
+	//! Activate a series of continuous queries. Those will call queryFinished()
+	//! every interval milliseconds or queryError().
+	//! The handler for queryError() should call setPeriodicQuery(0) to stop it.
+	virtual void setPeriodicQuery(int interval) = 0;
 signals:
 	//! Emitted when the query finished successfully
 	//! @param loc The location
@@ -49,21 +54,26 @@ signals:
 	void queryError(const QString& msg);
 };
 
+#ifdef ENABLE_GPS
 #ifdef ENABLE_LIBGPS
 #include <libgpsmm.h>
+#include <QTimer>
 
 class LibGPSLookupHelper : public GPSLookupHelper
 {
 	Q_OBJECT
 public:
 	LibGPSLookupHelper(QObject * parent);
-	~LibGPSLookupHelper();
+	~LibGPSLookupHelper() override;
 
-	virtual bool isReady() Q_DECL_OVERRIDE;
-	virtual void query() Q_DECL_OVERRIDE;
+	bool isReady() override;
+public slots:
+	void query() override;
+	void setPeriodicQuery(int interval) override;
 private:
 	bool ready;
 	gpsmm* gps_rec;
+	QTimer timer;
 };
 #endif //ENABLE_LIBGPS
 
@@ -75,16 +85,21 @@ class NMEALookupHelper : public GPSLookupHelper
 	Q_OBJECT
 public:
 	NMEALookupHelper(QObject* parent);
-	virtual bool isReady() Q_DECL_OVERRIDE
+	~NMEALookupHelper() override;
+	bool isReady() override
 	{
-		return nmea;
+		//if (nmea) qDebug() << "NMEALookupHelper::isReady(): Last Error was:" << nmea->error();
+		return nmea && nmea->device();
 	}
-
-	virtual void query() Q_DECL_OVERRIDE;
+public slots:
+	void query() override;
+	void setPeriodicQuery(int interval) override;
 private slots:
-	void nmeaError(QGeoPositionInfoSource::Error error);
 	void nmeaUpdated(const QGeoPositionInfo &update);
+	void nmeaError(QGeoPositionInfoSource::Error error);
+	#if (QT_VERSION<QT_VERSION_CHECK(6,0,0))
 	void nmeaTimeout();
+	#endif
 private:
 	QSerialPort* serial;
 	QNmeaPositionInfoSource* nmea;
@@ -92,4 +107,4 @@ private:
 
 #endif //ENABLE_GPS
 
-#endif // _STELLOCATIONMGR_P_HPP_
+#endif // STELLOCATIONMGR_P_HPP

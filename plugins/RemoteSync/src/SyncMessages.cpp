@@ -18,12 +18,12 @@
  */
 
 #include "SyncMessages.hpp"
+#include "StelVersion.hpp"
 
 using namespace SyncProtocol;
 
 ErrorMessage::ErrorMessage()
 {
-
 }
 
 ErrorMessage::ErrorMessage(const QString &msg)
@@ -38,9 +38,9 @@ void ErrorMessage::serialize(QDataStream &stream) const
 
 bool ErrorMessage::deserialize(QDataStream &stream, tPayloadSize dataSize)
 {
-	Q_UNUSED(dataSize);
+	Q_UNUSED(dataSize)
 	message = readString(stream);
-	return !stream.status();;
+	return !stream.status();
 }
 
 ServerChallenge::ServerChallenge()
@@ -75,7 +75,7 @@ bool ServerChallenge::deserialize(QDataStream &stream, tPayloadSize dataSize)
 	//check if magic value matches
 	if(data!=SYNC_MAGIC_VALUE)
 	{
-		qWarning()<<"[ServerHello] invalid magic value";
+		qCWarning(syncProtocol)<<"[ServerHello] invalid magic value";
 		return false;
 	}
 
@@ -85,14 +85,13 @@ bool ServerChallenge::deserialize(QDataStream &stream, tPayloadSize dataSize)
 
 	stream>>clientId;
 
-	return !stream.status();;
+	return !stream.status();
 }
 
 ClientChallengeResponse::ClientChallengeResponse()
 	: remoteSyncVersion((REMOTESYNC_MAJOR<<16) | (REMOTESYNC_MINOR<<8) | REMOTESYNC_PATCH),
 	  stellariumVersion((STELLARIUM_MAJOR<<16) | (STELLARIUM_MINOR<<8) | STELLARIUM_PATCH)
 {
-
 }
 
 void ClientChallengeResponse::serialize(QDataStream &stream) const
@@ -112,7 +111,7 @@ bool ClientChallengeResponse::deserialize(QDataStream &stream, tPayloadSize data
 	stream>>stellariumVersion;
 	stream>>clientId;
 
-	return !stream.status();;
+	return !stream.status();
 }
 
 void Time::serialize(QDataStream &stream) const
@@ -131,13 +130,12 @@ bool Time::deserialize(QDataStream &stream, tPayloadSize dataSize)
 	stream>>jDay;
 	stream>>timeRate;
 
-	return !stream.status();;
+	return !stream.status();
 }
 
 Location::Location()
 	: totalDuration(0.0),timeToGo(0.0)
 {
-
 }
 
 void Location::serialize(QDataStream &stream) const
@@ -151,7 +149,7 @@ void Location::serialize(QDataStream &stream) const
 
 bool Location::deserialize(QDataStream &stream, tPayloadSize dataSize)
 {
-	Q_UNUSED(dataSize);
+	Q_UNUSED(dataSize)
 	stream>>stelLocation;
 	stream>>totalDuration;
 	stream>>timeToGo;
@@ -165,7 +163,7 @@ void Selection::serialize(QDataStream &stream) const
 
 bool Selection::deserialize(QDataStream &stream, tPayloadSize dataSize)
 {
-	Q_UNUSED(dataSize);
+	Q_UNUSED(dataSize)
 	stream>>selectedObjects;
 	return !stream.status();
 }
@@ -178,7 +176,7 @@ void StelPropertyUpdate::serialize(QDataStream &stream) const
 
 bool StelPropertyUpdate::deserialize(QDataStream &stream, tPayloadSize dataSize)
 {
-	Q_UNUSED(dataSize);
+	Q_UNUSED(dataSize)
 	propId = readString(stream);
 	stream>>value;
 	return !stream.status();
@@ -195,21 +193,6 @@ bool View::deserialize(QDataStream &stream, tPayloadSize dataSize)
 		return false;
 
 	stream>>viewAltAz;
-
-	return !stream.status();
-}
-
-void Fov::serialize(QDataStream &stream) const
-{
-	stream<<fov;
-}
-
-bool Fov::deserialize(QDataStream &stream, tPayloadSize dataSize)
-{
-	if(dataSize != sizeof(double))
-		return false;
-
-	stream>>fov;
 
 	return !stream.status();
 }

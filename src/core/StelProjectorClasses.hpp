@@ -17,128 +17,94 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELPROJECTIONS_HPP_
-#define _STELPROJECTIONS_HPP_
+#ifndef STELPROJECTIONS_HPP
+#define STELPROJECTIONS_HPP
 
 #include "StelProjector.hpp"
+#include "StelUtils.hpp"
 
 class StelProjectorPerspective : public StelProjector
 {
 public:
-	StelProjectorPerspective(ModelViewTranformP func) : StelProjector(func) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	virtual float getMaxFov() const {return 120.f;}
-	bool forward(Vec3f &v) const;
-	bool backward(Vec3d &v) const;
-	float fovToViewScalingFactor(float fov) const;
-	float viewScalingFactorToFov(float vsf) const;
-	float deltaZoom(float fov) const;
-protected:
-	virtual bool hasDiscontinuity() const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, const Vec3d&) const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, double) const {return false;}
+	StelProjectorPerspective(ModelViewTranformP func) : StelProjector(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override {return 120.f;}
+	bool forward(Vec3f &v) const override;
+	bool backward(Vec3d &v) const override;
+	float fovToViewScalingFactor(float fov) const override;
+	float viewScalingFactorToFov(float vsf) const override;
+	float deltaZoom(float fov) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
 };
 
 class StelProjectorEqualArea : public StelProjector
 {
 public:
-	StelProjectorEqualArea(ModelViewTranformP func) : StelProjector(func) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	virtual float getMaxFov() const {return 360.f;}
-	bool forward(Vec3f &v) const;
-	bool backward(Vec3d &v) const;
-	float fovToViewScalingFactor(float fov) const;
-	float viewScalingFactorToFov(float vsf) const;
-	float deltaZoom(float fov) const;
-protected:
-	virtual bool hasDiscontinuity() const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, const Vec3d&) const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, double) const {return false;}
+	StelProjectorEqualArea(ModelViewTranformP func) : StelProjector(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override{return 360.f;}
+	bool forward(Vec3f &v) const override;
+	bool backward(Vec3d &v) const override;
+	float fovToViewScalingFactor(float fov) const override;
+	float viewScalingFactorToFov(float vsf) const override;
+	// float deltaZoom(float fov) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
 };
 
 class StelProjectorStereographic : public StelProjector
 {
 public:
-	StelProjectorStereographic(ModelViewTranformP func) : StelProjector(func) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	virtual float getMaxFov() const {return 235.f;}
-	virtual void project(int n, const Vec3d* in, Vec3f* out)
-	{
-		Vec3d v;
-		for (int i = 0; i < n; ++i, ++out)
-		{
-			v = in[i];
-			modelViewTransform->forward(v);
-			out->set(v[0], v[1], v[2]);
-			StelProjectorStereographic::forward(*out);
-			out->set(viewportCenter[0] + flipHorz * pixelPerRad * (*out)[0],
-				viewportCenter[1] + flipVert * pixelPerRad * (*out)[1],
-				((*out)[2] - zNear) * oneOverZNearMinusZFar);
-		}
-	}
-
-	bool forward(Vec3f &v) const;
-	bool backward(Vec3d &v) const;
-	float fovToViewScalingFactor(float fov) const;
-	float viewScalingFactorToFov(float vsf) const;
-	float deltaZoom(float fov) const;
-protected:
-	virtual bool hasDiscontinuity() const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, const Vec3d&) const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, double) const {return false;}
+	StelProjectorStereographic(ModelViewTranformP func) : StelProjector(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const  override {return 235.f;}
+	bool forward(Vec3f &v) const override;
+	bool backward(Vec3d &v) const override;
+	float fovToViewScalingFactor(float fov) const override;
+	float viewScalingFactorToFov(float vsf) const override;
+	float deltaZoom(float fov) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
 };
 
 class StelProjectorFisheye : public StelProjector
 {
 public:
-	StelProjectorFisheye(ModelViewTranformP func) : StelProjector(func) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	virtual float getMaxFov() const {return 180.00001f;}
-	bool forward(Vec3f &v) const;
-	bool backward(Vec3d &v) const;
-	float fovToViewScalingFactor(float fov) const;
-	float viewScalingFactorToFov(float vsf) const;
-	float deltaZoom(float fov) const;
-protected:
-	virtual bool hasDiscontinuity() const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, const Vec3d&) const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, double) const {return false;}
+	StelProjectorFisheye(ModelViewTranformP func) : StelProjector(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override {return 360.0f;}
+	bool forward(Vec3f &v) const override;
+	bool backward(Vec3d &v) const override;
+	//float fovToViewScalingFactor(float fov) const override;
+	//float viewScalingFactorToFov(float vsf) const override;
+	//float deltaZoom(float fov) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
 };
 
 class StelProjectorHammer : public StelProjector
 {
 public:
-	StelProjectorHammer(ModelViewTranformP func) : StelProjector(func) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	virtual float getMaxFov() const {return 360.f;}
-	virtual void project(int n, const Vec3d* in, Vec3f* out)
-	{
-		Vec3d v;
-		for (int i = 0; i < n; ++i)
-		{
-			v = in[i];
-			modelViewTransform->forward(v);
-			out[i].set(v[0], v[1], v[2]);
-			StelProjectorHammer::forward(out[i]);
-			out[i][0] = viewportCenter[0] + flipHorz * pixelPerRad * out[i][0];
-			out[i][1] = viewportCenter[1] + flipVert * pixelPerRad * out[i][1];
-			out[i][2] = (out[i][2] - zNear) * oneOverZNearMinusZFar;
-		}
-	}
-	bool forward(Vec3f &v) const;
-	bool backward(Vec3d &v) const;
-	float fovToViewScalingFactor(float fov) const;
-	float viewScalingFactorToFov(float vsf) const;
-	float deltaZoom(float fov) const;
+	StelProjectorHammer(ModelViewTranformP func) : StelProjector(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override {return 185.f;}
+	bool forward(Vec3f &v) const override;
+	bool backward(Vec3d &v) const override;
+	//float fovToViewScalingFactor(float fov) const override;
+	//float viewScalingFactorToFov(float vsf) const override;
+	//float deltaZoom(float fov) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
 protected:
-	virtual bool hasDiscontinuity() const {return true;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d& p1, const Vec3d& p2) const {return p1[0]*p2[0]<0 && !(p1[2]<0 && p2[2]<0);}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d& capN, double capD) const
+	bool hasDiscontinuity() const override {return true;}
+	bool intersectViewportDiscontinuityInternal(const Vec3d& p1, const Vec3d& p2) const override {return p1[0]*p2[0]<0 && !(p1[2]<0 && p2[2]<0);}
+	bool intersectViewportDiscontinuityInternal(const Vec3d& capN, double capD) const override
 	{
 		static const SphericalCap cap1(1,0,0);
 		static const SphericalCap cap2(-1,0,0);
@@ -148,119 +114,167 @@ protected:
 	}
 };
 
+class StelProjectorMollweide : public StelProjector
+{
+public:
+	StelProjectorMollweide(ModelViewTranformP func) : StelProjector(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override { return 185.f; }
+	bool forward(Vec3f &v) const override;
+	bool backward(Vec3d &v) const override;
+	// float fovToViewScalingFactor(float fov) const override;
+	// float viewScalingFactorToFov(float vsf) const override;
+	// float deltaZoom(float fov) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
+protected:
+	bool hasDiscontinuity() const override { return true; }
+	bool intersectViewportDiscontinuityInternal(const Vec3d& p1, const Vec3d& p2) const override
+	{
+		return p1[0] * p2[0] < 0 && !(p1[2] < 0 && p2[2] < 0);
+	}
+	bool intersectViewportDiscontinuityInternal(const Vec3d& capN, double capD) const override
+	{
+		static const SphericalCap cap1(1, 0, 0);
+		static const SphericalCap cap2(-1, 0, 0);
+		static const SphericalCap cap3(0, 0, -1);
+		SphericalCap cap(capN, capD);
+		return cap.intersects(cap1) && cap.intersects(cap2) && cap.intersects(cap3);
+	}
+};
+
 class StelProjectorCylinder : public StelProjector
 {
 public:
-	StelProjectorCylinder(ModelViewTranformP func) : StelProjector(func) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	virtual float getMaxFov() const {return 175.f * 4.f/3.f;} // assume aspect ration of 4/3 for getting a full 360 degree horizon
-	bool forward(Vec3f &win) const;
-	bool backward(Vec3d &v) const;
-	float fovToViewScalingFactor(float fov) const;
-	float viewScalingFactorToFov(float vsf) const;
-	float deltaZoom(float fov) const;
+	StelProjectorCylinder(ModelViewTranformP func) : StelProjector(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override {return 185.f;} // slight overshoot
+	bool forward(Vec3f &win) const override;
+	bool backward(Vec3d &v) const override;
+	//float fovToViewScalingFactor(float fov) const override;
+	//float viewScalingFactorToFov(float vsf) const override;
+	//float deltaZoom(float fov) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
 protected:
-	virtual bool hasDiscontinuity() const {return true;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d& p1, const Vec3d& p2) const
+	bool hasDiscontinuity() const override {return true;}
+	bool intersectViewportDiscontinuityInternal(const Vec3d& p1, const Vec3d& p2) const override
 	{
 		return p1[0]*p2[0]<0 && !(p1[2]<0 && p2[2]<0);
 	}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d& capN, double capD) const
+	bool intersectViewportDiscontinuityInternal(const Vec3d& capN, double capD) const override
 	{
 		static const SphericalCap cap1(1,0,0);
 		static const SphericalCap cap2(-1,0,0);
 		static const SphericalCap cap3(0,0,-1);
 		SphericalCap cap(capN, capD);
-		return cap.intersects(cap1) && cap.intersects(cap2) && cap.intersects(cap2);
+		return cap.intersects(cap1) && cap.intersects(cap2) && cap.intersects(cap3);
 	}
+};
+
+// A variant which fills the viewport with a plate carrée, regardless of screen dimensions.
+class StelProjectorCylinderFill : public StelProjectorCylinder
+{
+public:
+	StelProjectorCylinderFill(ModelViewTranformP func) : StelProjectorCylinder(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override {return 180.f;} // vertical fov always max 180.
 };
 
 class StelProjectorMercator : public StelProjector
 {
 public:
-	StelProjectorMercator(ModelViewTranformP func) : StelProjector(func) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	virtual float getMaxFov() const {return 175.f * 4.f/3.f;} // assume aspect ration of 4/3 for getting a full 360 degree horizon
-	bool forward(Vec3f &win) const;
-	bool backward(Vec3d &v) const;
-	float fovToViewScalingFactor(float fov) const;
-	float viewScalingFactorToFov(float vsf) const;
-	float deltaZoom(float fov) const;
+	StelProjectorMercator(ModelViewTranformP func) : StelProjector(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override {return 270.f; } // Despite being named 270 degrees this does not even show the 180° VFoV.
+	bool forward(Vec3f &win) const override;
+	bool backward(Vec3d &v) const override;
+	//float fovToViewScalingFactor(float fov) const override;
+	//float viewScalingFactorToFov(float vsf) const override;
+	//float deltaZoom(float fov) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
 protected:
-	virtual bool hasDiscontinuity() const {return true;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d& p1, const Vec3d& p2) const
+	bool hasDiscontinuity() const override {return true;}
+	bool intersectViewportDiscontinuityInternal(const Vec3d& p1, const Vec3d& p2) const override
 	{
 		return p1[0]*p2[0]<0 && !(p1[2]<0 && p2[2]<0);
 	}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d& capN, double capD) const
+	bool intersectViewportDiscontinuityInternal(const Vec3d& capN, double capD) const override
 	{
 		static const SphericalCap cap1(1,0,0);
 		static const SphericalCap cap2(-1,0,0);
 		static const SphericalCap cap3(0,0,-1);
 		SphericalCap cap(capN, capD);
-		return cap.intersects(cap1) && cap.intersects(cap2) && cap.intersects(cap2);
+		return cap.intersects(cap1) && cap.intersects(cap2) && cap.intersects(cap3);
 	}
 };
 
 class StelProjectorOrthographic : public StelProjector
 {
 public:
-	StelProjectorOrthographic(ModelViewTranformP func) : StelProjector(func) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	virtual float getMaxFov() const {return 179.9999f;}
-	bool forward(Vec3f &win) const;
-	bool backward(Vec3d &v) const;
-	float fovToViewScalingFactor(float fov) const;
-	float viewScalingFactorToFov(float vsf) const;
-	float deltaZoom(float fov) const;
-protected:
-	virtual bool hasDiscontinuity() const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, const Vec3d&) const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, double) const {return false;}
+	StelProjectorOrthographic(ModelViewTranformP func) : StelProjector(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override {return 179.9999f;}
+	bool forward(Vec3f &win) const override;
+	bool backward(Vec3d &v) const override;
+	float fovToViewScalingFactor(float fov) const override;
+	float viewScalingFactorToFov(float vsf) const override;
+	//float deltaZoom(float fov) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
 };
 
 class StelProjectorSinusoidal : public StelProjectorCylinder
 {
 public:
-	StelProjectorSinusoidal(ModelViewTranformP func) : StelProjectorCylinder(func) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	bool forward(Vec3f &win) const;
-	bool backward(Vec3d &v) const;
+	StelProjectorSinusoidal(ModelViewTranformP func) : StelProjectorCylinder(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	bool forward(Vec3f &win) const override;
+	bool backward(Vec3d &v) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
 };
 
 class StelProjectorMiller : public StelProjectorMercator
 {
 public:
-	StelProjectorMiller(ModelViewTranformP func) : StelProjectorMercator(func) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	virtual float getMaxFov() const {return 175.f * 4.f/3.f;} // or 180?
-	bool forward(Vec3f &win) const;
-	bool backward(Vec3d &v) const;
+	StelProjectorMiller(ModelViewTranformP func) : StelProjectorMercator(func) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override {return 270.f; } // Show a slight overshoot of the full map.
+	bool forward(Vec3f &win) const override;
+	bool backward(Vec3d &v) const override;
+	QByteArray getForwardTransformShader() const override;
+	QByteArray getBackwardTransformShader() const override;
 };
 
 class StelProjector2d : public StelProjector
 {
 public:
-	StelProjector2d() : StelProjector(ModelViewTranformP(new StelProjector::Mat4dTransform(Mat4d::identity()))) {;}
-	virtual QString getNameI18() const;
-	virtual QString getDescriptionI18() const;
-	virtual float getMaxFov() const {return 360.f;}
-	bool forward(Vec3f &win) const;
-	bool backward(Vec3d &v) const;
-	float fovToViewScalingFactor(float fov) const;
-	float viewScalingFactorToFov(float vsf) const;
-	float deltaZoom(float fov) const;
+	StelProjector2d() : StelProjector(ModelViewTranformP(new StelProjector::Mat4dTransform(Mat4d::identity(),Mat4d::identity()))) {}
+	QString getNameI18() const override;
+	QString getDescriptionI18() const override;
+	float getMaxFov() const override {return 360.f;}
+	bool forward(Vec3f &win) const override;
+	bool backward(Vec3d &v) const override;
+	float fovToViewScalingFactor(float fov) const override;
+	float viewScalingFactorToFov(float vsf) const override;
+	float deltaZoom(float fov) const override;
+	QByteArray getForwardTransformShader() const override;
+	void setForwardTransformUniforms(QOpenGLShaderProgram& program) const override;
+	QByteArray getBackwardTransformShader() const override;
+	void setBackwardTransformUniforms(QOpenGLShaderProgram& program) const override;
 protected:
-	virtual bool hasDiscontinuity() const {return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, const Vec3d&) const {Q_ASSERT(0); return false;}
-	virtual bool intersectViewportDiscontinuityInternal(const Vec3d&, double) const {Q_ASSERT(0); return false;}
-	virtual void computeBoundingCap() {;}
+	bool intersectViewportDiscontinuityInternal(const Vec3d&, const Vec3d&) const override {Q_ASSERT(0); return false;}
+	bool intersectViewportDiscontinuityInternal(const Vec3d&, double) const override {Q_ASSERT(0); return false;}
+	void computeBoundingCap() override {}
 };
 
-#endif // _STELPROJECTIONS_HPP_
-
+#endif // STELPROJECTIONS_HPP

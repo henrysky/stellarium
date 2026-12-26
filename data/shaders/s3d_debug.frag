@@ -1,4 +1,3 @@
-#version 110
 
 /*
  * Stellarium Scenery3d Plug-in
@@ -17,7 +16,7 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
 /*
@@ -31,5 +30,5 @@ uniform vec4 u_vColor;
 
 void main(void)
 {
-    gl_FragColor = u_vColor * gl_Color;
+	FRAG_COLOR = u_vColor * gl_Color;
 }

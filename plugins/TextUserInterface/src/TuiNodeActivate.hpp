@@ -16,8 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
  
-#ifndef _TUINODEACTIVATE_HPP_
-#define _TUINODEACTIVATE_HPP_ 1
+#ifndef TUINODEACTIVATE_HPP
+#define TUINODEACTIVATE_HPP
 
 #include <TuiNode.hpp>
 #include <QObject>
@@ -28,23 +28,28 @@
 class TuiNodeActivate : public TuiNode
 {
 	Q_OBJECT
+
 public:
 	//! Create a TuiNodeActivate node.
 	//! @param text the text to be displayed for this node
 	//! @param receiver a QObject which will receive the activation signal
-	//! @param method the method in the receiver which will be called when
-	//! the node is activated.  Note that this should be passed using the 
-	//! SLOT() macro.
+	//! @param method the method that will be called when the node is activated.
 	//! @param parent the node for the parent menu item
 	//! @param prev the previous node in the current menu (typically 
 	//! shares the same parent)
-	TuiNodeActivate(const QString& text, QObject* receiver, const char* method, TuiNode* parent=Q_NULLPTR, TuiNode* prev=Q_NULLPTR);
-	virtual TuiNodeResponse handleKey(int key);
-	virtual QString getDisplayText() const;
+	template<typename PointerToMethod, typename Receiver>
+	TuiNodeActivate(const QString& text, Receiver* receiver, PointerToMethod method,
+	                TuiNode* parent=nullptr, TuiNode* prev=nullptr)
+		: TuiNode(text, parent, prev)
+	{
+		this->connect(this, &TuiNodeActivate::activate, receiver, method);
+	}
+
+	TuiNodeResponse handleKey(int key) override;
+	QString getDisplayText() const override;
 
 signals:
 	void activate();
-
 };
 
-#endif /* _TUINODEACTIVATE_HPP_ */
+#endif /* TUINODEACTIVATE_HPP */

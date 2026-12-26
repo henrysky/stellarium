@@ -16,8 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELREGIONOBJECT_HPP_
-#define _STELREGIONOBJECT_HPP_
+#ifndef STELREGIONOBJECT_HPP
+#define STELREGIONOBJECT_HPP
 
 #include "StelSphereGeometry.hpp"
 
@@ -27,10 +27,10 @@
 //! to be stored in a StelSphericalIndex.
 class StelRegionObject
 {
-	//required for Q_FLAGS macro in some derived classes
+	//required for Q_FLAG macro in some derived classes
 	Q_GADGET
 public:
-	virtual ~StelRegionObject(void) {;}
+	virtual ~StelRegionObject(void) {}
 
 	//! Return the spatial region of the object.
 	virtual SphericalRegionP getRegion() const=0;
@@ -43,4 +43,4 @@ public:
 //! Shared pointer on a StelRegionObject with smart pointers
 typedef QSharedPointer<StelRegionObject> StelRegionObjectP;
 
-#endif // _STELGRIDOBJECT_HPP_
+#endif // STELGRIDOBJECT_HPP

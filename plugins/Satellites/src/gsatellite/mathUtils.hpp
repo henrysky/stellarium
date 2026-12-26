@@ -28,17 +28,19 @@
  *   51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.             *
  ***************************************************************************/
 
-#ifndef _MATHUTILS_HPP_
-#define _MATHUTILS_HPP_ 1
+#ifndef MATHUTILS_HPP
+#define MATHUTILS_HPP
 
+/*
+#include <cmath>
 
 //! Four-quadrant arctan function
 //! @ingroup satellites
-double AcTan(double sinx, double cosx);
+inline double AcTan(double sinx, double cosx){return atan2(sinx, cosx);}
+*/
 
 //! Returns square of a double
 //! @ingroup satellites
-double Sqr(double arg);
+inline double Sqr(double arg){ return(arg*arg);}
 
-
-#endif // _MATHUTILS_HPP_
+#endif // MATHUTILS_HPP

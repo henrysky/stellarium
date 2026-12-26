@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef SYNCSERVER_HPP_
-#define SYNCSERVER_HPP_
+#ifndef SYNCSERVER_HPP
+#define SYNCSERVER_HPP
 
 #include "SyncProtocol.hpp"
 #include <QObject>
@@ -38,8 +38,8 @@ class SyncServer : public QObject
 	Q_OBJECT
 
 public:
-	SyncServer(QObject* parent = Q_NULLPTR);
-	virtual ~SyncServer();
+	SyncServer(QObject* parent = nullptr, bool allowVersionMismatch=false);
+	~SyncServer() override;
 
 	//! This should be called in the StelModule::update function
 	void update();
@@ -49,7 +49,7 @@ public:
 public slots:
 	//! Starts the SyncServer on the specified port. If the server is already running, stops it first.
 	//! Returns true if successful (false usually means port was in use, use getErrorString)
-	bool start(int port);
+	bool start(quint16 port);
 	//! Disconnects all clients, and stops listening
 	void stop();
 	//! Returns a string of the last server error.
@@ -59,7 +59,7 @@ signals:
 	void serverStopped();
 
 protected:
-	void timerEvent(QTimerEvent* evt) Q_DECL_OVERRIDE;
+	void timerEvent(QTimerEvent* evt) override;
 private slots:
 	void handleNewConnection();
 	void connectionError(QAbstractSocket::SocketError err);
@@ -71,10 +71,10 @@ private:
 	void addSender(SyncServerEventSender* snd);
 	void checkTimeouts();
 	void checkStopState();
-	//use composition instead of inheritance, cleaner interfaace this way
+	//use composition instead of inheritance, cleaner interface this way
 	//for now, we use TCP, but will test multicast UDP later if the basic setup is working
 	QTcpServer* qserver;
-	QVector<SyncMessageHandler*> handlerList;
+	QHash<SyncProtocol::SyncMessageType, SyncMessageHandler*> handlerHash;
 	QVector<SyncServerEventSender*> senderList;
 
 	bool stopping;

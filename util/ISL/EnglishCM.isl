@@ -5,10 +5,11 @@
 ; Setup adds the periods automatically (appending a period would result in
 ; two periods being displayed).
 
-[LangOptions]
-LanguageName=English
-LanguageID=$0409
-LanguageCodePage=0
+; No [LangOptions] here: this file is also loaded as English fallback for all other
+; languages (lang.isl, EnglishCM.isl, langCM.isl) and must not override their settings.
+
+[Messages]
+ClickFinish=Choose one of the buttons below to exit Setup.
 
 [CustomMessages]
 ForAllUsers=For all users
@@ -17,8 +18,6 @@ RemoveFromPreviousInstallation=Remove files left over from a previous installati
 RemoveMainConfig=Remove the main configuration file
 RemovePluginsConfig=Remove plug-ins' configuration files
 RemoveSolarConfig=Remove Solar System file
-RemoveUILandscapes=Remove user-installed landscapes
-RemoveShortcutsConfig=Remove shortcuts' configuration file
 RemoveCache=Remove cache files
 UserGuide=Stellarium User Guide
 DevelopersDocsOnTheWeb=Stellarium Developers Documentation on the web
@@ -30,8 +29,20 @@ AngleMode=(ANGLE mode)
 AngleD3D9Mode=(ANGLE Direct3D 9 mode)
 AngleD3D11Mode=(ANGLE Direct3D 11 mode)
 AngleWarpMode=(ANGLE WARP mode)
+SingleBuffer=(Single Buffer)
 MesaMode=(MESA mode)
 DebugMode=(with OpenGL diagnostics)
 SpoutMode=(with Spout sender)
+MesaScaleMode=(MESA mode; scale 75%)
+AngleScaleMode=(ANGLE mode; scale 75%)
+AngleD3D11ScaleMode=(ANGLE Direct3D 11 mode; scale 75%)
+OpenGLScaleMode=(scale 75%)
 RedistRun=Installing Microsoft's C/C++ runtime...
-DeleteUserData=Do you want to delete user data?
+DeleteUserData=ATTENTION: Do you want to delete user data (Stellarium settings, landscapes, 3D sceneries and other Stellarium data files)? Say NO to keep these files for later re-use.
+DonateText=If you like Stellarium, please consider donating to support its further development.
+DonateYes=Yes, donate now
+DonateNo=Not this time
+; Do not change unless agreed with the Stellarium team:
+DonateURL=https://opencollective.com/stellarium/donate
+; Note: This will be a file name (Start menu group), so no characters that are illegal in file names (: ? * " < > | / \)
+DonationsLink=Donate to Stellarium

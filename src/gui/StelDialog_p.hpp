@@ -21,15 +21,17 @@
 //! This is a private header for some StelDialog implementation classes, which require MOC'cing
 //! Other classes should not include this header.
 
-#ifndef _STELDIALOG_P_HPP_
-#define _STELDIALOG_P_HPP_
+#ifndef STELDIALOG_P_HPP
+#define STELDIALOG_P_HPP
 
 #include "StelPropertyMgr.hpp"
+#include "AngleSpinBox.hpp"
 #include <QAbstractButton>
 #include <QComboBox>
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QSlider>
+#include <QGroupBox>
 
 //! A StelPropertyProxy that works with QAbstractButton widgets.
 //! When the property changes, the widget's value is updated, while preventing widget signals to be sent.
@@ -41,9 +43,24 @@ public:
 	QAbstractButtonStelPropertyConnectionHelper(StelProperty* prop,QAbstractButton* button);
 
 protected slots:
-	virtual void onPropertyChanged(const QVariant& value) Q_DECL_OVERRIDE;
+	void onPropertyChanged(const QVariant& value) override;
 private:
 	QAbstractButton* button;
+};
+
+//! A StelPropertyProxy that works with QGroupBox widgets.
+//! When the property changes, the widget's value is updated, while preventing widget signals to be sent.
+//! This avoids emitting the valueChanged() signal, which would unnecessarily set the property value again, which may lead to problems.
+class QGroupBoxStelPropertyConnectionHelper : public StelPropertyProxy
+{
+	Q_OBJECT
+public:
+	QGroupBoxStelPropertyConnectionHelper(StelProperty* prop,QGroupBox* box);
+
+protected slots:
+	void onPropertyChanged(const QVariant& value) override;
+private:
+	QGroupBox* box;
 };
 
 //! A StelPropertyProxy that works with QComboBox widgets.
@@ -56,11 +73,40 @@ public:
 	QComboBoxStelPropertyConnectionHelper(StelProperty* prop,QComboBox* combo);
 
 protected slots:
-	virtual void onPropertyChanged(const QVariant& value) Q_DECL_OVERRIDE;
+	void onPropertyChanged(const QVariant& value) override;
 private:
 	QComboBox* combo;
 };
 
+//! A StelPropertyProxy that works with QComboBox widgets.
+//! When the property changes, the widget's value is updated, while preventing widget signals to be sent.
+//! This avoids emitting the valueChanged() signal, which would unnecessarily set the property value again, which may lead to problems.
+class QComboBoxStelStringPropertyConnectionHelper : public StelPropertyProxy
+{
+	Q_OBJECT
+public:
+	QComboBoxStelStringPropertyConnectionHelper(StelProperty* prop,QComboBox* combo);
+
+protected slots:
+	void onPropertyChanged(const QVariant& value) override;
+private:
+	QComboBox* combo;
+};
+
+//! A StelPropertyProxy that works with QLineEdit widgets.
+//! When the property changes, the widget's value is updated, while preventing widget signals to be sent.
+//! This avoids emitting the valueChanged() signal, which would unnecessarily set the property value again, which may lead to problems.
+class QLineEditStelPropertyConnectionHelper : public StelPropertyProxy
+{
+	Q_OBJECT
+public:
+	QLineEditStelPropertyConnectionHelper(StelProperty* prop,QLineEdit* edit);
+
+protected slots:
+	void onPropertyChanged(const QVariant& value) override;
+private:
+	QLineEdit* edit;
+};
 
 //! A StelPropertyProxy that works with QSpinBox widgets.
 //! When the property changes, the widget's value is updated, while preventing widget signals to be sent.
@@ -72,7 +118,7 @@ public:
 	QSpinBoxStelPropertyConnectionHelper(StelProperty* prop,QSpinBox* spin);
 
 protected slots:
-	virtual void onPropertyChanged(const QVariant& value) Q_DECL_OVERRIDE;
+	void onPropertyChanged(const QVariant& value) override;
 private:
 	QSpinBox* spin;
 };
@@ -88,9 +134,24 @@ public:
 	QDoubleSpinBoxStelPropertyConnectionHelper(StelProperty* prop,QDoubleSpinBox* spin);
 
 protected slots:
-	virtual void onPropertyChanged(const QVariant& value) Q_DECL_OVERRIDE;
+	void onPropertyChanged(const QVariant& value) override;
 private:
 	QDoubleSpinBox* spin;
+};
+
+//! A StelPropertyProxy that works with AngleSpinBox widgets.
+//! When the property changes, the widget's value is updated, while preventing widget signals to be sent.
+//! This avoids emitting the valueChanged() signal, which would unnecessarily set the property value again, which may lead to problems.
+class AngleSpinBoxStelPropertyConnectionHelper : public StelPropertyProxy
+{
+	Q_OBJECT
+public:
+	AngleSpinBoxStelPropertyConnectionHelper(StelProperty* prop,AngleSpinBox* spin);
+
+protected slots:
+	void onPropertyChanged(const QVariant& value) override;
+private:
+	AngleSpinBox* spin;
 };
 
 class QSliderStelPropertyConnectionHelper : public StelPropertyProxy
@@ -100,7 +161,7 @@ public:
 	QSliderStelPropertyConnectionHelper(StelProperty* prop, double minValue, double maxValue, QSlider* slider);
 	QSliderStelPropertyConnectionHelper(StelProperty* prop, int minValue, int maxValue, QSlider* slider);
 protected slots:
-	virtual void onPropertyChanged(const QVariant& value) Q_DECL_OVERRIDE;
+	void onPropertyChanged(const QVariant& value) override;
 private slots:
 	void sliderIntValueChanged(int val);
 private:
@@ -108,4 +169,4 @@ private:
 	double minValue, maxValue,dRange;
 };
 
-#endif // _STELDIALOG_P_HPP_
+#endif // STELDIALOG_P_HPP

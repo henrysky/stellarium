@@ -20,17 +20,18 @@
 #include "SporadicMeteor.hpp"
 #include "StelCore.hpp"
 #include "StelUtils.hpp"
+#include "StelApp.hpp"
 
 SporadicMeteor::SporadicMeteor(const StelCore* core, const float& maxVel, const StelTextureSP& bolideTexture)
 	: Meteor(core, bolideTexture)
 {
 	// meteor velocity
 	// (see line 460 in StelApp.cpp)
-	float speed = 11 + (maxVel - 11) * ((float) qrand() / ((float) RAND_MAX + 1)); // [11, maxVel]
+	float speed = 11 + (maxVel - 11) * static_cast<float>(StelApp::getInstance().getRandF()); // [11, maxVel]
 
 	// select a random radiant in a visible area
-	float rAlt = M_PI_2 * ((float) qrand() / ((double) RAND_MAX + 1));  // [0, pi/2]
-	float rAz = 2 * M_PI * ((float) qrand() / ((float) RAND_MAX + 1));  // [0, 2pi]
+	double rAlt = M_PI_2  * static_cast<double>(StelApp::getInstance().getRandF());  // [0, pi/2]
+	double rAz = 2 * M_PI * static_cast<double>(StelApp::getInstance().getRandF());  // [0, 2pi]
 	Vec3d pos;
 	StelUtils::spheToRect(rAz, rAlt, pos);
 
@@ -50,7 +51,7 @@ SporadicMeteor::~SporadicMeteor()
 QList<Meteor::ColorPair> SporadicMeteor::getRandColor()
 {
 	QList<ColorPair> colors;
-	float prob = (float) qrand() / (float) RAND_MAX;
+	float prob = StelApp::getInstance().getRandF();
 	if (prob > 0.9f)
 	{
 		colors.push_back(Meteor::ColorPair("white", 70));

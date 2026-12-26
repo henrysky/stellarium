@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
  
-#ifndef _SLEWDIALOG_HPP_
-#define _SLEWDIALOG_HPP_
+#ifndef SLEWDIALOG_HPP
+#define SLEWDIALOG_HPP
 
 #include <QObject>
 #include <QHash>
@@ -28,27 +28,27 @@
 
 #include "StoredPointsDialog.hpp"
 
-#include "StelStyle.hpp"
 #include "StelDialog.hpp"
-#include "StelFileMgr.hpp"
 
 class Ui_slewDialog;
 class TelescopeControl;
 class StoredPointsDialog;
+class TelescopeClient;
 
 class SlewDialog : public StelDialog
 {
 	Q_OBJECT
+
 public:
-	SlewDialog();
-	virtual ~SlewDialog();
+	SlewDialog(const QString &dialogName=QString("TelescopeDialogSlew"), QObject* parent=nullptr);
+	~SlewDialog() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 	
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots
-	virtual void createDialogContent();
+	void createDialogContent() override;
 	Ui_slewDialog* ui;
 	
 private slots:
@@ -57,6 +57,11 @@ private slots:
 
 	//! reads the fields and slews a telescope
 	void slew();
+	//! reads the fields and sync a telescope
+	void sync();
+	//! Sends the abortSlew command to current telescope.
+	//! @note Not all telescopes support Abort! Only a warning is printed to logfile in this case.
+	void abort();
 
 	void addTelescope(int slot, QString name);
 	void removeTelescope(int slot);
@@ -90,19 +95,21 @@ private slots:
 	//! Sets the input fields to selected point info
 	void getStoredPointInfo();
 
+	void onMove(double angle, double speed);
+	void onCurrentTelescopeChanged();
+
 private:
+	QSharedPointer<TelescopeClient> currentTelescope() const;
+	void updateTelescopeList();
+	void updateTelescopeControls();
+	void updateStoredPointsList();
+	void savePointsToFile();
+	void loadPointsFromFile();
+
 	TelescopeControl * telescopeManager;
 	StoredPointsDialog * storedPointsDialog;
 	QHash<QString, int> connectedSlotsByName;
 	QVariantMap storedPointsDescriptions;
-
-	void updateTelescopeList();
-	void updateTelescopeControls();
-
-	void updateStoredPointsList();
-
-	void savePointsToFile();
-	void loadPointsFromFile();
 };
 
-#endif // _SLEWDIALOG_
+#endif // SLEWDIALOG_HPP

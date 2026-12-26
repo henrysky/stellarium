@@ -31,6 +31,19 @@
 #include <QFile>
 #include <QDir>
 
+namespace
+{
+constexpr int SPHERIC_MIRROR_COORDS_PER_VERTEX = 2;
+constexpr int SPHERIC_MIRROR_COORDS_PER_COLOR = 4;
+constexpr int SPHERIC_MIRROR_COORDS_PER_TEXCOORD = 2;
+enum
+{
+	VERTEX_ATTRIB_INDEX,
+	COLOR_ATTRIB_INDEX,
+	TEXCOORD_ATTRIB_INDEX,
+};
+}
+
 void StelViewportEffect::paintViewportBuffer(const QOpenGLFramebufferObject* buf) const
 {
 	StelPainter sPainter(StelApp::getInstance().getCore()->getProjection2d());
@@ -51,6 +64,8 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 	, screen_h(screen_h)
 	, originalProjectorParams(StelApp::getInstance().getCore()->getCurrentStelProjectorParams())
 	, texture_point_array(Q_NULLPTR)
+	, vao(new QOpenGLVertexArrayObject)
+	, verticesVBO(new QOpenGLBuffer(QOpenGLBuffer::VertexBuffer))
 {
 	QSettings& conf = *StelApp::getInstance().getSettings();
 	StelCore* core = StelApp::getInstance().getCore();
@@ -60,11 +75,11 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 	// initialize viewport parameters and texture size:
 
 	// maximum FOV value of the not yet distorted image
-	double distorter_max_fov = conf.value("spheric_mirror/distorter_max_fov",175.f).toFloat();
-	if (distorter_max_fov > 240.f)
-		distorter_max_fov = 240.f;
-	else if (distorter_max_fov < 120.f)
-		distorter_max_fov = 120.f;
+	double distorter_max_fov = conf.value("spheric_mirror/distorter_max_fov",175.).toDouble();
+	if (distorter_max_fov > 240.)
+		distorter_max_fov = 240.;
+	else if (distorter_max_fov < 120.)
+		distorter_max_fov = 120.;
 	if (distorter_max_fov > core->getMovementMgr()->getMaxFov())
 		distorter_max_fov = core->getMovementMgr()->getMaxFov();
 
@@ -72,10 +87,11 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 	core->getMovementMgr()->setMaxFov(distorter_max_fov);
 
 	// width of the not yet distorted image
-	newProjectorParams.viewportXywh[2] = conf.value("spheric_mirror/newProjectorParams.viewportXywh[2]idth", originalProjectorParams.viewportXywh[2]).toInt();
+	newProjectorParams.devicePixelsPerPixel = 1;
+	newProjectorParams.viewportXywh[2] = conf.value("spheric_mirror/newProjectorParams.viewportXywhWidth", originalProjectorParams.viewportXywh[2] * params.devicePixelsPerPixel).toInt();
 	if (newProjectorParams.viewportXywh[2] <= 0)
 	{
-		newProjectorParams.viewportXywh[2] = originalProjectorParams.viewportXywh[2];
+		newProjectorParams.viewportXywh[2] = qRound(originalProjectorParams.viewportXywh[2] * params.devicePixelsPerPixel);
 	}
 	else if (newProjectorParams.viewportXywh[2] > screen_w)
 	{
@@ -83,10 +99,10 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 	}
 
 	// height of the not yet distorted image
-	newProjectorParams.viewportXywh[3] = conf.value("spheric_mirror/newProjectorParams.viewportXywh[3]eight", originalProjectorParams.viewportXywh[3]).toInt();
+	newProjectorParams.viewportXywh[3] = conf.value("spheric_mirror/newProjectorParams.viewportXywhHeight", originalProjectorParams.viewportXywh[3] * params.devicePixelsPerPixel).toInt();
 	if (newProjectorParams.viewportXywh[3] <= 0)
 	{
-		newProjectorParams.viewportXywh[3] = originalProjectorParams.viewportXywh[3];
+		newProjectorParams.viewportXywh[3] = qRound(originalProjectorParams.viewportXywh[3] * params.devicePixelsPerPixel);
 	}
 	else if (newProjectorParams.viewportXywh[3] > screen_h)
 	{
@@ -94,11 +110,11 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 	}
 
 	// center of the FOV-disk in the not yet distorted image
-	newProjectorParams.viewportCenter[0] = conf.value("spheric_mirror/viewportCenterX", 0.5*newProjectorParams.viewportXywh[2]).toFloat();
-	newProjectorParams.viewportCenter[1] = conf.value("spheric_mirror/viewportCenterY", 0.5*newProjectorParams.viewportXywh[3]).toFloat();
+	newProjectorParams.viewportCenter[0] = conf.value("spheric_mirror/viewportCenterX", 0.5*newProjectorParams.viewportXywh[2]).toDouble();
+	newProjectorParams.viewportCenter[1] = conf.value("spheric_mirror/viewportCenterY", 0.5*newProjectorParams.viewportXywh[3]).toDouble();
 
 	// diameter of the FOV-disk in pixels
-	newProjectorParams.viewportFovDiameter = conf.value("spheric_mirror/viewport_fov_diameter", qMin(newProjectorParams.viewportXywh[2],newProjectorParams.viewportXywh[3])).toFloat();
+	newProjectorParams.viewportFovDiameter = conf.value("spheric_mirror/viewport_fov_diameter", qMin(newProjectorParams.viewportXywh[2],newProjectorParams.viewportXywh[3])).toDouble();
 
 	viewport_texture_offset[0] = (screen_w-newProjectorParams.viewportXywh[2])>>1;
 	viewport_texture_offset[1] = (screen_h-newProjectorParams.viewportXywh[3])>>1;
@@ -106,12 +122,10 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 	newProjectorParams.viewportXywh[0] = (screen_w-newProjectorParams.viewportXywh[2]) >> 1;
 	newProjectorParams.viewportXywh[1] = (screen_h-newProjectorParams.viewportXywh[3]) >> 1;
 
-	newProjectorParams.viewportXywh[2] *= originalProjectorParams.devicePixelsPerPixel;
-	newProjectorParams.viewportXywh[3] *= originalProjectorParams.devicePixelsPerPixel;
-	StelApp::getInstance().getCore()->setCurrentStelProjectorParams(newProjectorParams);
+	core->setCurrentStelProjectorParams(newProjectorParams);
 
 	// init transformation
-	VertexPoint *vertex_point_array = 0;
+	VertexPoint *vertex_point_array = Q_NULLPTR;
 	const QString custom_distortion_file = conf.value("spheric_mirror/custom_distortion_file","").toString();
 	if (custom_distortion_file.isEmpty()) {
 		float texture_triangle_base_length = conf.value("spheric_mirror/texture_triangle_base_length",16.f).toFloat();
@@ -120,19 +134,16 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 		} else if (texture_triangle_base_length < 2.f) {
 			texture_triangle_base_length = 2.f;
 		}
-		max_x = (int)StelUtils::trunc(0.5 + screen_w/texture_triangle_base_length);
-		step_x = screen_w / (double)(max_x-0.5);
-		max_y = (int)StelUtils::trunc(screen_h/(texture_triangle_base_length*0.5*std::sqrt(3.0)));
-		step_y = screen_h/ (double)max_y;
+		max_x = static_cast<int>(StelUtils::trunc(0.5f + static_cast<float>(screen_w)/texture_triangle_base_length));
+		step_x = screen_w / static_cast<float>(max_x-0.5);
+		max_y = static_cast<int>(StelUtils::trunc(screen_h/(texture_triangle_base_length*0.5f*std::sqrt(3.0f))));
+		step_y = screen_h/ static_cast<float>(max_y);
 
-		double gamma = conf.value("spheric_mirror/projector_gamma",0.45).toDouble();
-		if (gamma < 0.0) {
-			gamma = 0.0;
-		}
+		double gamma = qMax(0.0, conf.value("spheric_mirror/projector_gamma",0.45).toDouble());
 
-		const float view_scaling_factor = 0.5 * newProjectorParams.viewportFovDiameter / prj->fovToViewScalingFactor(distorter_max_fov*(M_PI/360.0));
-		texture_point_array = new Vec2f[(max_x+1)*(max_y+1)];
-		vertex_point_array = new VertexPoint[(max_x+1)*(max_y+1)];
+		const float view_scaling_factor = 0.5f * static_cast<float>(newProjectorParams.viewportFovDiameter) / prj->fovToViewScalingFactor(static_cast<float>(distorter_max_fov*(M_PI/360.0)));
+		texture_point_array = new Vec2f[static_cast<size_t>((max_x+1)*(max_y+1))];
+		vertex_point_array = new VertexPoint[static_cast<size_t>((max_x+1)*(max_y+1))];
 		double max_h = 0;
 		SphericMirrorCalculator calc(conf);
 		for (int j=0;j<=max_y;j++) {
@@ -146,9 +157,9 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 							  (vertex_point.ver_xy[0]-0.5f*screen_w) / screen_h,
 							  (vertex_point.ver_xy[1]-0.5f*screen_h) / screen_h, v,vX,vY);
 				rc &= prj->forward(v);
-				const float x = newProjectorParams.viewportCenter[0] + v[0] * view_scaling_factor;
-				const float y = newProjectorParams.viewportCenter[1] + v[1] * view_scaling_factor;
-				vertex_point.h = rc ? (vX^vY).length() : 0.0;
+				const float x = static_cast<float>(newProjectorParams.viewportCenter[0]) + v[0] * view_scaling_factor;
+				const float y = static_cast<float>(newProjectorParams.viewportCenter[1]) + v[1] * view_scaling_factor;
+				vertex_point.h = rc ? static_cast<double>((vX^vY).norm()) : 0.0;
 
 				// sharp image up to the border of the fisheye image, at the cost of
 				// accepting clamping artefacts. You can get rid of the clamping
@@ -172,7 +183,7 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 			for (int i=0;i<=max_x;i++) {
 				VertexPoint &vertex_point(vertex_point_array[(j*(max_x+1)+i)]);
 				vertex_point.color[0] = vertex_point.color[1] = vertex_point.color[2] =
-											(vertex_point.h<=0.0) ? 0.0 : exp(gamma*log(vertex_point.h/max_h));
+					(vertex_point.h<=0.0) ? 0.0f : static_cast<float>(exp(gamma*log(vertex_point.h/max_h)));
 				vertex_point.color[3] = 1.0f;
 			}
 		}
@@ -181,21 +192,21 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 		QTextStream in;
 		QString fName = StelFileMgr::findFile(custom_distortion_file);
 		if (fName.isEmpty()) {
-			qWarning() << "WARNING: could not open custom_distortion_file:" << custom_distortion_file;
+			qWarning() << "Could not open custom_distortion_file:" << custom_distortion_file;
 		} else {
 			file.setFileName(fName);
 			if(file.open(QIODevice::ReadOnly))
 				in.setDevice(&file);
 			else
-				qWarning() << "WARNING: could not open custom_distortion_file:" << custom_distortion_file;
+				qWarning() << "Could not open custom_distortion_file:" << custom_distortion_file;
 		}
 		Q_ASSERT(file.error()!=QFile::NoError);
 		in >> max_x >> max_y;
 		Q_ASSERT(in.status()==QTextStream::Ok && max_x>0 && max_y>0);
-		step_x = screen_w / (double)(max_x-0.5);
-		step_y = screen_h/ (double)max_y;
-		texture_point_array = new Vec2f[(max_x+1)*(max_y+1)];
-		vertex_point_array = new VertexPoint[(max_x+1)*(max_y+1)];
+		step_x = screen_w / (static_cast<float>(max_x)-0.5f);
+		step_y = screen_h / static_cast<float>(max_y);
+		texture_point_array = new Vec2f[static_cast<size_t>((max_x+1)*(max_y+1))];
+		vertex_point_array = new VertexPoint[static_cast<size_t>((max_x+1)*(max_y+1))];
 		for (int j=0;j<=max_y;j++)
 		{
 			for (int i=0;i<=max_x;i++)
@@ -203,7 +214,7 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 				VertexPoint &vertex_point(vertex_point_array[(j*(max_x+1)+i)]);
 				Vec2f &texture_point(texture_point_array[(j*(max_x+1)+i)]);
 				vertex_point.ver_xy[0] = ((i == 0) ? 0.f : (i == max_x) ? screen_w : (i-0.5f*(j&1))*step_x);
-				vertex_point.ver_xy[1] = j*step_y;
+				vertex_point.ver_xy[1] = static_cast<float>(j*step_y);
 				float x,y;
 				in >> x >> y >> vertex_point.color[0] >> vertex_point.color[1] >> vertex_point.color[2];
 				vertex_point.color[3] = 1.0f;
@@ -240,36 +251,155 @@ StelViewportDistorterFisheyeToSphericMirror::StelViewportDistorterFisheyeToSpher
 		}
 	}
 	delete[] vertex_point_array;
+
+	StelApp::getInstance().ensureGLContextCurrent();
+	setupBuffers();
+	setupShaders();
 }
 
+void StelViewportDistorterFisheyeToSphericMirror::setupShaders()
+{
+	QOpenGLShader vsh(QOpenGLShader::Vertex);
+	const auto vsrc =
+		StelOpenGL::globalShaderPrefix(StelOpenGL::VERTEX_SHADER) +
+		"ATTRIBUTE highp vec3 vertex;\n"
+		"ATTRIBUTE mediump vec2 texCoord;\n"
+		"ATTRIBUTE mediump vec4 color;\n"
+		"uniform mediump mat4 projectionMatrix;\n"
+		"VARYING mediump vec2 texc;\n"
+		"VARYING mediump vec4 outColor;\n"
+		"void main()\n"
+		"{\n"
+		"    gl_Position = projectionMatrix * vec4(vertex, 1.);\n"
+		"    texc = texCoord;\n"
+		"    outColor = color;\n"
+		"}\n";
+	vsh.compileSourceCode(vsrc);
+	if (!vsh.log().isEmpty())
+		qWarning().noquote() << "StelViewportDistorterFisheyeToSphericMirror: Warnings while compiling vertex shader: " << vsh.log();
+
+	QOpenGLShader fsh(QOpenGLShader::Fragment);
+	const auto fsrc =
+		StelOpenGL::globalShaderPrefix(StelOpenGL::FRAGMENT_SHADER) +
+		"VARYING mediump vec2 texc;\n"
+		"VARYING mediump vec4 outColor;\n"
+		"uniform sampler2D tex;\n"
+		"void main()\n"
+		"{\n"
+		"    FRAG_COLOR = texture2D(tex, texc)*outColor;\n"
+		"}\n";
+	fsh.compileSourceCode(fsrc);
+	if (!fsh.log().isEmpty())
+		qWarning().noquote() << "StelViewportDistorterFisheyeToSphericMirror: Warnings while compiling fragment shader: " << fsh.log();
+
+	shaderProgram.reset(new QOpenGLShaderProgram(QOpenGLContext::currentContext()));
+	shaderProgram->addShader(&vsh);
+	shaderProgram->addShader(&fsh);
+	shaderProgram->bindAttributeLocation("vertex", VERTEX_ATTRIB_INDEX);
+	shaderProgram->bindAttributeLocation("color", COLOR_ATTRIB_INDEX);
+	shaderProgram->bindAttributeLocation("texCoord", TEXCOORD_ATTRIB_INDEX);
+	StelPainter::linkProg(shaderProgram.get(), "spheric mirror distortion shader program");
+	shaderVars.projectionMatrix = shaderProgram->uniformLocation("projectionMatrix");
+	shaderVars.texture = shaderProgram->uniformLocation("tex");
+}
+
+void StelViewportDistorterFisheyeToSphericMirror::setupBuffers()
+{
+	verticesVBO->create();
+	verticesVBO->setUsagePattern(QOpenGLBuffer::StaticDraw);
+	verticesVBO->bind();
+	const int colorElemSize = SPHERIC_MIRROR_COORDS_PER_COLOR * sizeof(GLfloat);
+	const int vertElemSize = SPHERIC_MIRROR_COORDS_PER_VERTEX * sizeof(GLfloat);
+	const int texCoordElemSize = SPHERIC_MIRROR_COORDS_PER_TEXCOORD * sizeof(GLfloat);
+	const int numberOfVerticesToCopy = displayVertexList.size();
+	const auto bufferSize = vertElemSize*numberOfVerticesToCopy +
+	                        texCoordElemSize*numberOfVerticesToCopy +
+	                        colorElemSize*numberOfVerticesToCopy;
+	verticesVBO->allocate(bufferSize);
+	vboVertexDataOffset = 0;
+	const auto vertexDataSize = vertElemSize*numberOfVerticesToCopy;
+	verticesVBO->write(vboVertexDataOffset, displayVertexList.constData(), vertexDataSize);
+	vboTexCoordDataOffset = vertexDataSize;
+	const auto texCoordDataSize = texCoordElemSize*numberOfVerticesToCopy;
+	verticesVBO->write(vboTexCoordDataOffset, displayTexCoordList.constData(), texCoordDataSize);
+	vboColorDataOffset = vertexDataSize + texCoordDataSize;
+	const auto colorDataSize = colorElemSize*numberOfVerticesToCopy;
+	verticesVBO->write(vboColorDataOffset, displayColorList.constData(), colorDataSize);
+	verticesVBO->release();
+
+	vao->create();
+	bindVAO();
+	setupCurrentVAO();
+	releaseVAO();
+}
+
+void StelViewportDistorterFisheyeToSphericMirror::setupCurrentVAO() const
+{
+	auto& gl = *QOpenGLContext::currentContext()->functions();
+	verticesVBO->bind();
+	gl.glVertexAttribPointer(VERTEX_ATTRIB_INDEX, SPHERIC_MIRROR_COORDS_PER_VERTEX, GL_FLOAT,
+	                         false, 0, reinterpret_cast<const void*>(uintptr_t(vboVertexDataOffset)));
+	gl.glVertexAttribPointer(COLOR_ATTRIB_INDEX, SPHERIC_MIRROR_COORDS_PER_COLOR, GL_FLOAT,
+	                         false, 0, reinterpret_cast<const void*>(uintptr_t(vboColorDataOffset)));
+	gl.glVertexAttribPointer(TEXCOORD_ATTRIB_INDEX, SPHERIC_MIRROR_COORDS_PER_TEXCOORD, GL_FLOAT,
+	                         false, 0, reinterpret_cast<const void*>(uintptr_t(vboTexCoordDataOffset)));
+	verticesVBO->release();
+	gl.glEnableVertexAttribArray(VERTEX_ATTRIB_INDEX);
+	gl.glEnableVertexAttribArray(COLOR_ATTRIB_INDEX);
+	gl.glEnableVertexAttribArray(TEXCOORD_ATTRIB_INDEX);
+}
+
+void StelViewportDistorterFisheyeToSphericMirror::bindVAO() const
+{
+	if(vao->isCreated())
+		vao->bind();
+	else
+		setupCurrentVAO();
+}
+
+void StelViewportDistorterFisheyeToSphericMirror::releaseVAO() const
+{
+	if(vao->isCreated())
+	{
+		vao->release();
+	}
+	else
+	{
+		auto& gl = *QOpenGLContext::currentContext()->functions();
+		gl.glDisableVertexAttribArray(VERTEX_ATTRIB_INDEX);
+		gl.glDisableVertexAttribArray(COLOR_ATTRIB_INDEX);
+		gl.glDisableVertexAttribArray(TEXCOORD_ATTRIB_INDEX);
+	}
+}
 
 
 StelViewportDistorterFisheyeToSphericMirror::~StelViewportDistorterFisheyeToSphericMirror(void)
 {
+	StelApp::getInstance().ensureGLContextCurrent(); // Make sure that VBO & VAO will be properly deleted
+
 	if (texture_point_array)
 		delete[] texture_point_array;
-
-	// TODO repair
-	// prj->setMaxFov(original_max_fov);
-	//	prj->setViewport(original_viewport[0],original_viewport[1],
-	// 	                 original_viewport[2],original_viewport[3],
-	// 	                 original_viewportCenter[0],original_viewportCenter[1],
-	// 	                 original_viewportFovDiameter);
+	StelApp::getInstance().getCore()->setCurrentStelProjectorParams(originalProjectorParams);
 }
 
 
-void StelViewportDistorterFisheyeToSphericMirror::distortXY(float& x, float& y) const
+void StelViewportDistorterFisheyeToSphericMirror::distortXY(qreal &x, qreal &y) const
 {
 	float texture_x,texture_y;
 
+	// Input positions are not scaled, so we do it here
+	// Since the effect fbo uses pixel coordinates.
+	x *= originalProjectorParams.devicePixelsPerPixel;
+	y *= originalProjectorParams.devicePixelsPerPixel;
+
 	// find the triangle and interpolate accordingly:
-	float dy = y / step_y;
-	const int j = (int)floorf(dy);
+	float dy = static_cast<float>(y) / step_y;
+	const int j = static_cast<int>(floorf(dy));
 	dy -= j;
 	if (j&1)
 	{
-		float dx = x / step_x + 0.5f*(1.f-dy);
-		const int i = (int)floorf(dx);
+		float dx = static_cast<float>(x) / step_x + 0.5f*(1.f-dy);
+		const int i = static_cast<int>(floorf(dx));
 		dx -= i;
 		const Vec2f *const t = texture_point_array + (j*(max_x+1)+i);
 		if (dx + dy <= 1.f)
@@ -295,8 +425,8 @@ void StelViewportDistorterFisheyeToSphericMirror::distortXY(float& x, float& y) 
 	}
 	else
 	{
-		float dx = x / step_x + 0.5f*dy;
-		const int i = (int)floorf(dx);
+		float dx = static_cast<float>(x) / step_x + 0.5f*dy;
+		const int i = static_cast<int>(floorf(dx));
 		dx -= i;
 		const Vec2f *const t = texture_point_array + (j*(max_x+1)+i);
 		if (dx >= dy)
@@ -321,31 +451,37 @@ void StelViewportDistorterFisheyeToSphericMirror::distortXY(float& x, float& y) 
 		}
 	}
 
-	x = screen_w*texture_x - viewport_texture_offset[0] + newProjectorParams.viewportXywh[0];
-	y = screen_h*texture_y - viewport_texture_offset[1] + newProjectorParams.viewportXywh[1];
+	x = static_cast<double>(screen_w*texture_x) - viewport_texture_offset[0] + newProjectorParams.viewportXywh[0];
+	y = static_cast<double>(screen_h*texture_y) - viewport_texture_offset[1] + newProjectorParams.viewportXywh[1];
 }
 
 
 void StelViewportDistorterFisheyeToSphericMirror::paintViewportBuffer(const QOpenGLFramebufferObject* buf) const
 {
-	StelPainter sPainter(StelApp::getInstance().getCore()->getProjection2d());
-	QOpenGLFunctions* gl = sPainter.glFuncs();
-	GL(gl->glBindTexture(GL_TEXTURE_2D, buf->texture()));
-	GL(gl->glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
-	GL(gl->glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
-	sPainter.setBlending(false);
+	const auto prj = StelApp::getInstance().getCore()->getProjection2d();
+	auto& gl = *QOpenGLContext::currentContext()->functions();
+	const int texUnit = 0;
+	GL(gl.glActiveTexture(GL_TEXTURE0 + texUnit));
+	GL(gl.glBindTexture(GL_TEXTURE_2D, buf->texture()));
+	GL(gl.glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+	GL(gl.glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
 
-	sPainter.enableClientStates(true, true, true);
-	sPainter.setColorPointer(4, GL_FLOAT, displayColorList.constData());
-	sPainter.setVertexPointer(2, GL_FLOAT, displayVertexList.constData());
-	sPainter.setTexCoordPointer(2, GL_FLOAT, displayTexCoordList.constData());
+	shaderProgram->bind();
+	const Mat4f& m = prj->getProjectionMatrix();
+	const QMatrix4x4 qMat(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15]);
+	shaderProgram->setUniformValue(shaderVars.projectionMatrix, qMat);
+	shaderProgram->setUniformValue(shaderVars.texture, texUnit);
+
+	bindVAO();
 	for (int j=0;j<max_y;j++)
 	{
-		GL(gl->glDrawArrays(GL_TRIANGLE_STRIP, j*(max_x+1)*2, (max_x+1)*2));
-		sPainter.drawFromArray(StelPainter::TriangleStrip, (max_x+1)*2, j*(max_x+1)*2, false);
+		GL(gl.glDrawArrays(GL_TRIANGLE_STRIP, j*(max_x+1)*2, (max_x+1)*2));
 	}
-	sPainter.enableClientStates(false);
-	GL(gl->glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST));
-	GL(gl->glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST));
+	releaseVAO();
+
+	shaderProgram->release();
+
+	GL(gl.glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST));
+	GL(gl.glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST));
 }
 

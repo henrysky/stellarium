@@ -17,19 +17,26 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
 
-#ifndef _VIEWDIALOG_HPP_
-#define _VIEWDIALOG_HPP_
+#ifndef VIEWDIALOG_HPP
+#define VIEWDIALOG_HPP
 
 #include "StelDialog.hpp"
+#include "StelHips.hpp"
 
 #include <QObject>
+#include <QTimer>
+#include <QHash>
+#include "StelObject.hpp"
 
 class Ui_viewDialogForm;
 class QListWidgetItem;
+class QTreeWidgetItem;
 class QToolButton;
 
 class AddRemoveLandscapesDialog;
 class AtmosphereDialog;
+class SkylightDialog;
+class TonemappingDialog;
 class GreatRedSpotDialog;
 class ConfigureDSOColorsDialog;
 class ConfigureOrbitColorsDialog;
@@ -39,55 +46,63 @@ class ViewDialog : public StelDialog
 Q_OBJECT
 public:
 	ViewDialog(QObject* parent);
-	virtual ~ViewDialog();
-	//! Notify that the application style changed
-	void styleChanged();
+	~ViewDialog() override;
 
 public slots:
-	void retranslate();
+	//! Apply application style change
+	void styleChanged(const QString &style) override;
+	void retranslate() override;
 
 protected:
 	Ui_viewDialogForm* ui;
 	//! Initialize the dialog widgets and connect the signals/slots
-	virtual void createDialogContent();
+	void createDialogContent() override;
+	bool eventFilter(QObject* object, QEvent* event) override;
 private slots:
 	void populateLists();
+	void configureSkyCultureCheckboxes();
+	void updateSkyCultureInfoStyleFromCheckboxes();
+	void updateSkyCultureScreenStyleFromCheckboxes();
+	void populateCulturalCombo(QComboBox *combo, StelObject::CulturalDisplayStyle style);
+	void setZodiacLabelStyle(int index);
+	void setLunarSystemLabelStyle(int index);
 	void populateToolTips();
 	void skyCultureChanged();
 	void changeProjection(const QString& projectionNameI18n);
 	void projectionChanged();
-	void changeLandscape(QListWidgetItem* item);
 	void landscapeChanged(QString id,QString name);
 	void updateZhrDescription(int zhr);
-	void setBortleScaleToolTip(int Bindex);
 	void setCurrentLandscapeAsDefault(void);
 	void setCurrentCultureAsDefault(void);
 	void updateDefaultSkyCulture();
 	void updateDefaultLandscape();
-	void setFlagCustomGrsSettings(bool b);	
-	//! Update the widget to make sure it is synchrone if a value was changed programmatically
-	//! This function should be called repeatidly with e.g. a timer
-	// NO LONGER NEEDED!
-	//void updateFromProgram();
+	void updateSkyCultureTimeValue(int year);
+	void changeMinTime(int minYear);
+	void changeMaxTime(int maxYear);
+	void updateSkyCultureTimeRange(int minYear, int maxYear);
+	void filterSkyCultures();
+	void initiateSkyCultureMapRotation();
+	void updateSkyCultureGUI();
 
+	void gridSpacingChanged(int index);
+	void updateGridSpacingComboBox();
 	void showAddRemoveLandscapesDialog();
-        void showAtmosphereDialog();
+	
+	// GZ I make this public to have it on a hotkey...
+public slots:
+	void showAtmosphereDialog();
+	void showSkylightDialog();
+	void showTonemappingDialog();
 	void showGreatRedSpotDialog();
 	void showConfigureDSOColorsDialog();
 	void showConfigureOrbitColorsDialog();
 
-	void setLightPollutionSpinBoxStatus();
-	// Two new from the unwanted trunk-rework Not sure if we need them at all?
-	void populateLightPollution();
-
-	// WHAT IS THE SKY LAYER? hidden, under development?
-	void populateSkyLayersList();
-	void skyLayersSelectionChanged(const QString&);
-	void skyLayersEnabledChanged(int);
-
+private slots:
 	void populatePlanetMagnitudeAlgorithmsList();
 	void populatePlanetMagnitudeAlgorithmDescription();
 	void setPlanetMagnitudeAlgorithm(int algorithmID);
+
+	void setSelectedCardinalCheckBoxes();
 
 	void setSelectedCatalogsFromCheckBoxes();
 	void setSelectedTypesFromCheckBoxes();
@@ -97,60 +112,72 @@ private slots:
 	void updateSelectedCatalogsCheckBoxes();
 	void updateSelectedTypesCheckBoxes();
 
-	void askEclipticJ2000GridColor();
-	void askEclipticGridColor();
-	void askEquatorJ2000GridColor();
-	void askEquatorGridColor();
-	void askGalacticGridColor();
-	void askSupergalacticGridColor();
-	void askAzimuthalGridColor();
-	void askEclipticLineJ2000Color();
-	void askEclipticLineColor();
-	void askEquatorLineJ2000Color();
-	void askEquatorLineColor();
-	void askGalacticEquatorLineColor();
-	void askSupergalacticEquatorLineColor();
-	void askLongitudeLineColor();
-	void askHorizonLineColor();
-	void askColureLinesColor();
-	void askCircumpolarCirclesColor();
-	void askPrecessionCirclesColor();
-	void askPrimeVerticalLineColor();
-	void askMeridianLineColor();
-	void askCardinalPointsColor();
-	void askCelestialJ2000PolesColor();
-	void askCelestialPolesColor();
-	void askZenithNadirColor();
-	void askEclipticJ2000PolesColor();
-	void askEclipticPolesColor();
-	void askGalacticPolesColor();
-	void askSupergalacticPolesColor();
-	void askEquinoxJ2000PointsColor();
-	void askEquinoxPointsColor();
-	void askSolsticeJ2000PointsColor();
-	void askSolsticePointsColor();
-	// constellations colors
-	void askConstellationLabelsColor();
-	void askConstellationLinesColor();
-	void askConstellationBoundariesColor();
-	// asterisms colors
-	void askAsterismLabelsColor();
-	void askAsterismLinesColor();
+	void clearHips();
+	void updateHips();
+	void updateHipsText();
+	void updateHipsControls();
+	void scheduleHipsUpdate();
+	void filterSurveys();
+	void hipsListItemChanged(QTreeWidgetItem* item);
+	void hipsDisplaySettingsChanged();
+	void resetSelectedHipsDisplaySettings();
+	void resetAllHipsDisplaySettings();
+	void populateHipsGroups();
+	void toggleHipsDialog();
+
+	void populateOrbitsControls(bool flag);
+	void populateTrailsControls(bool flag);
+	void populateNomenclatureControls(bool flag);
+
+	void setDisplayFormatForSpins(bool flagDecimalDegrees);
 
 private:
+	HipsSurveyP currentSkyHips() const;
+	void updateSurveyFilteredState(QTreeWidgetItem& item, const QString& filterPattern) const;
 	void connectGroupBox(class QGroupBox* groupBox, const QString& actionId);
 	void updateSkyCultureText();
+	void initSkyCultureTime();
+	void handleVisibleChanged(bool visible);
 	//! Make sure that no tabs icons are outside of the viewport.
 	//! @todo Limit the width to the width of the screen *available to the window*.
 	void updateTabBarListWidgetWidth();
 
-	void colorButton(QToolButton *toolButton, QString propName);
-
 	AddRemoveLandscapesDialog * addRemoveLandscapesDialog;
 	AtmosphereDialog * atmosphereDialog;
+	SkylightDialog * skylightDialog;
+	TonemappingDialog * tonemappingDialog;
 	GreatRedSpotDialog * greatRedSpotDialog;
 	ConfigureDSOColorsDialog * configureDSOColorsDialog;
 	ConfigureOrbitColorsDialog * configureOrbitColorsDialog;
+
+	QTimer hipsUpdateTimer;
+	// Tracks the year that the sky-culture time limits were built for.
+	int lastKnownYear = 0;
+	struct PlanetSurveyPack
+	{
+		QTreeWidgetItem* planetItem = nullptr;
+		QHash<QString/*group*/, QTreeWidgetItem* /*groupItem*/> groupsMap;
+	};
+	QHash<QString/*planet English name*/, PlanetSurveyPack> planetarySurveys;
+	QHash<QString/*survey URL*/, QTreeWidgetItem*> surveysInTheList;
+	QString selectedSurveyType;
+
+	// list of special characters and their 'normal' counterpart for filtering (skycultures / the culturesListWidget)ĀA
+	// (when a new special character is added to 'specialCharString', 'normalCharList' must also be expanded)
+	const QString specialCharString = "ŠŒŽšœžŸ¥µÀÁÂÃĀÄÅĂẠÆÇÈÉÊËĒÌÍÎÏIĪÐÑŃÒÓÔÕÖØÙÚÛÜŪŮÝßàáâãāäåăạæçèéêëēìíîïıīðñńòóôõöøùúûüūůýÿ";
+	const QStringList normalCharList = QStringList({"S", "OE", "Z", "s", "oe", "z", "Y", "Y", "u", "A", "A", "A", "A", "A", "A", "A", "A", "A",
+										"AE", "C", "E", "E", "E", "E", "E", "I", "I", "I", "I", "I", "I", "D", "N", "N", "O", "O", "O", "O", "O", "O",
+										"U", "U", "U", "U", "U", "U", "Y", "s", "a", "a", "a", "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "e",
+										"i", "i", "i", "i", "i", "i", "d", "n", "n", "o", "o", "o", "o", "o", "o", "u", "u", "u", "u", "u", "u", "y", "y"});
+	// hard coded sequence of UN-regions to maintain thematic proximity (e.g. eastern, northern, southern, western europe)
+	const QStringList sortedRegions =
+		{"World", "Antarctica",
+		 "Eastern Europe", "Northern Europe", "Southern Europe", "Western Europe",
+		 "Eastern Africa", "Central Africa", "Northern Africa", "Southern Africa", "Western Africa",
+		 "Caribbean", "Central America", "Northern America", "South America",
+		 "Northern Asia", "Central Asia", "Eastern Asia", "South-eastern Asia", "Southern Asia", "Western Asia",
+		 "Australasia", "Melanesia", "Micronesia", "Polynesia",
+	         "Other"};
 };
 
-#endif // _VIEWDIALOG_HPP_
+#endif // _VIEWDIALOG_HPP

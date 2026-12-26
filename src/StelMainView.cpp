@@ -17,40 +17,40 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
+#define MOUSE_TRACKING
+
 #include "StelMainView.hpp"
 #include "StelApp.hpp"
 #include "StelCore.hpp"
 #include "StelFileMgr.hpp"
 #include "StelProjector.hpp"
-#include "StelModuleMgr.hpp"
 #include "StelPainter.hpp"
 #include "StelGui.hpp"
+#include "SkyGui.hpp"
 #include "StelTranslator.hpp"
 #include "StelUtils.hpp"
 #include "StelActionMgr.hpp"
 #include "StelOpenGL.hpp"
 #include "StelOpenGLArray.hpp"
+#include "StelProjector.hpp"
 
 #include <QDebug>
 #include <QDir>
-#ifdef USE_OLD_QGLWIDGET
-#include <QGLWidget>
-#else
+#include <QFile>
 #include <QOpenGLWidget>
-#endif
 #include <QApplication>
-#include <QDesktopWidget>
 #include <QGuiApplication>
 #include <QGraphicsSceneMouseEvent>
 #include <QGraphicsAnchorLayout>
 #include <QGraphicsWidget>
 #include <QGraphicsEffect>
-#include <QFileInfo>
 #include <QIcon>
+#include <QImageWriter>
 #include <QMoveEvent>
 #include <QPluginLoader>
 #include <QScreen>
 #include <QSettings>
+#include <QRegularExpression>
 #include <QtPlugin>
 #include <QThread>
 #include <QTimer>
@@ -58,9 +58,36 @@
 #include <QWindow>
 #include <QMessageBox>
 #include <QStandardPaths>
-#ifdef Q_OS_WIN
-	#include <QPinchGesture>
+#include <QStorageInfo>
+#ifdef HAVE_EXIV2
+// To write EXIF metadata in screenshots
+#include <cstdlib>
+#include <limits>
+#include <sstream>
+#include <exiv2/exiv2.hpp>
+#include "StelObjectMgr.hpp"
+#include "StelModuleMgr.hpp"
+#include "StelMovementMgr.hpp"
+#include "Landscape.hpp"
+#include "LandscapeMgr.hpp"
+#include "StelPropertyMgr.hpp"
+#include <QBuffer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 #endif
+#ifdef Q_OS_ANDROID
+	#include "StelMovementMgr.hpp"
+	#include "StelObjectMgr.hpp"
+	#include <QGraphicsProxyWidget>
+	#include <QJniObject>
+	#include <QShortcut>
+#endif
+#ifdef Q_OS_WIN
+	#include <Windows.h>
+	#include <WinUser.h>
+#endif
+#include <QPinchGesture>
 #include <QOpenGLShader>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLFramebufferObject>
@@ -68,46 +95,45 @@
 #ifdef OPENGL_DEBUG_LOGGING
 #include <QOpenGLDebugLogger>
 #endif
+#include <QLoggingCategory>
+
+Q_LOGGING_CATEGORY(mainview, "stel.MainView")
 
 #include <clocale>
+
+#ifndef GL_MAX_TEXTURE_MAX_ANISOTROPY
+# define GL_MAX_TEXTURE_MAX_ANISOTROPY 0x84FF
+#endif
 
 // Initialize static variables
 StelMainView* StelMainView::singleton = Q_NULLPTR;
 
-#ifdef USE_OLD_QGLWIDGET
-class StelGLWidget : public QGLWidget
-#else
 class StelGLWidget : public QOpenGLWidget
-#endif
 {
 public:
 	StelGLWidget(const QSurfaceFormat& fmt, StelMainView* parent)
 		:
-#ifdef USE_OLD_QGLWIDGET
-		  QGLWidget(QGLFormat::fromSurfaceFormat(fmt),parent),
-#else
 		  QOpenGLWidget(parent),
-#endif
 		  parent(parent),
 		  initialized(false)
 	{
 		qDebug()<<"StelGLWidget constructor";
-#ifndef USE_OLD_QGLWIDGET
 		setFormat(fmt);
-#endif
 
 		//because we always draw the full background,
 		//lets skip drawing the system background
 		setAttribute(Qt::WA_OpaquePaintEvent);
+		setAttribute(Qt::WA_AcceptTouchEvents);
+		setAttribute(Qt::WA_TouchPadAcceptSingleTouchEvents);
 		setAutoFillBackground(false);
 	}
 
-	~StelGLWidget()
+	~StelGLWidget() override
 	{
 		qDebug()<<"StelGLWidget destroyed";
 	}
 
-	virtual void initializeGL() Q_DECL_OVERRIDE
+	void initializeGL() override
 	{
 		if(initialized)
 		{
@@ -120,31 +146,31 @@ public:
 		//GL related stuff of the application
 		//this includes all the init() calls of the modules
 
-#ifdef USE_OLD_QGLWIDGET
-		QOpenGLContext* ctx = context()->contextHandle();
-#else
 		QOpenGLContext* ctx = context();
-#endif
 		Q_ASSERT(ctx == QOpenGLContext::currentContext());
 		StelOpenGL::mainContext = ctx; //throw an error when StelOpenGL functions are executed in another context
 
-		qDebug()<<"initializeGL";
-		qDebug() << "OpenGL supported version: " << QString((char*)ctx->functions()->glGetString(GL_VERSION));
-		qDebug() << "Current Format: " << this->format();
+		qDebug().nospace() << "initializeGL(windowWidth = " << width() << ", windowHeight = " << height() << ")";
+		qInfo() << "OpenGL supported version: " << QString(reinterpret_cast<const char*>(ctx->functions()->glGetString(GL_VERSION)));
+		qInfo() << "Current Format: " << this->format();
 
-		if (qApp->property("onetime_compat33")==true)
+		if (qApp->property("onetime_opengl_compat").toBool())
 		{
 			// This may not return the version number set previously!
 			qDebug() << "StelGLWidget context format version:" << ctx->format().majorVersion() << "." << context()->format().minorVersion();
 			qDebug() << "StelGLWidget has CompatibilityProfile:" << (ctx->format().profile()==QSurfaceFormat::CompatibilityProfile ? "yes" : "no") << "(" <<context()->format().profile() << ")";
 		}
 
+		// A message box which opens during the initialization lets Qt paint the main view too early: the OpenGL
+		// widget has no framebuffer yet, and the plugins are not initialized. So no updates until all is ready.
+		parent->setUpdatesEnabled(false);
 		parent->init();
 		initialized = true;
+		parent->setUpdatesEnabled(true);
 	}
 
 protected:
-	virtual void paintGL() Q_DECL_OVERRIDE
+	void paintGL() override
 	{
 		//this is actually never called because the
 		//QGraphicsView intercepts the paint event
@@ -152,7 +178,7 @@ protected:
 		//or as a QGraphicsItem
 		qDebug()<<"paintGL";
 	}
-	virtual void resizeGL(int w, int h) Q_DECL_OVERRIDE
+	void resizeGL(int w, int h) override
 	{
 		//we probably can ignore this method,
 		//it seems it is also never called
@@ -170,28 +196,29 @@ class NightModeGraphicsEffect : public QGraphicsEffect
 public:
 	NightModeGraphicsEffect(StelMainView* parent = Q_NULLPTR)
 		: QGraphicsEffect(parent),
-		  parent(parent), fbo(Q_NULLPTR)
+		  parent(parent), fbo(Q_NULLPTR),
+		  vbo(QOpenGLBuffer::VertexBuffer)
 	{
 		Q_ASSERT(parent->glContext() == QOpenGLContext::currentContext());
 
 		program = new QOpenGLShaderProgram(this);
-		QString vertexCode =
-				"attribute highp vec4 a_pos;\n"
-				"attribute highp vec2 a_texCoord;\n"
-				"varying highp   vec2 v_texCoord;\n"
+		const auto vertexCode = StelOpenGL::globalShaderPrefix(StelOpenGL::VERTEX_SHADER) +
+				"ATTRIBUTE highp vec4 a_pos;\n"
+				"ATTRIBUTE highp vec2 a_texCoord;\n"
+				"VARYING highp   vec2 v_texCoord;\n"
 				"void main(void)\n"
 				"{\n"
 				"v_texCoord = a_texCoord;\n"
 				"gl_Position = a_pos;\n"
 				"}\n";
-		QString fragmentCode =
-				"varying highp vec2 v_texCoord;\n"
+		const auto fragmentCode = StelOpenGL::globalShaderPrefix(StelOpenGL::FRAGMENT_SHADER) +
+				"VARYING highp vec2 v_texCoord;\n"
 				"uniform sampler2D  u_source;\n"
 				"void main(void)\n"
 				"{\n"
 				"	mediump vec3 color = texture2D(u_source, v_texCoord).rgb;\n"
 				"	mediump float luminance = max(max(color.r, color.g), color.b);\n"
-				"	gl_FragColor = vec4(luminance, 0.0, 0.0, 1.0);\n"
+				"	FRAG_COLOR = vec4(luminance, luminance * 0.3, 0.0, 1.0);\n"
 				"}\n";
 		program->addShaderFromSourceCode(QOpenGLShader::Vertex, vertexCode);
 		program->addShaderFromSourceCode(QOpenGLShader::Fragment, fragmentCode);
@@ -199,16 +226,36 @@ public:
 		vars.pos = program->attributeLocation("a_pos");
 		vars.texCoord = program->attributeLocation("a_texCoord");
 		vars.source = program->uniformLocation("u_source");
+
+		vbo.create();
+		struct VBOData
+		{
+			const GLfloat pos[8] = {-1, -1, +1, -1, -1, +1, +1, +1};
+			const GLfloat texCoord[8] = {0, 0, 1, 0, 0, 1, 1, 1};
+		} vboData;
+		posOffset = offsetof(VBOData, pos);
+		texCoordOffset = offsetof(VBOData, texCoord);
+		vbo.bind();
+		vbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
+		vbo.allocate(&vboData.pos, sizeof vboData);
+		if(vao.create())
+		{
+			vao.bind();
+			setupCurrentVAO();
+			vao.release();
+		}
+		vbo.release();
 	}
 
-	virtual ~NightModeGraphicsEffect()
+	~NightModeGraphicsEffect() override
 	{
-		Q_ASSERT(parent->glContext() == QOpenGLContext::currentContext());
+		// NOTE: Why Q_ASSERT is here?
+		//Q_ASSERT(parent->glContext() == QOpenGLContext::currentContext());
 		//clean up fbo
 		delete fbo;
 	}
 protected:
-	virtual void draw(QPainter* painter) Q_DECL_OVERRIDE
+	void draw(QPainter* painter) override
 	{
 		Q_ASSERT(parent->glContext() == QOpenGLContext::currentContext());
 		QOpenGLFunctions* gl = QOpenGLContext::currentContext()->functions();
@@ -218,8 +265,8 @@ protected:
 		int mainFBO;
 		gl->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &mainFBO);
 
-		int pixelRatio = paintDevice->devicePixelRatio();
-		QSize size(paintDevice->width() * pixelRatio, paintDevice->height() * pixelRatio);
+		double pixelRatio = paintDevice->devicePixelRatioF();
+		QSize size(static_cast<int>(paintDevice->width() * pixelRatio), static_cast<int>(paintDevice->height() * pixelRatio));
 		if (fbo && fbo->size() != size)
 		{
 			delete fbo;
@@ -251,19 +298,47 @@ protected:
 
 		painter->begin(paintDevice);
 
+		bindVAO();
 		//painter->beginNativePainting();
 		program->bind();
-		const GLfloat pos[] = {-1, -1, +1, -1, -1, +1, +1, +1};
-		const GLfloat texCoord[] = {0, 0, 1, 0, 0, 1, 1, 1};
 		program->setUniformValue(vars.source, 0);
-		program->setAttributeArray(vars.pos, pos, 2);
-		program->setAttributeArray(vars.texCoord, texCoord, 2);
-		program->enableAttributeArray(vars.pos);
-		program->enableAttributeArray(vars.texCoord);
 		gl->glBindTexture(GL_TEXTURE_2D, fbo->texture());
 		gl->glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 		program->release();
 		//painter->endNativePainting();
+		releaseVAO();
+	}
+
+	//! Binds actual VAO if it's supported, sets up the relevant state manually otherwise.
+	void bindVAO()
+	{
+		if(vao.isCreated())
+			vao.bind();
+		else
+			setupCurrentVAO();
+	}
+	//! Sets the vertex attribute states for the currently bound VAO so that glDraw* commands can work.
+	void setupCurrentVAO()
+	{
+		vbo.bind();
+		program->setAttributeBuffer(vars.pos, GL_FLOAT, posOffset, 2, 0);
+		program->setAttributeBuffer(vars.texCoord, GL_FLOAT, texCoordOffset, 2, 0);
+		vbo.release();
+		program->enableAttributeArray(vars.pos);
+		program->enableAttributeArray(vars.texCoord);
+	}
+	//! Binds zero VAO if VAO is supported, manually disables the relevant vertex attributes otherwise.
+	void releaseVAO()
+	{
+		if(vao.isCreated())
+		{
+			vao.release();
+		}
+		else
+		{
+			program->disableAttributeArray(vars.pos);
+			program->disableAttributeArray(vars.texCoord);
+		}
 	}
 
 private:
@@ -275,6 +350,9 @@ private:
 		int texCoord;
 		int source;
 	} vars;
+	int posOffset, texCoordOffset;
+	QOpenGLVertexArrayObject vao;
+	QOpenGLBuffer vbo;
 };
 
 class StelGraphicsScene : public QGraphicsScene
@@ -287,12 +365,11 @@ public:
 	}
 
 protected:
-
-	void keyPressEvent(QKeyEvent* event) Q_DECL_OVERRIDE
+	void keyPressEvent(QKeyEvent* event) override
 	{
 		// Try to trigger a global shortcut.
 		StelActionMgr* actionMgr = StelApp::getInstance().getStelActionManager();
-		if (actionMgr->pushKey(event->key() + event->modifiers(), true)) {
+		if (actionMgr->pushKey(event->key() + int(event->modifiers()), true)) {
 			event->setAccepted(true);
 			parent->thereWasAnEvent(); // Refresh screen ASAP
 			return;
@@ -309,18 +386,14 @@ class StelRootItem : public QGraphicsObject
 {
 public:
 	StelRootItem(StelMainView* mainView, QGraphicsItem* parent = Q_NULLPTR)
-		: QGraphicsObject(parent), mainView(mainView)
+		: QGraphicsObject(parent),
+		  mainView(mainView),
+		  skyBackgroundColor(0.f,0.f,0.f)
 	{
-		setFlag(QGraphicsItem::ItemClipsToShape);
-		setFlag(QGraphicsItem::ItemClipsChildrenToShape);
-		setFlag(QGraphicsItem::ItemIsFocusable);
+		setFlags(QGraphicsItem::ItemClipsToShape | QGraphicsItem::ItemClipsChildrenToShape | QGraphicsItem::ItemIsFocusable);
 
 		setAcceptHoverEvents(true);
 
-#ifdef Q_OS_WIN
-		setAcceptTouchEvents(true);
-		grabGesture(Qt::PinchGesture);
-#endif
 		setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
 		previousPaintTime = StelApp::getTotalRunTime();
 	}
@@ -329,16 +402,39 @@ public:
 	{
 		prepareGeometryChange();
 		rect.setSize(size);
+		if (StelApp::isInitialized())
+		{
+			const auto& app = StelApp::getInstance();
+			StelCore *core = app.getCore();
+			if (core && core->getJD()!=0.0)
+				core->setClearSkyOnce();
+		}
 	}
 
+	//! Set the sky background color. Everything else than black creates a work of art!
+	void setSkyBackgroundColor(Vec3f color) { skyBackgroundColor=color; }
+
+	//! Get the sky background color. Everything else than black creates a work of art!
+	Vec3f getSkyBackgroundColor() const { return skyBackgroundColor; }
+
+
 protected:
-	virtual void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) Q_DECL_OVERRIDE
+	void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) override
 	{
-		Q_UNUSED(option);
-		Q_UNUSED(widget);
+		Q_UNUSED(option)
+		Q_UNUSED(widget)
 
 		//a sanity check
 		Q_ASSERT(mainView->glContext() == QOpenGLContext::currentContext());
+
+		StelApp& app = StelApp::getInstance();
+
+		// This can change even on the screen even without actual system settings change.
+		// E.g. in KWin 6.1.5 with Wayland backend, if we set 150% scale in System Settings,
+		// the app first gets device pixel ratio of 200%, then the widgets are rescaled to 150%
+		// while the screen still remains at 200%. This is ugly, and shouldn't behave like this,
+		// but the following call seems to be enough to get things working right.
+		app.setDevicePixelsPerPixel(mainView->devicePixelRatioF());
 
 		const double now = StelApp::getTotalRunTime();
 		double dt = now - previousPaintTime;
@@ -348,20 +444,12 @@ protected:
 		//important to call this, or Qt may have invalid state after we have drawn (wrong textures, etc...)
 		painter->beginNativePainting();
 
-		//fix for bug 1628072 caused by QTBUG-56798
+		//fix for bug LP:1628072 caused by QTBUG-56798
 #ifndef QT_NO_DEBUG
 		StelOpenGL::clearGLErrors();
 #endif
 
-
-		QOpenGLFunctions* gl = QOpenGLContext::currentContext()->functions();
-
-		//clear the buffer (not strictly required for us because we repaint all pixels, but should improve perf on tile-based renderers)
-		gl->glClearColor(0,0,0,0); //we also clear alpha to zero
-		gl->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-
 		//update and draw
-		StelApp& app = StelApp::getInstance();
 		app.update(dt); // may also issue GL calls
 		app.draw();
 		painter->endNativePainting();
@@ -369,13 +457,13 @@ protected:
 		mainView->drawEnded();
 	}
 
-	virtual QRectF boundingRect() const Q_DECL_OVERRIDE
+	QRectF boundingRect() const override
 	{
 		return rect;
 	}
 
 	//*** Main event handlers to pass on to StelApp ***//
-	void mousePressEvent(QGraphicsSceneMouseEvent *event) Q_DECL_OVERRIDE
+	void mousePressEvent(QGraphicsSceneMouseEvent *event) override
 	{
 		QMouseEvent ev = convertMouseEvent(event);
 		StelApp::getInstance().handleClick(&ev);
@@ -384,7 +472,7 @@ protected:
 			mainView->thereWasAnEvent();
 	}
 
-	void mouseReleaseEvent(QGraphicsSceneMouseEvent *event) Q_DECL_OVERRIDE
+	void mouseReleaseEvent(QGraphicsSceneMouseEvent *event) override
 	{
 		QMouseEvent ev = convertMouseEvent(event);
 		StelApp::getInstance().handleClick(&ev);
@@ -393,7 +481,8 @@ protected:
 			mainView->thereWasAnEvent();
 	}
 
-	void mouseMoveEvent(QGraphicsSceneMouseEvent *event) Q_DECL_OVERRIDE
+#ifndef MOUSE_TRACKING
+	void mouseMoveEvent(QGraphicsSceneMouseEvent *event) override
 	{
 		QMouseEvent ev = convertMouseEvent(event);
 		QPointF pos = ev.pos();
@@ -401,82 +490,36 @@ protected:
 		if(event->isAccepted())
 			mainView->thereWasAnEvent();
 	}
+#endif
 
-	void wheelEvent(QGraphicsSceneWheelEvent *event) Q_DECL_OVERRIDE
+	void wheelEvent(QGraphicsSceneWheelEvent *event) override
 	{
 		QPointF pos = event->scenePos();
 		pos.setY(rect.height() - 1 - pos.y());
-		QWheelEvent newEvent(QPoint(pos.x(),pos.y()), event->delta(), event->buttons(), event->modifiers(), event->orientation());
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+		QWheelEvent newEvent(pos, event->screenPos(), QPoint(event->delta(), 0), QPoint(event->delta(), 0), event->buttons(), event->modifiers(), Qt::ScrollUpdate, false);
+#else
+		QWheelEvent newEvent(QPoint(static_cast<int>(pos.x()),static_cast<int>(pos.y())), event->delta(), event->buttons(), event->modifiers(), event->orientation());
+#endif
 		StelApp::getInstance().handleWheel(&newEvent);
 		event->setAccepted(newEvent.isAccepted());
 		if(newEvent.isAccepted())
 			mainView->thereWasAnEvent();
 	}
 
-	void keyPressEvent(QKeyEvent *event) Q_DECL_OVERRIDE
+	void keyPressEvent(QKeyEvent *event) override
 	{
 		StelApp::getInstance().handleKeys(event);
 		if(event->isAccepted())
 			mainView->thereWasAnEvent();
 	}
 
-	void keyReleaseEvent(QKeyEvent *event) Q_DECL_OVERRIDE
+	void keyReleaseEvent(QKeyEvent *event) override
 	{
 		StelApp::getInstance().handleKeys(event);
 		if(event->isAccepted())
 			mainView->thereWasAnEvent();
 	}
-
-	//*** Gesture and touch support, currently only for Windows
-#ifdef Q_OS_WIN
-	bool event(QEvent * e) Q_DECL_OVERRIDE
-	{
-		switch (e->type()){
-			case QEvent::TouchBegin:
-			case QEvent::TouchUpdate:
-			case QEvent::TouchEnd:
-			{
-				QTouchEvent *touchEvent = static_cast<QTouchEvent *>(e);
-				QList<QTouchEvent::TouchPoint> touchPoints = touchEvent->touchPoints();
-
-				if (touchPoints.count() == 1)
-					setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
-
-				return true;
-				break;
-			}
-
-			case QEvent::Gesture:
-				setAcceptedMouseButtons(0);
-				return gestureEvent(static_cast<QGestureEvent*>(e));
-				break;
-
-			default:
-				return QGraphicsObject::event(e);
-		}
-	}
-
-private:
-	bool gestureEvent(QGestureEvent *event)
-	{
-		if (QGesture *pinch = event->gesture(Qt::PinchGesture))
-			pinchTriggered(static_cast<QPinchGesture *>(pinch));
-
-		return true;
-	}
-
-	void pinchTriggered(QPinchGesture *gesture)
-	{
-		QPinchGesture::ChangeFlags changeFlags = gesture->changeFlags();
-		if (changeFlags & QPinchGesture::ScaleFactorChanged) {
-			qreal zoom = gesture->scaleFactor();
-
-			if (zoom < 2 && zoom > 0.5){
-				StelApp::getInstance().handlePinch(zoom, true);
-			}
-		}
-	}
-#endif
 
 private:
 	//! Helper function to convert a QGraphicsSceneMouseEvent to a QMouseEvent suitable for StelApp consumption
@@ -499,8 +542,8 @@ private:
 				//note: the old code seems to have ignored double clicks
 				// and handled them the same as normal mouse presses
 				//if we ever want to handle double clicks, switch out these lines
-				//t = QEvent::MouseButtonDblClick;
-				t = QEvent::MouseButtonPress;
+				t = QEvent::MouseButtonDblClick;
+				//t = QEvent::MouseButtonPress;
 				break;
 			default:
 				//warn in release and assert in debug
@@ -517,60 +560,97 @@ private:
 	QRectF rect;
 	double previousPaintTime;
 	StelMainView* mainView;
+	Vec3f skyBackgroundColor;           //! color which is used to initialize the frame. Should be black, but for some applications e.g. dark blue may be preferred.
 };
 
 //! Initialize and render Stellarium gui.
 class StelGuiItem : public QGraphicsWidget
 {
 public:
-	StelGuiItem(QGraphicsItem* parent = Q_NULLPTR)
+	StelGuiItem(const QSize& size, QGraphicsItem* parent = Q_NULLPTR)
 		: QGraphicsWidget(parent)
 	{
+		resize(size);
 		StelApp::getInstance().getGui()->init(this);
+		inited=true;
 	}
 
 protected:
-	void resizeEvent(QGraphicsSceneResizeEvent* event) Q_DECL_OVERRIDE
+	void resizeEvent(QGraphicsSceneResizeEvent* event) override
 	{
-		Q_UNUSED(event);
+		if(!inited) return;
+
+		Q_UNUSED(event)
 		//widget->setGeometry(0, 0, size().width(), size().height());
 		StelApp::getInstance().getGui()->forceRefreshGui();
 	}
 private:
 	//QGraphicsWidget *widget;
 	// void onSizeChanged();
+	bool inited = false; // guards resize during construction
 };
 
 StelMainView::StelMainView(QSettings* settings)
 	: QGraphicsView(),
+	  configuration(settings),
 	  guiItem(Q_NULLPTR),
 	  gui(Q_NULLPTR),
 	  stelApp(Q_NULLPTR),
 	  updateQueued(false),
 	  flagInvertScreenShotColors(false),
+	  flagScreenshotDateFileName(false),
 	  flagOverwriteScreenshots(false),
+	  flagUseCustomScreenshotSize(false),
+	  customScreenshotWidth(1024),
+	  customScreenshotHeight(768),
+	  screenshotDpi(72),
 	  screenShotPrefix("stellarium-"),
+	  screenShotFormat("png"),
+	  screenShotFileMask("yyyyMMdd-hhmmssz"),
 	  screenShotDir(""),
-	  cursorTimeout(-1.f), flagCursorTimeout(false), maxfps(10000.f)
+#ifdef HAVE_EXIV2
+	  flagScreenShotWriteExif(true),
+	  flagScreenShotWriteHostID(false),
+#endif
+	  flagCursorTimeout(false),
+	  lastEventTimeSec(0.0),
+	  minfps(1.f),
+	  maxfps(10000.f),
+	  minTimeBetweenFrames(5),
+	  fpsTimer(nullptr),
+	  screensaverInhibitorTimer(nullptr)
 {
 	setAttribute(Qt::WA_OpaquePaintEvent);
+	setAttribute(Qt::WA_AcceptTouchEvents);
+	setAttribute(Qt::WA_TouchPadAcceptSingleTouchEvents);
+	// Register on the top-level view so Qt's pinch recognizer sees touch events before they are
+	// dispatched to child widgets and scene items. Those may leave TouchBegin unhandled to retain
+	// mouse synthesis for taps and drags, and consequently may not receive subsequent touch updates.
+	// Exclude child delivery from recognition to avoid processing events twice.
+	grabGesture(Qt::PinchGesture, Qt::DontStartGestureOnChildren);
 	setAutoFillBackground(false);
+	setMouseTracking(true);
 
-	configuration = settings;
 	StelApp::initStatic();
 
-	minFpsTimer = new QTimer(this);
-	minFpsTimer->setTimerType(Qt::PreciseTimer);
-	minFpsTimer->setInterval(1000/minfps);
-	connect(minFpsTimer,SIGNAL(timeout()),this,SLOT(minFPSUpdate()));
-	
+	fpsTimer = new QTimer(this);
+	fpsTimer->setTimerType(Qt::PreciseTimer);
+	fpsTimer->setInterval(qRound(1000.f/minfps));
+	connect(fpsTimer, &QTimer::timeout, this, &StelMainView::fpsTimerUpdate);
+
+	cursorTimeoutTimer = new QTimer(this);
+	cursorTimeoutTimer->setSingleShot(true);
+	connect(cursorTimeoutTimer, &QTimer::timeout, this, &StelMainView::hideCursor);
+
 	// Can't create 2 StelMainView instances
 	Q_ASSERT(!singleton);
 	singleton = this;
 
+	qApp->installEventFilter(this);
+
 	setWindowIcon(QIcon(":/mainWindow/icon.bmp"));
 	initTitleI18n();
-	setObjectName("Mainview");
+	setObjectName("MainView");
 
 	setViewportUpdateMode(QGraphicsView::NoViewportUpdate);
 	setFrameShape(QFrame::NoFrame);
@@ -578,36 +658,24 @@ StelMainView::StelMainView(QSettings* settings)
 	setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	//because we only want child elements to have focus, we turn it off here
 	setFocusPolicy(Qt::NoFocus);
-	connect(this, SIGNAL(screenshotRequested()), this, SLOT(doScreenshot()));
-
-	lastEventTimeSec = 0;
+	connect(this, &StelMainView::screenshotRequested, this, &StelMainView::doScreenshot);
 
 #ifdef OPENGL_DEBUG_LOGGING
-	glLogger = new QOpenGLDebugLogger(this);
-	connect(glLogger, SIGNAL(messageLogged(QOpenGLDebugMessage)), this, SLOT(logGLMessage(QOpenGLDebugMessage)));
+	if (QApplication::testAttribute(Qt::AA_UseOpenGLES))
+	{
+		// QOpenGLDebugLogger doesn't work with OpenGLES's GL_KHR_debug.
+		// See Qt Bug 62070: https://bugreports.qt.io/browse/QTBUG-62070
+
+		glLogger = Q_NULLPTR;
+	}
+	else
+	{
+		glLogger = new QOpenGLDebugLogger(this);
+		connect(glLogger, &QOpenGLDebugLogger::messageLogged, this, &StelMainView::logGLMessage);
+	}
 #endif
 
-	//get the desired opengl format parameters
-	QSurfaceFormat glFormat = getDesiredGLFormat();
-	// VSync control
-	QVariant vsync = configuration->value("video/vsync");
-	if(vsync.isValid() && vsync.canConvert<bool>()) // if the config parameter is not set we use system default (which should be true)
-		glFormat.setSwapInterval(vsync.toBool());
-
-	qDebug()<<"Desired surface format: "<<glFormat;
-
-#if QT_VERSION >= QT_VERSION_CHECK(5,4,0)
-	//we set the default format to our required format, if possible
-	//this only works with Qt 5.4+
-	QSurfaceFormat defFmt = glFormat;
-	//we don't need these buffers in the background
-	defFmt.setAlphaBufferSize(0);
-	defFmt.setStencilBufferSize(0);
-	defFmt.setDepthBufferSize(0);
-	QSurfaceFormat::setDefaultFormat(defFmt);
-#endif
-
-	//QGLWidget should set the format in constructor to prevent creating an unnecessary temporary context
+	QSurfaceFormat glFormat = getDesiredGLFormat(configuration);
 	glWidget = new StelGLWidget(glFormat, this);
 	setViewport(glWidget);
 
@@ -615,6 +683,12 @@ StelMainView::StelMainView(QSettings* settings)
 	setScene(stelScene);
 	scene()->setItemIndexMethod(QGraphicsScene::NoIndex);
 	rootItem = new StelRootItem(this);
+
+#ifdef Q_OS_ANDROID
+	auto* back = new QShortcut(QKeySequence(Qt::Key_Back), this);
+	back->setAutoRepeat(false);
+	connect(back, &QShortcut::activated, this, &StelMainView::handleAndroidBack);
+#endif
 
 	// Workaround (see Bug #940638) Although we have already explicitly set
 	// LC_NUMERIC to "C" in main.cpp there seems to be a bug in OpenGL where
@@ -624,13 +698,60 @@ StelMainView::StelMainView(QSettings* settings)
 	setlocale(LC_NUMERIC, "C");
 	// End workaround
 
-#ifdef USE_OLD_QGLWIDGET
-	// StelGLWidget::initializeGL is seemingly never called automatically with the QGLWidget, so we have to do it ourselves
-	//we have to force context creation here
-	glWidget->makeCurrent();
-	glWidget->initializeGL();
-#endif
+	// We cannot use global mousetracking. Only if mouse is hidden!
+	//setMouseTracking(true);
+
+    setRenderHint(QPainter::Antialiasing);
 }
+
+#ifdef Q_OS_ANDROID
+void StelMainView::handleAndroidBack()
+{
+	QGraphicsWidget* window = scene()->activeWindow();
+	if (!window)
+	{
+		// Without an active window, try to deselect the currently selected object, if any exists
+		if (StelApp::isInitialized() && StelApp::getInstance().getStelObjectMgr().getWasSelected())
+		{
+			StelApp::getInstance().getCore()->getMovementMgr()->deselection();
+			thereWasAnEvent();
+			return;
+		}
+
+		// So there's no selected object, let's go through inactive but visible windows and close the topmost one.
+		// The rectangular query respects stacking order even with NoIndex; the all-items overload ignores its sort order in that mode.
+		for (auto* item : scene()->items(scene()->itemsBoundingRect(), Qt::IntersectsItemBoundingRect, Qt::DescendingOrder))
+		{
+			if (item->isWindow() && item->isVisible())
+			{
+				window = static_cast<QGraphicsWidget*>(item);
+				break;
+			}
+		}
+	}
+	if (window)
+	{
+		// Close the embedded dialog so its rejected/visibleChanged signals are emitted.
+		const auto proxy = qobject_cast<QGraphicsProxyWidget*>(window);
+		if (proxy && proxy->widget())
+			proxy->widget()->close();
+		else
+			window->close();
+		thereWasAnEvent();
+		return;
+	}
+
+	using Android = QNativeInterface::QAndroidApplication;
+	Android::runOnAndroidMainThread([]
+	{
+		if (Android::isActivityContext())
+		{
+			QJniObject activity = Android::context();
+			activity.callMethod<jboolean>("moveTaskToBack", "(Z)Z", jboolean(JNI_TRUE));
+		}
+	});
+}
+#endif
 
 void StelMainView::resizeEvent(QResizeEvent* event)
 {
@@ -640,10 +761,82 @@ void StelMainView::resizeEvent(QResizeEvent* event)
 		scene()->setSceneRect(QRect(QPoint(0, 0), sz));
 		rootItem->setSize(sz);
 		if(guiItem)
-			guiItem->setGeometry(QRectF(0.0f,0.0f,sz.width(),sz.height()));
+			guiItem->setGeometry(QRectF(0.0,0.0,sz.width(),sz.height()));
+		if (StelApp::isInitialized()  && !isFullScreen())
+		{
+			StelApp::immediateSave("video/screen_w", int(std::lround(sz.width() *devicePixelRatio())));
+			StelApp::immediateSave("video/screen_h", int(std::lround(sz.height()*devicePixelRatio())));
+		}
+		emit sizeChanged(sz);
 	}
 	QGraphicsView::resizeEvent(event);
 }
+
+bool StelMainView::event(QEvent* event)
+{
+	if (!StelApp::isInitialized())
+		return QGraphicsView::event(event);
+
+	if (event->type() == QEvent::Gesture)
+	{
+		const auto gestureEvent = static_cast<QGestureEvent*>(event);
+		if (const auto pinch = static_cast<QPinchGesture*>(gestureEvent->gesture(Qt::PinchGesture)))
+		{
+			const bool startedOrUpdated = pinch->state() == Qt::GestureStarted ||
+			                              pinch->state() == Qt::GestureUpdated;
+			if (startedOrUpdated && (pinch->changeFlags() & QPinchGesture::ScaleFactorChanged))
+			{
+				const qreal zoom = pinch->scaleFactor();
+				if (0.5 < zoom && zoom < 2)
+				{
+					StelApp::getInstance().handlePinch(zoom, true);
+					thereWasAnEvent();
+				}
+			}
+			gestureEvent->accept(pinch);
+			return true;
+		}
+	}
+	return QGraphicsView::event(event);
+}
+
+bool StelMainView::eventFilter(QObject *obj, QEvent *event)
+{
+	if(event->type() == QEvent::FileOpen)
+	{
+		QFileOpenEvent *openEvent = static_cast<QFileOpenEvent *>(event);
+		//qDebug() << "load script:" << openEvent->file();
+		qApp->setProperty("onetime_startup_script", openEvent->file());
+	}
+	return QGraphicsView::eventFilter(obj, event);
+}
+
+void StelMainView::mouseMoveEvent(QMouseEvent *event)
+{
+	if (flagCursorTimeout) 
+	{
+		// Show the previous cursor and reset the timeout if the current is "hidden"
+		if (QGuiApplication::overrideCursor() && (QGuiApplication::overrideCursor()->shape() == Qt::BlankCursor) )
+		{
+			QGuiApplication::restoreOverrideCursor();
+		}
+
+		cursorTimeoutTimer->start();
+	}
+	
+#ifdef MOUSE_TRACKING
+	QPointF pos = event->pos();
+	//Y needs to be inverted
+	int height1 = StelApp::getInstance().mainWin->height();
+	pos.setY(height1 - 1 - pos.y());
+	event->setAccepted(StelApp::getInstance().handleMove(pos.x(), pos.y(), event->buttons()));
+	if(event->isAccepted())
+		thereWasAnEvent();
+#endif
+
+	QGraphicsView::mouseMoveEvent(event);
+}
+
 
 void StelMainView::focusSky() {
 	//scene()->setActiveWindow(0);
@@ -655,49 +848,72 @@ StelMainView::~StelMainView()
 	//delete the night view graphic effect here while GL context is still valid
 	rootItem->setGraphicsEffect(Q_NULLPTR);
 	StelApp::deinitStatic();
+	delete guiItem;
+	guiItem=Q_NULLPTR;
 }
 
-QSurfaceFormat StelMainView::getDesiredGLFormat() const
+QSurfaceFormat StelMainView::getDesiredGLFormat(QSettings* configuration)
 {
-#if QT_VERSION < QT_VERSION_CHECK(5,4,0)
-	//default-constructed format
-	QSurfaceFormat fmt;
-#else
 	//use the default format as basis
 	QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
-	qDebug()<<"Default surface format: "<<fmt;
-#endif
+	qDebug() << "Default surface format: " << fmt;
 
 	//if on an GLES build, do not set the format
-#ifndef QT_OPENGL_ES_2
-	// OGL 2.1 + FBOs should basically be the minimum required for Stellarium
-	fmt.setRenderableType(QSurfaceFormat::OpenGL);
-	fmt.setMajorVersion(2);
-	fmt.setMinorVersion(1);
+	const auto openGLModuleType = QOpenGLContext::openGLModuleType();
+	qInfo() << "OpenGL module type:" << (openGLModuleType==QOpenGLContext::LibGL
+	                                      ? "desktop OpenGL"
+	                                      : openGLModuleType==QOpenGLContext::LibGLES
+	                                        ? "OpenGL ES 2 or higher"
+	                                        : std::to_string(openGLModuleType).c_str());
+	if (openGLModuleType==QOpenGLContext::LibGL)
+	{
+		fmt.setRenderableType(QSurfaceFormat::OpenGL);
+		fmt.setVersion(3, 3);
+		fmt.setProfile(QSurfaceFormat::CoreProfile);
 
-	// The following is NOT needed (or even supported) when we request a 2.1 context
-	// The implementation may give us a newer context,
-	// but compatibility with 2.1 should be ensured automatically
-	//fmt.setProfile(QSurfaceFormat::CompatibilityProfile);
-	//fmt.setOption(QSurfaceFormat::DeprecatedFunctions);
-#endif
+		if (qApp && qApp->property("onetime_opengl_compat").toBool())
+		{
+			qInfo() << "Setting OpenGL Compatibility profile from command line...";
+			fmt.setProfile(QSurfaceFormat::CompatibilityProfile);
+			fmt.setOption(QSurfaceFormat::DeprecatedFunctions);
+		}
+		// FIXME: temporary hook for Qt5-based macOS bundles
+		#if defined(Q_OS_MACOS) && (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
+		fmt.setProfile(QSurfaceFormat::CompatibilityProfile);
+		#endif
+	}
+
+	// NOTE: multisampling is implemented via FBO now, so it's not requested here.
 
 	//request some sane buffer formats
 	fmt.setRedBufferSize(8);
 	fmt.setGreenBufferSize(8);
 	fmt.setBlueBufferSize(8);
-	fmt.setAlphaBufferSize(8);
 	fmt.setDepthBufferSize(24);
-	//I dont think we use the stencil buffer for anything
-	//but maybe Qt needs it
+	// Without stencil buffer the debug versions of Qt will repeatedly emit warnings like:
+	// "OpenGL paint engine: attempted to use stencil test without requesting a stencil buffer."
 	fmt.setStencilBufferSize(8);
+
+	if(qApp && qApp->property("onetime_single_buffer").toBool())
+		fmt.setSwapBehavior(QSurfaceFormat::SingleBuffer);
+
+	// VSync control. NOTE: it must be applied to the default format (QSurfaceFormat::setDefaultFormat) to take effect.
+#ifdef Q_OS_MACOS
+	// FIXME: workaround for bug LP:#1705832 (https://bugs.launchpad.net/stellarium/+bug/1705832)
+	// Qt: https://bugreports.qt.io/browse/QTBUG-53273
+	const bool vsdef = false; // use vsync=false by default on macOS
+#else
+	const bool vsdef = true;
+#endif
+	if (configuration && configuration->value("video/vsync", vsdef).toBool())
+		fmt.setSwapInterval(1);
+	else
+		fmt.setSwapInterval(0);
 
 #ifdef OPENGL_DEBUG_LOGGING
 	//try to enable GL debugging using GL_KHR_debug
 	fmt.setOption(QSurfaceFormat::DebugContext);
 #endif
-	//vsync needs to be set on the default format for it to work
-	//fmt.setSwapInterval(0);
 
 	return fmt;
 }
@@ -705,59 +921,126 @@ QSurfaceFormat StelMainView::getDesiredGLFormat() const
 void StelMainView::init()
 {
 #ifdef OPENGL_DEBUG_LOGGING
-	if(!QOpenGLContext::currentContext()->hasExtension(QByteArrayLiteral("GL_KHR_debug")))
-		qWarning()<<"GL_KHR_debug extension missing, OpenGL debug logger will likely not work";
-	if(glLogger->initialize())
+	if (glLogger)
 	{
-		qDebug()<<"OpenGL debug logger initialized";
-		QVector<GLuint> disabledMsgs;
-		//if your GL implementation spams some output you are not interested in,
-		//you can disable their message IDs here
-		//disabledMsgs.append(100);
-		glLogger->disableMessages(disabledMsgs);
-		glLogger->startLogging(QOpenGLDebugLogger::SynchronousLogging);
-		//the internal log buffer may not be empty, so check it
-		foreach(const QOpenGLDebugMessage& msg, glLogger->loggedMessages())
+		if(!QOpenGLContext::currentContext()->hasExtension(QByteArrayLiteral("GL_KHR_debug")))
+			qWarning()<<"GL_KHR_debug extension missing, OpenGL debug logger will likely not work";
+		if(glLogger->initialize())
 		{
-			logGLMessage(msg);
+			qInfo()<<"OpenGL debug logger initialized";
+			glLogger->disableMessages(QOpenGLDebugMessage::AnySource, QOpenGLDebugMessage::AnyType,
+			                          QOpenGLDebugMessage::NotificationSeverity);
+			glLogger->startLogging(QOpenGLDebugLogger::SynchronousLogging);
+			//the internal log buffer may not be empty, so check it
+			for (const auto& msg : glLogger->loggedMessages())
+			{
+				logGLMessage(msg);
+			}
 		}
-	}
-	else
-		qWarning()<<"Failed to initialize OpenGL debug logger";
+		else
+			qWarning()<<"Failed to initialize OpenGL debug logger";
 
-	connect(QOpenGLContext::currentContext(),SIGNAL(aboutToBeDestroyed()),this,SLOT(contextDestroyed()));
-	//for easier debugging, print the adress of the main GL context
-	qDebug()<<"CurCtxPtr:"<<QOpenGLContext::currentContext();
+		connect(QOpenGLContext::currentContext(), &QOpenGLContext::aboutToBeDestroyed, this, &StelMainView::contextDestroyed);
+		//for easier debugging, print the address of the main GL context
+		qDebug()<<"CurCtxPtr:"<<QOpenGLContext::currentContext();
+	}
 #endif
 
-	qDebug()<<"StelMainView::init";
+	qInfo() << "Initializing StelMainView";
 
 	glInfo.mainContext = QOpenGLContext::currentContext();
+	glInfo.surface = glInfo.mainContext->surface();
 	glInfo.functions = glInfo.mainContext->functions();
 	glInfo.vendor = QString(reinterpret_cast<const char*>(glInfo.functions->glGetString(GL_VENDOR)));
 	glInfo.renderer = QString(reinterpret_cast<const char*>(glInfo.functions->glGetString(GL_RENDERER)));
+	const auto format = glInfo.mainContext->format();
+	glInfo.supportsLuminanceTextures = format.profile() == QSurfaceFormat::CompatibilityProfile ||
+	                                   format.majorVersion() < 3;
+	glInfo.isGLES = format.renderableType()==QSurfaceFormat::OpenGLES;
+	glInfo.majorVersion = format.majorVersion();
+	qInfo().nospace() << "Luminance textures are " << (glInfo.supportsLuminanceTextures ? "" : "not ") << "supported";
+	glInfo.isCoreProfile = format.profile() == QSurfaceFormat::CoreProfile;
+        #if defined Q_OS_HAIKU || defined Q_OS_SOLARIS
+        // Haiku OS/Solaris hasn't hardware acceleration and we shouldn't use High Graphics Mode here
+        glInfo.isHighGraphicsMode = false;
+        #else
+	// GLES will always provide high graphics functions due to our choice of QOpenGLExtraFunctions,
+	// so we also need to check that we have at least GLES3 to enable high graphics mode.
+	// For desktop OpenGL our target version is also at least 3, so it's compatible with this check.
+	// And we do need to check that high-graphics functions are available, since GL3.0 is not sufficient.
+	glInfo.isHighGraphicsMode = glInfo.majorVersion >= 3 && !!StelOpenGL::highGraphicsFunctions();
+	if (qApp->property("onetime_force_low_graphics").toBool())
+		glInfo.isHighGraphicsMode = false;
+        #endif
+	qInfo() << "Running in" << (glInfo.isHighGraphicsMode ? "High" : "Low") << "Graphics Mode";
+
+	auto& gl = *QOpenGLContext::currentContext()->functions();
+	if(format.majorVersion() * 1000 + format.minorVersion() >= 4006 ||
+	   glInfo.mainContext->hasExtension("GL_EXT_texture_filter_anisotropic") ||
+	   glInfo.mainContext->hasExtension("GL_ARB_texture_filter_anisotropic"))
+	{
+		StelOpenGL::clearGLErrors();
+		gl.glGetIntegerv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &glInfo.maxAnisotropy);
+		const auto error = gl.glGetError();
+		if(error != GL_NO_ERROR)
+		{
+			qWarning() << "Failed to get maximum texture anisotropy:" << StelOpenGL::getGLErrorText(error);
+		}
+		else if(glInfo.maxAnisotropy > 0)
+		{
+			qInfo() << "Maximum texture anisotropy:" << glInfo.maxAnisotropy;
+		}
+		else
+		{
+			qWarning() << "Maximum texture anisotropy is not positive:" << glInfo.maxAnisotropy;
+			glInfo.maxAnisotropy = 0;
+		}
+	}
+	else
+	{
+		qWarning() << "Anisotropic filtering is not supported!";
+	}
+
+	if(format.majorVersion() > 4 || glInfo.mainContext->hasExtension("GL_ARB_sample_shading"))
+	{
+		auto addr = glInfo.mainContext->getProcAddress("glMinSampleShading");
+		if(!addr)
+			addr = glInfo.mainContext->getProcAddress("glMinSampleShadingARB");
+		glInfo.glMinSampleShading = reinterpret_cast<decltype(glInfo.glMinSampleShading)>(addr);
+	}
+	gl.glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glInfo.maxTextureSize);
+	qInfo() << "Maximum 2D texture size:" << glInfo.maxTextureSize;
 
 	gui = new StelGui();
 
-	QSettings* conf = configuration;
-
-	// Should be check of requirements disabled?
-	if (conf->value("main/check_requirements", true).toBool())
+	// Should be check of requirements disabled? -- NO! This is intentional here, and does no harm.
+	if (configuration->value("main/check_requirements", true).toBool())
 	{
 		// Find out lots of debug info about supported version of OpenGL and vendor/renderer.
-		processOpenGLdiagnosticsAndWarnings(conf, QOpenGLContext::currentContext());
+		processOpenGLdiagnosticsAndWarnings(configuration, glInfo.mainContext);
 	}
+
+	//setup StelOpenGLArray global state
+	StelOpenGLArray::initGL();
 
 	//create and initialize main app
 	stelApp = new StelApp(this);
 	stelApp->setGui(gui);
-	stelApp->init(conf);
-	//setup StelOpenGLArray global state
-	StelOpenGLArray::initGL();
+	stelApp->init(configuration);
 	//this makes sure the app knows how large the window is
-	connect(stelScene,SIGNAL(sceneRectChanged(QRectF)),stelApp,SLOT(glWindowHasBeenResized(QRectF)));
+	connect(stelScene, &StelGraphicsScene::sceneRectChanged, stelApp, &StelApp::glWindowHasBeenResized);
+#ifdef ENABLE_SPOUT
+	QObject::connect(stelScene, &StelGraphicsScene::sceneRectChanged, [&](const QRectF& rect)
+	{
+        stelApp->glPhysicalWindowHasBeenResized(getPhysicalSize(rect));
+	});
+#endif
+
 	//also immediately set the current values
 	stelApp->glWindowHasBeenResized(stelScene->sceneRect());
+#ifdef ENABLE_SPOUT
+	stelApp->glPhysicalWindowHasBeenResized(getPhysicalSize(stelScene->sceneRect()));
+#endif
 
 	StelActionMgr *actionMgr = stelApp->getStelActionManager();
 	actionMgr->addAction("actionSave_Screenshot_Global", N_("Miscellaneous"), N_("Save screenshot"), this, "saveScreenShot()", "Ctrl+S");
@@ -766,7 +1049,7 @@ void StelMainView::init()
 	
 	StelPainter::initGLShaders();
 
-	guiItem = new StelGuiItem(rootItem);
+	guiItem = new StelGuiItem(size(), rootItem);
 	scene()->addItem(rootItem);
 	//set the default focus to the sky
 	focusSky();
@@ -775,47 +1058,37 @@ void StelMainView::init()
 	//install the effect on the whole view
 	rootItem->setGraphicsEffect(nightModeEffect);
 
-	QDesktopWidget *desktop = QApplication::desktop();
-	int screen = conf->value("video/screen_number", 0).toInt();
-	if (screen < 0 || screen >= desktop->screenCount())
+	flagInvertScreenShotColors = configuration->value("main/invert_screenshots_colors", false).toBool();
+	setScreenshotFormat(configuration->value("main/screenshot_format", "png").toString()); // includes check for supported formats.
+	flagScreenshotDateFileName=configuration->value("main/screenshot_datetime_filename", false).toBool();
+	screenShotFileMask = configuration->value("main/screenshot_datetime_filemask", "yyyyMMdd-hhmmssz").toString();
+	flagUseCustomScreenshotSize=configuration->value("main/screenshot_custom_size", false).toBool();
+	customScreenshotWidth=configuration->value("main/screenshot_custom_width", 1024).toInt();
+	customScreenshotHeight=configuration->value("main/screenshot_custom_height", 768).toInt();
+	screenshotDpi=configuration->value("main/screenshot_dpi", 72).toInt();
+#ifdef HAVE_EXIV2
+	try
 	{
-		qWarning() << "WARNING: screen" << screen << "not found";
-		screen = 0;
+		Exiv2::XmpParser::initialize();
+		Exiv2::XmpProperties::registerNs("http://www.communicatingastronomy.org/avm/1.0/", "avm");
+		std::atexit(Exiv2::XmpParser::terminate);
 	}
-	QRect screenGeom = desktop->screenGeometry(screen);
-
-	QSize size = QSize(conf->value("video/screen_w", screenGeom.width()).toInt(),
-		     conf->value("video/screen_h", screenGeom.height()).toInt());
-
-	bool fullscreen = conf->value("video/fullscreen", true).toBool();
-
-	// Without this, the screen is not shown on a Mac + we should use resize() for correct work of fullscreen/windowed mode switch. --AW WTF???
-	resize(size);
-
-	if (fullscreen)
+	catch (const Exiv2::Error& e)
 	{
-		// The "+1" below is to work around Linux/Gnome problem with mouse focus.
-		move(screenGeom.x()+1, screenGeom.y()+1);
-		// The fullscreen window appears on screen where is the majority of
-		// the normal window. Therefore we crop the normal window to the
-		// screen area to ensure that the majority is not on another screen.
-		setGeometry(geometry() & screenGeom);
-		setFullScreen(true);
+		qWarning() << "Could not initialize screenshot XMP metadata:" << e.what();
 	}
-	else
-	{
-		setFullScreen(false);
-		int x = conf->value("video/screen_x", 0).toInt();
-		int y = conf->value("video/screen_y", 0).toInt();
-		move(x + screenGeom.x(), y + screenGeom.y());
-	}
-
-	flagInvertScreenShotColors = conf->value("main/invert_screenshots_colors", false).toBool();
-	setFlagCursorTimeout(conf->value("gui/flag_mouse_cursor_timeout", false).toBool());
-	setCursorTimeout(conf->value("gui/mouse_cursor_timeout", 10.f).toFloat());
-	setMaxFps(conf->value("video/maximum_fps",10000.f).toFloat());
-	setMinFps(conf->value("video/minimum_fps",10000.f).toFloat());
-	setFlagUseButtonsBackground(conf->value("gui/flag_show_buttons_background", true).toBool());
+	setFlagScreenshotWriteExif(configuration->value("main/screenshot_exif", true).toBool());
+	setFlagScreenshotWriteHostID(configuration->value("main/screenshot_exif_hostID", false).toBool());
+	setScreenshotArtist(configuration->value("main/screenshot_artist", "").toString());
+	setScreenshotCopyright(configuration->value("main/screenshot_copyright", "").toString());
+	setScreenshotTerms(configuration->value("main/screenshot_terms", "").toString());
+#endif
+	setFlagCursorTimeout(configuration->value("gui/flag_mouse_cursor_timeout", false).toBool());
+	setCursorTimeout(configuration->value("gui/mouse_cursor_timeout", 10.f).toDouble());
+	setMaxFps(configuration->value("video/maximum_fps",10000.f).toFloat());
+	setMinFps(configuration->value("video/minimum_fps",10000.f).toFloat());
+        setMinTimeBetweenFrames(qMax(0, configuration->value("video/min_time_between_frames",5).toInt()));
+	setSkyBackgroundColor(Vec3f(configuration->value("color/sky_background_color", "0,0,0").toString()));
 
 	// XXX: This should be done in StelApp::init(), unfortunately for the moment we need to init the gui before the
 	// plugins, because the gui creates the QActions needed by some plugins.
@@ -824,17 +1097,20 @@ void StelMainView::init()
 	// The script manager can only be fully initialized after the plugins have loaded.
 	stelApp->initScriptMgr();
 
+#ifndef NO_GUI
 	// Set the global stylesheet, this is only useful for the tooltips.
-	StelGui* gui = dynamic_cast<StelGui*>(stelApp->getGui());
-	if (gui!=Q_NULLPTR)
-		setStyleSheet(gui->getStelStyle().qtStyleSheet);
-	connect(stelApp, SIGNAL(visionNightModeChanged(bool)), this, SLOT(updateNightModeProperty(bool)));
+	StelGui* sgui = dynamic_cast<StelGui*>(stelApp->getGui());
+	if (sgui!=Q_NULLPTR)
+		setStyleSheet(sgui->getStelStyle().qtStyleSheet);
+	connect(stelApp, &StelApp::visionNightModeChanged, this, &StelMainView::updateNightModeProperty);
+#endif
 
 	// I doubt this will have any effect on framerate, but may cause problems elsewhere?
 	QThread::currentThread()->setPriority(QThread::HighestPriority);
+
 #ifndef NDEBUG
 	// Get an overview of module callOrders
-	if (qApp->property("verbose")==true)
+	if (mainview().isDebugEnabled())
 	{
 		StelApp::getInstance().dumpModuleActionPriorities(StelModule::ActionDraw);
 		StelApp::getInstance().dumpModuleActionPriorities(StelModule::ActionUpdate);
@@ -843,6 +1119,55 @@ void StelMainView::init()
 		StelApp::getInstance().dumpModuleActionPriorities(StelModule::ActionHandleKeys);
 	}
 #endif
+
+	// check conflicts for keyboard shortcuts...
+	if (configuration->childGroups().contains("shortcuts"))
+	{
+		QStringList defaultShortcuts =  actionMgr->getShortcutsList();
+		QStringList conflicts;
+		configuration->beginGroup("shortcuts");
+		QStringList cstActionNames = configuration->allKeys();
+		QMultiMap<QString, QString> cstActionsMap; // It is possible we have a very messed-up setup with duplicates
+		for (QStringList::const_iterator cstActionName = cstActionNames.constBegin(); cstActionName != cstActionNames.constEnd(); ++cstActionName)
+		{
+			#if (QT_VERSION>=QT_VERSION_CHECK(5, 14, 0))
+			QStringList singleCustomActionShortcuts = configuration->value((*cstActionName).toLocal8Bit().constData()).toString().split(" ", Qt::SkipEmptyParts);
+			#else
+			QStringList singleCustomActionShortcuts = configuration->value((*cstActionName).toLocal8Bit().constData()).toString().split(" ", QString::SkipEmptyParts);
+			#endif
+			singleCustomActionShortcuts.removeAll("\"\"");
+
+			// Add 1-2 entries per action
+			for (QStringList::const_iterator cstActionShortcut = singleCustomActionShortcuts.constBegin(); cstActionShortcut != singleCustomActionShortcuts.constEnd(); ++cstActionShortcut)
+				if (strcmp( (*cstActionShortcut).toLocal8Bit().constData(), "") )
+					cstActionsMap.insert((*cstActionShortcut), (*cstActionName));
+		}
+		// Now we have a QMultiMap with (customShortcut, actionName). It may contain multiple keys!
+		QStringList allMapKeys=cstActionsMap.keys();
+		QStringList uniqueMapKeys=cstActionsMap.uniqueKeys();
+		for (auto &key : uniqueMapKeys)
+			allMapKeys.removeOne(key);
+		conflicts << allMapKeys; // Add the remaining (duplicate) keys
+
+		// Check every shortcut from the Map that it is not assigned to its own correct action
+		for (QMultiMap<QString, QString>::const_iterator it=cstActionsMap.constBegin(); it != cstActionsMap.constEnd(); ++it)
+		{
+			QString customKey(it.key());
+			QString actionName=cstActionsMap.value(it.key());
+			StelAction *action = actionMgr->findAction(actionName);
+			if (action && defaultShortcuts.contains(customKey) && actionMgr->findActionFromShortcut(customKey)->getId()!=action->getId())
+				conflicts << customKey;
+		}
+		configuration->endGroup();
+
+		if (!conflicts.isEmpty())
+		{
+			QMessageBox::warning(&getInstance(), q_("Attention!"), QString("%1: %2").arg(q_("Shortcuts have conflicts! Please press F7 after program startup and check following multiple assignments"), conflicts.join("; ")), QMessageBox::Ok);
+			qCritical() << "Conflicting keyboard shortcut assignments found. Please resolve:" << conflicts.join("; "); // Repeat in logfile for later retrieval.
+		}
+	}
+	if (qApp->property("onetime_inhibit_screensaver").toBool())
+		connect (this, &StelMainView::fullScreenChanged, this, &StelMainView::disableScreensaver);
 }
 
 void StelMainView::updateNightModeProperty(bool b)
@@ -867,31 +1192,31 @@ void StelMainView::reloadShaders()
 // Several tests do not apply to MacOS X.
 void StelMainView::processOpenGLdiagnosticsAndWarnings(QSettings *conf, QOpenGLContext *context) const
 {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	Q_UNUSED(conf);
 #endif
 	QSurfaceFormat format=context->format();
 
 	// These tests are not required on MacOS X
-#ifndef Q_OS_MAC
+#ifndef Q_OS_MACOS
 	bool openGLerror=false;
 	if (format.renderableType()==QSurfaceFormat::OpenGL || format.renderableType()==QSurfaceFormat::OpenGLES)
 	{
-		qDebug() << "Detected:" << (format.renderableType()==QSurfaceFormat::OpenGL  ? "OpenGL" : "OpenGL ES" ) << QString("%1.%2").arg(format.majorVersion()).arg(format.minorVersion());
+		qInfo().noquote() << "Detected:" << (format.renderableType()==QSurfaceFormat::OpenGL  ? "OpenGL" : "OpenGL ES" ) << QString("%1.%2").arg(format.majorVersion()).arg(format.minorVersion());
 	}
 	else
 	{
 		openGLerror=true;
-		qDebug() << "Neither OpenGL nor OpenGL ES detected: Unsupported Format!";
+		qCritical() << "Neither OpenGL nor OpenGL ES detected: Unsupported Format!";
 	}
 #endif
 	QOpenGLFunctions* gl = context->functions();
 
 	QString glDriver(reinterpret_cast<const char*>(gl->glGetString(GL_VERSION)));
-	qDebug() << "Driver version string:" << glDriver;
-	qDebug() << "GL vendor is" << QString(reinterpret_cast<const char*>(gl->glGetString(GL_VENDOR)));
+	qInfo().noquote() << "Driver version string:" << glDriver;
+	qInfo().noquote() << "GL vendor:" << QString(reinterpret_cast<const char*>(gl->glGetString(GL_VENDOR)));
 	QString glRenderer(reinterpret_cast<const char*>(gl->glGetString(GL_RENDERER)));
-	qDebug() << "GL renderer is" << glRenderer;
+	qInfo().noquote() << "GL renderer:" << glRenderer;
 
 	// Minimal required version of OpenGL for Qt5 is 2.1 and OpenGL Shading Language may be 1.20 (or OpenGL ES is 2.0 and GLSL ES is 1.0).
 	// As of V0.13.0..1, we use GLSL 1.10/GLSL ES 1.00 (implicitly, by omitting a #version line), but in case of using ANGLE we need hardware
@@ -900,9 +1225,9 @@ void StelMainView::processOpenGLdiagnosticsAndWarnings(QSettings *conf, QOpenGLC
 	// If platform does not even support minimal OpenGL version for Qt5, then tell the user about troubles and quit from application.
 	// This test is apparently not applicable on MacOS X due to its behaving differently from all other known OSes.
 	// The correct way to handle driver issues on MacOS X remains however unclear for now.
-#ifndef Q_OS_MAC
+#ifndef Q_OS_MACOS
 	bool isMesa=glDriver.contains("Mesa", Qt::CaseInsensitive);
-	#ifdef Q_OS_WIN
+	#if (defined Q_OS_WIN) && (QT_VERSION<QT_VERSION_CHECK(6,0,0))
 	bool isANGLE=glRenderer.startsWith("ANGLE", Qt::CaseSensitive);
 	#endif
 	if ( openGLerror ||
@@ -910,131 +1235,139 @@ void StelMainView::processOpenGLdiagnosticsAndWarnings(QSettings *conf, QOpenGLC
 	     ((format.renderableType()==QSurfaceFormat::OpenGL  ) && (format.version() < QPair<int, int>(2, 0)) &&  isMesa) || // Mesa defaults to 2.0 but works!
 	     ((format.renderableType()==QSurfaceFormat::OpenGLES) && (format.version() < QPair<int, int>(2, 0)))  )
 	{
-		#ifdef Q_OS_WIN
+	#if (defined Q_OS_WIN) && (QT_VERSION<QT_VERSION_CHECK(6,0,0))
 		if ((!isANGLE) && (!isMesa))
-			qWarning() << "Oops... Insufficient OpenGL version. Please update drivers, graphics hardware, or use --angle-mode (or even --mesa-mode) option.";
+			qCritical() << "Oops... Insufficient OpenGL version. Please update drivers, graphics hardware, or use --angle-mode (or even --mesa-mode) option.";
 		else if (isANGLE)
-			qWarning() << "Oops... Insufficient OpenGLES version in ANGLE. Please update drivers, graphics hardware, or use --mesa-mode option.";
+			qCritical() << "Oops... Insufficient OpenGLES version in ANGLE. Please update drivers, graphics hardware, or use --mesa-mode option.";
+	#elif (defined Q_OS_WIN)
+		if (!isMesa)
+			qCritical() << "Oops... Insufficient OpenGL version. Please update drivers, graphics hardware, or use --mesa-mode option.";
 		else
-			qWarning() << "Oops... Insufficient OpenGL version. Mesa failed! Please send a bug report.";
+                        qCritical() << "Oops... Insufficient OpenGL version. Mesa failed! Please send a bug report.";
 
-		QMessageBox::critical(0, "Stellarium", q_("Insufficient OpenGL version. Please update drivers, graphics hardware, or use --angle-mode (or --mesa-mode) option."), QMessageBox::Abort, QMessageBox::Abort);
+		#if (QT_VERSION<QT_VERSION_CHECK(6,0,0))
+		QMessageBox::critical(Q_NULLPTR, "Stellarium", q_("Insufficient OpenGL version. Please update drivers, graphics hardware, or use --angle-mode (or --mesa-mode) option."), QMessageBox::Abort, QMessageBox::Abort);
 		#else
-		qWarning() << "Oops... Insufficient OpenGL version. Please update drivers, or graphics hardware.";
-		QMessageBox::critical(0, "Stellarium", q_("Insufficient OpenGL version. Please update drivers, or graphics hardware."), QMessageBox::Abort, QMessageBox::Abort);
+		QMessageBox::critical(Q_NULLPTR, "Stellarium", q_("Insufficient OpenGL version. Please update drivers, graphics hardware, or use --mesa-mode option."), QMessageBox::Abort, QMessageBox::Abort);
 		#endif
+	#else
+		qCritical() << "Oops... Insufficient OpenGL version. Please update drivers, or graphics hardware.";
+		QMessageBox::critical(Q_NULLPTR, "Stellarium", q_("Insufficient OpenGL version. Please update drivers, or graphics hardware."), QMessageBox::Abort, QMessageBox::Abort);
+	#endif
 		exit(1);
 	}
 #endif
 	// This call requires OpenGL2+.
 	QString glslString(reinterpret_cast<const char*>(gl->glGetString(GL_SHADING_LANGUAGE_VERSION)));
-	qDebug() << "GL Shading Language version is" << glslString;
+	qInfo().noquote() << "GL Shading Language version:" << glslString;
 
 	// Only give extended info if called on command line, for diagnostic.
 	if (qApp->property("dump_OpenGL_details").toBool())
 		dumpOpenGLdiagnostics();
 
-#ifdef Q_OS_WIN
+#if (defined Q_OS_WIN) && (QT_VERSION<QT_VERSION_CHECK(6,0,0))
 	// If we have ANGLE, check esp. for insufficient ps_2 level.
 	if (isANGLE)
 	{
-		QRegExp angleVsPsRegExp(" vs_(\\d)_(\\d) ps_(\\d)_(\\d)");
-		int angleVSPSpos=angleVsPsRegExp.indexIn(glRenderer);
+		static const QRegularExpression angleVsPsRegExp(" vs_(\\d)_(\\d) ps_(\\d)_(\\d)");
+		int angleVSPSpos=glRenderer.indexOf(angleVsPsRegExp);
 
 		if (angleVSPSpos >-1)
 		{
-			float vsVersion=angleVsPsRegExp.cap(1).toFloat() + 0.1*angleVsPsRegExp.cap(2).toFloat();
-			float psVersion=angleVsPsRegExp.cap(3).toFloat() + 0.1*angleVsPsRegExp.cap(4).toFloat();
-			qDebug() << "VS Version Number detected: " << vsVersion;
-			qDebug() << "PS Version Number detected: " << psVersion;
-			if ((vsVersion<2.0) || (psVersion<3.0))
+			QRegularExpressionMatch match=angleVsPsRegExp.match(glRenderer);
+			float vsVersion=match.captured(1).toFloat() + 0.1f*match.captured(2).toFloat();
+			float psVersion=match.captured(3).toFloat() + 0.1f*match.captured(4).toFloat();
+			qInfo() << "VS Version Number detected:" << vsVersion;
+			qInfo() << "PS Version Number detected:" << psVersion;
+			if ((vsVersion<2.0f) || (psVersion<3.0f))
 			{
 				openGLerror=true;
-				qDebug() << "This is not enough: we need DirectX9 with vs_2_0 and ps_3_0 or later.";
-				qDebug() << "You should update graphics drivers, graphics hardware, or use the --mesa-mode option.";
-				qDebug() << "Else, please try to use an older version like 0.12.5, and try with --safe-mode";
+				qCritical() << "This is not enough: we need DirectX9 with vs_2_0 and ps_3_0 or later.";
+				qCritical() << "You should update graphics drivers, graphics hardware, or use the --mesa-mode option.";
+				qCritical() << "Else, please try to use an older version like 0.12.9, and try with --safe-mode";
 
 				if (conf->value("main/ignore_opengl_warning", false).toBool())
 				{
-					qDebug() << "Config option main/ignore_opengl_warning found, continuing. Expect problems.";
+					qWarning() << "Config option main/ignore_opengl_warning found, continuing. Expect problems.";
 				}
 				else
 				{
-					qDebug() << "You can try to run in an unsupported degraded mode by ignoring the warning and continuing.";
-					qDebug() << "But more than likely problems will persist.";
+					qInfo() << "You can try to run in an unsupported degraded mode by ignoring the warning and continuing.";
+					qInfo() << "But more than likely problems will persist.";
 					QMessageBox::StandardButton answerButton=
-					QMessageBox::critical(0, "Stellarium", q_("Your DirectX/OpenGL ES subsystem has problems. See log for details.\nIgnore and suppress this notice in the future and try to continue in degraded mode anyway?"),
-							      QMessageBox::Ignore|QMessageBox::Abort, QMessageBox::Abort);
+					QMessageBox::critical(Q_NULLPTR, "Stellarium", q_("Your DirectX/OpenGL ES subsystem has problems. See log for details.\nIgnore and suppress this notice in the future and try to continue in degraded mode anyway?"),
+					                      QMessageBox::Ignore|QMessageBox::Abort, QMessageBox::Abort);
 					if (answerButton == QMessageBox::Abort)
 					{
-						qDebug() << "Aborting due to ANGLE OpenGL ES / DirectX vs or ps version problems.";
+						qCritical() << "Aborting due to ANGLE OpenGL ES / DirectX vs or ps version problems.";
 						exit(1);
 					}
 					else
 					{
-						qDebug() << "Ignoring all warnings, continuing without further question.";
+						qWarning() << "Ignoring all warnings, continuing without further question.";
 						conf->setValue("main/ignore_opengl_warning", true);
 					}
 				}
 			}
 			else
-				qDebug() << "vs/ps version is fine, we should not see a graphics problem.";
+				qInfo() << "vs/ps version is fine, we should not see a graphics problem.";
 		}
 		else
 		{
-			qDebug() << "Cannot parse ANGLE shader version string. This may indicate future problems.";
-			qDebug() << "Please send a bug report that includes this log file and states if Stellarium runs or has problems.";
+			qCritical() << "Cannot parse ANGLE shader version string. This may indicate future problems.";
+			qCritical() << "Please send a bug report that includes this log file and states if Stellarium runs or has problems.";
 		}
 	}
 #endif
-#ifndef Q_OS_MAC
-	// Do a similar test for MESA: Ensure we have at least Mesa 10, Mesa 9 on FreeBSD (used for hardware-acceleration of AMD IGP) was reported to lose the stars.
+#ifndef Q_OS_MACOS
+        // Do a similar test for Mesa: Ensure we have at least Mesa 10, Mesa 9 on FreeBSD (used for hardware-acceleration of AMD IGP) was reported to lose the stars.
 	if (isMesa)
 	{
-		QRegExp mesaRegExp("Mesa (\\d+\\.\\d+)"); // we need only major version. Minor should always be here. Test?
-		int mesaPos=mesaRegExp.indexIn(glDriver);
+                static const QRegularExpression mesaRegExp("Mesa (\\d+\\.\\d+)"); // we need only major version. Minor should always be here. Test?
+		int mesaPos=glDriver.indexOf(mesaRegExp);
 
 		if (mesaPos >-1)
 		{
-			float mesaVersion=mesaRegExp.cap(1).toFloat();
-			qDebug() << "MESA Version Number detected: " << mesaVersion;
+			float mesaVersion=mesaRegExp.match(glDriver).captured(1).toFloat();
+                        qInfo() << "Mesa version number detected:" << mesaVersion;
 			if ((mesaVersion<10.0f))
 			{
 				openGLerror=true;
-				qDebug() << "This is not enough: we need Mesa 10.0 or later.";
-				qDebug() << "You should update graphics drivers or graphics hardware.";
-				qDebug() << "Else, please try to use an older version like 0.12.5, and try there with --safe-mode";
+                                qCritical() << "This is not enough: we need Mesa 10.0 or later.";
+				qCritical() << "You should update graphics drivers or graphics hardware.";
+				qCritical() << "Else, please try to use an older version like 0.12.9, and try there with --safe-mode";
 
 				if (conf->value("main/ignore_opengl_warning", false).toBool())
 				{
-					qDebug() << "Config option main/ignore_opengl_warning found, continuing. Expect problems.";
+					qWarning() << "Config option main/ignore_opengl_warning found, continuing. Expect problems.";
 				}
 				else
 				{
-					qDebug() << "You can try to run in an unsupported degraded mode by ignoring the warning and continuing.";
-					qDebug() << "But more than likely problems will persist.";
+					qInfo() << "You can try to run in an unsupported degraded mode by ignoring the warning and continuing.";
+					qInfo() << "But more than likely problems will persist.";
 					QMessageBox::StandardButton answerButton=
-					QMessageBox::critical(0, "Stellarium", q_("Your OpenGL/Mesa subsystem has problems. See log for details.\nIgnore and suppress this notice in the future and try to continue in degraded mode anyway?"),
-							      QMessageBox::Ignore|QMessageBox::Abort, QMessageBox::Abort);
+                                        QMessageBox::critical(Q_NULLPTR, "Stellarium", q_("Your OpenGL/Mesa subsystem has problems. See log for details.\nIgnore and suppress this notice in the future and try to continue in degraded mode anyway?"),
+					                      QMessageBox::Ignore|QMessageBox::Abort, QMessageBox::Abort);
 					if (answerButton == QMessageBox::Abort)
 					{
-						qDebug() << "Aborting due to OpenGL/Mesa insufficient version problems.";
+                                                qCritical() << "Aborting due to OpenGL/Mesa insufficient version problems.";
 						exit(1);
 					}
 					else
 					{
-						qDebug() << "Ignoring all warnings, continuing without further question.";
+						qWarning() << "Ignoring all warnings, continuing without further question.";
 						conf->setValue("main/ignore_opengl_warning", true);
 					}
 				}
 			}
 			else
-				qDebug() << "Mesa version is fine, we should not see a graphics problem.";
+                                qInfo() << "Mesa version is fine, we should not see a graphics problem.";
 		}
 		else
 		{
-			qDebug() << "Cannot parse Mesa Driver version string. This may indicate future problems.";
-			qDebug() << "Please send a bug report that includes this log file and states if Stellarium runs or has problems.";
+                        qCritical() << "Cannot parse Mesa Driver version string. This may indicate future problems.";
+			qCritical() << "Please send a bug report that includes this log file and states if Stellarium runs or has problems.";
 		}
 	}
 #endif
@@ -1044,83 +1377,87 @@ void StelMainView::processOpenGLdiagnosticsAndWarnings(QSettings *conf, QOpenGLC
 	// Depending on whatever driver/implementation details, Stellarium may crash or show only minor graphical errors.
 	// On these systems, we show a warning panel that can be suppressed by a config option which is automatically added on first run.
 	// Again, based on a sample size of one, Macs have been reported already to always work in this case.
-#ifndef Q_OS_MAC
-	QRegExp glslRegExp("^(\\d\\.\\d\\d)");
-	int pos=glslRegExp.indexIn(glslString);
+#ifndef Q_OS_MACOS
+	static const QRegularExpression glslRegExp("^(\\d\\.\\d\\d)");
+	int pos=glslString.indexOf(glslRegExp);
 	// VC4 drivers on Raspberry Pi reports ES 1.0.16 or so, we must step down to one cipher after decimal.
-	QRegExp glslesRegExp("ES (\\d\\.\\d)");
-	int posES=glslesRegExp.indexIn(glslString);
+	static const QRegularExpression glslesRegExp("ES (\\d\\.\\d)");
+	int posES=glslString.indexOf(glslesRegExp);
 	if (pos >-1)
 	{
-		float glslVersion=glslRegExp.cap(1).toFloat();
-		qDebug() << "GLSL Version Number detected: " << glslVersion;
+		float glslVersion=glslRegExp.match(glslString).captured(1).toFloat();
+		qInfo() << "GLSL Version Number detected:" << glslVersion;
 		if (glslVersion<1.3f)
 		{
 			openGLerror=true;
-			qDebug() << "This is not enough: we need GLSL1.30 or later.";
-			qDebug() << "You should update graphics drivers, graphics hardware, or use the --mesa-mode option.";
-			qDebug() << "Else, please try to use an older version like 0.12.5, and try there with --safe-mode";
+			qCritical() << "This is not enough: we need GLSL1.30 or later.";
+			#ifdef Q_OS_WIN
+			qCritical() << "You should update graphics drivers, graphics hardware, or use the --mesa-mode option.";
+			#else
+			qCritical() << "You should update graphics drivers or graphics hardware.";
+			#endif
+			qCritical() << "Else, please try to use an older version like 0.12.9, and try there with --safe-mode";
 
 			if (conf->value("main/ignore_opengl_warning", false).toBool())
 			{
-				qDebug() << "Config option main/ignore_opengl_warning found, continuing. Expect problems.";
+				qWarning() << "Config option main/ignore_opengl_warning found, continuing. Expect problems.";
 			}
 			else
 			{
-				qDebug() << "You can try to run in an unsupported degraded mode by ignoring the warning and continuing.";
-				qDebug() << "But more than likely problems will persist.";
+				qInfo() << "You can try to run in an unsupported degraded mode by ignoring the warning and continuing.";
+				qInfo() << "But more than likely problems will persist.";
 				QMessageBox::StandardButton answerButton=
-				QMessageBox::critical(0, "Stellarium", q_("Your OpenGL subsystem has problems. See log for details.\nIgnore and suppress this notice in the future and try to continue in degraded mode anyway?"),
-						      QMessageBox::Ignore|QMessageBox::Abort, QMessageBox::Abort);
+				QMessageBox::critical(Q_NULLPTR, "Stellarium", q_("Your OpenGL subsystem has problems. See log for details.\nIgnore and suppress this notice in the future and try to continue in degraded mode anyway?"),
+				                      QMessageBox::Ignore|QMessageBox::Abort, QMessageBox::Abort);
 				if (answerButton == QMessageBox::Abort)
 				{
-					qDebug() << "Aborting due to OpenGL/GLSL version problems.";
+					qCritical() << "Aborting due to OpenGL/GLSL version problems.";
 					exit(1);
 				}
 				else
 				{
-					qDebug() << "Ignoring all warnings, continuing without further question.";
+					qWarning() << "Ignoring all warnings, continuing without further question.";
 					conf->setValue("main/ignore_opengl_warning", true);
 				}
 			}
 		}
 		else
-			qDebug() << "GLSL version is fine, we should not see a graphics problem.";
+			qInfo() << "GLSL version is fine, we should not see a graphics problem.";
 	}
 	else if (posES >-1)
 	{
-		float glslesVersion=glslesRegExp.cap(1).toFloat();
-		qDebug() << "GLSL ES Version Number detected: " << glslesVersion;
-		if (glslesVersion<1.0) // TBD: is this possible at all?
+		float glslesVersion=glslesRegExp.match(glslString).captured(1).toFloat();
+		qInfo() << "GLSL ES Version Number detected:" << glslesVersion;
+		if (glslesVersion<1.0f) // TBD: is this possible at all?
 		{
 			openGLerror=true;
-			qDebug() << "This is not enough: we need GLSL ES 1.00 or later.";
+			qCritical() << "This is not enough: we need GLSL ES 1.00 or later.";
 #ifdef Q_OS_WIN
-			qDebug() << "You should update graphics drivers, graphics hardware, or use the --mesa-mode option.";
+			qCritical() << "You should update graphics drivers, graphics hardware, or use the --mesa-mode option.";
 #else
-			qDebug() << "You should update graphics drivers or graphics hardware.";
+			qCritical() << "You should update graphics drivers or graphics hardware.";
 #endif
-			qDebug() << "Else, please try to use an older version like 0.12.5, and try there with --safe-mode";
+			qCritical() << "Else, please try to use an older version like 0.12.9, and try there with --safe-mode";
 
 			if (conf->value("main/ignore_opengl_warning", false).toBool())
 			{
-				qDebug() << "Config option main/ignore_opengl_warning found, continuing. Expect problems.";
+				qWarning() << "Config option main/ignore_opengl_warning found, continuing. Expect problems.";
 			}
 			else
 			{
-				qDebug() << "You can try to run in an unsupported degraded mode by ignoring the warning and continuing.";
-				qDebug() << "But more than likely problems will persist.";
+				qInfo() << "You can try to run in an unsupported degraded mode by ignoring the warning and continuing.";
+				qInfo() << "But more than likely problems will persist.";
 				QMessageBox::StandardButton answerButton=
-				QMessageBox::critical(0, "Stellarium", q_("Your OpenGL ES subsystem has problems. See log for details.\nIgnore and suppress this notice in the future and try to continue in degraded mode anyway?"),
-						      QMessageBox::Ignore|QMessageBox::Abort, QMessageBox::Abort);
+				QMessageBox::critical(Q_NULLPTR, "Stellarium", q_("Your OpenGL ES subsystem has problems. See log for details.\nIgnore and suppress this notice in the future and try to continue in degraded mode anyway?"),
+				                      QMessageBox::Ignore|QMessageBox::Abort, QMessageBox::Abort);
 				if (answerButton == QMessageBox::Abort)
 				{
-					qDebug() << "Aborting due to OpenGL ES/GLSL ES version problems.";
+					qCritical() << "Aborting due to OpenGL ES/GLSL ES version problems.";
 					exit(1);
 				}
 				else
 				{
-					qDebug() << "Ignoring all warnings, continuing without further question.";
+					qWarning() << "Ignoring all warnings, continuing without further question.";
 					conf->setValue("main/ignore_opengl_warning", true);
 				}
 			}
@@ -1128,17 +1465,32 @@ void StelMainView::processOpenGLdiagnosticsAndWarnings(QSettings *conf, QOpenGLC
 		else
 		{
 			if (openGLerror)
-				qDebug() << "GLSL ES version is OK, but there were previous errors, expect problems.";
+				qWarning() << "GLSL ES version is OK, but there were previous errors, expect problems.";
 			else
-				qDebug() << "GLSL ES version is fine, we should not see a graphics problem.";
+				qInfo() << "GLSL ES version is fine, we should not see a graphics problem.";
 		}
 	}
 	else
 	{
-		qDebug() << "Cannot parse GLSL (ES) version string. This may indicate future problems.";
-		qDebug() << "Please send a bug report that includes this log file and states if Stellarium works or has problems.";
+		qCritical() << "Cannot parse GLSL (ES) version string. This may indicate future problems.";
+		qCritical() << "Please send a bug report that includes this log file and states if Stellarium works or has problems.";
 	}
 #endif
+}
+
+// Get physical dimensions given the virtual dimensions for the screen where this window is located.
+QRectF StelMainView::getPhysicalSize(const QRectF& virtualRect) const
+{
+	auto window = this->window();
+	if(window)
+	{
+		auto pixelRatio = window->devicePixelRatio();
+		QRectF newRect(virtualRect.x(), virtualRect.y(), virtualRect.width() * pixelRatio, virtualRect.height() * pixelRatio);
+		return newRect;
+	}
+
+	// If the platform does not support getting the QWindow backing instance of this QWidget
+	return virtualRect;
 }
 
 // Debug info about OpenGL capabilities.
@@ -1150,34 +1502,37 @@ void StelMainView::dumpOpenGLdiagnostics() const
 		context->functions()->initializeOpenGLFunctions();
 		qDebug() << "initializeOpenGLFunctions()...";
 		QOpenGLFunctions::OpenGLFeatures oglFeatures=context->functions()->openGLFeatures();
-		qDebug() << "OpenGL Features:";
-		qDebug() << " - glActiveTexture() function" << (oglFeatures&QOpenGLFunctions::Multitexture ? "is" : "is NOT") << "available.";
-		qDebug() << " - Shader functions" << (oglFeatures&QOpenGLFunctions::Shaders ? "are" : "are NOT ") << "available.";
-		qDebug() << " - Vertex and index buffer functions" << (oglFeatures&QOpenGLFunctions::Buffers ? "are" : "are NOT") << "available.";
-		qDebug() << " - Framebuffer object functions" << (oglFeatures&QOpenGLFunctions::Framebuffers ? "are" : "are NOT") << "available.";
-		qDebug() << " - glBlendColor()" << (oglFeatures&QOpenGLFunctions::BlendColor ? "is" : "is NOT") << "available.";
-		qDebug() << " - glBlendEquation()" << (oglFeatures&QOpenGLFunctions::BlendEquation ? "is" : "is NOT") << "available.";
-		qDebug() << " - glBlendEquationSeparate()" << (oglFeatures&QOpenGLFunctions::BlendEquationSeparate ? "is" : "is NOT") << "available.";
-		qDebug() << " - glBlendFuncSeparate()" << (oglFeatures&QOpenGLFunctions::BlendFuncSeparate ? "is" : "is NOT") << "available.";
-		qDebug() << " - Blend subtract mode" << (oglFeatures&QOpenGLFunctions::BlendSubtract ? "is" : "is NOT") << "available.";
-		qDebug() << " - Compressed texture functions" << (oglFeatures&QOpenGLFunctions::CompressedTextures ? "are" : "are NOT") << "available.";
-		qDebug() << " - glSampleCoverage() function" << (oglFeatures&QOpenGLFunctions::Multisample ? "is" : "is NOT") << "available.";
-		qDebug() << " - Separate stencil functions" << (oglFeatures&QOpenGLFunctions::StencilSeparate ? "are" : "are NOT") << "available.";
-		qDebug() << " - Non power of two textures" << (oglFeatures&QOpenGLFunctions::NPOTTextures ? "are" : "are NOT") << "available.";
-		qDebug() << " - Non power of two textures" << (oglFeatures&QOpenGLFunctions::NPOTTextureRepeat ? "can" : "CANNOT") << "use GL_REPEAT as wrap parameter.";
-		qDebug() << " - The fixed function pipeline" << (oglFeatures&QOpenGLFunctions::FixedFunctionPipeline ? "is" : "is NOT") << "available.";
+		qInfo() << "OpenGL Features:";
+		qInfo() << " - glActiveTexture() function" << ((oglFeatures&QOpenGLFunctions::Multitexture) ? "is" : "is NOT") << "available.";
+		qInfo() << " - Shader functions" << ((oglFeatures&QOpenGLFunctions::Shaders) ? "are" : "are NOT ") << "available.";
+		qInfo() << " - Vertex and index buffer functions" << ((oglFeatures&QOpenGLFunctions::Buffers) ? "are" : "are NOT") << "available.";
+		qInfo() << " - Framebuffer object functions" << ((oglFeatures&QOpenGLFunctions::Framebuffers) ? "are" : "are NOT") << "available.";
+		qInfo() << " - glBlendColor()" << ((oglFeatures&QOpenGLFunctions::BlendColor) ? "is" : "is NOT") << "available.";
+		qInfo() << " - glBlendEquation()" << ((oglFeatures&QOpenGLFunctions::BlendEquation) ? "is" : "is NOT") << "available.";
+		qInfo() << " - glBlendEquationSeparate()" << ((oglFeatures&QOpenGLFunctions::BlendEquationSeparate) ? "is" : "is NOT") << "available.";
+		qInfo() << " - glBlendFuncSeparate()" << ((oglFeatures&QOpenGLFunctions::BlendFuncSeparate) ? "is" : "is NOT") << "available.";
+		qInfo() << " - Blend subtract mode" << ((oglFeatures&QOpenGLFunctions::BlendSubtract) ? "is" : "is NOT") << "available.";
+		qInfo() << " - Compressed texture functions" << ((oglFeatures&QOpenGLFunctions::CompressedTextures) ? "are" : "are NOT") << "available.";
+		qInfo() << " - glSampleCoverage() function" << ((oglFeatures&QOpenGLFunctions::Multisample) ? "is" : "is NOT") << "available.";
+		qInfo() << " - Separate stencil functions" << ((oglFeatures&QOpenGLFunctions::StencilSeparate) ? "are" : "are NOT") << "available.";
+		qInfo() << " - Non power of two textures" << ((oglFeatures&QOpenGLFunctions::NPOTTextures) ? "are" : "are NOT") << "available.";
+		qInfo() << " - Non power of two textures" << ((oglFeatures&QOpenGLFunctions::NPOTTextureRepeat) ? "can" : "CANNOT") << "use GL_REPEAT as wrap parameter.";
+		qInfo() << " - The fixed function pipeline" << ((oglFeatures&QOpenGLFunctions::FixedFunctionPipeline) ? "is" : "is NOT") << "available.";
+		GLfloat lineWidthRange[2];
+		context->functions()->glGetFloatv(GL_ALIASED_LINE_WIDTH_RANGE, lineWidthRange);
+		qInfo() << "Line widths available from" << lineWidthRange[0] << "to" << lineWidthRange[1];
+
+		qInfo() << "OpenGL shader capabilities and details:";
+		qInfo() << " - Vertex Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::Vertex, context) ? "YES" : "NO");
+		qInfo() << " - Fragment Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::Fragment, context) ? "YES" : "NO");
+		qInfo() << " - Geometry Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::Geometry, context) ? "YES" : "NO");
+		qInfo() << " - TessellationControl Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::TessellationControl, context) ? "YES" : "NO");
+		qInfo() << " - TessellationEvaluation Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::TessellationEvaluation, context) ? "YES" : "NO");
+		qInfo() << " - Compute Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::Compute, context) ? "YES" : "NO");
 		
-		qDebug() << "OpenGL shader capabilities and details:";
-		qDebug() << " - Vertex Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::Vertex, context) ? "YES" : "NO");
-		qDebug() << " - Fragment Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::Fragment, context) ? "YES" : "NO");
-		qDebug() << " - Geometry Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::Geometry, context) ? "YES" : "NO");
-		qDebug() << " - TessellationControl Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::TessellationControl, context) ? "YES" : "NO");
-		qDebug() << " - TessellationEvaluation Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::TessellationEvaluation, context) ? "YES" : "NO");
-		qDebug() << " - Compute Shader:" << (QOpenGLShader::hasOpenGLShaders(QOpenGLShader::Compute, context) ? "YES" : "NO");
-		
-		// GZ: List available extensions. Not sure if this is in any way useful?
+		// List available extensions. Not sure if this is in any way useful?
 		QSet<QByteArray> extensionSet=context->extensions();
-		qDebug() << "We have" << extensionSet.count() << "OpenGL extensions:";
+		qInfo() << "We have" << extensionSet.count() << "OpenGL extensions:";
 		QMap<QString, QString> extensionMap;
 		QSetIterator<QByteArray> iter(extensionSet);
 		while (iter.hasNext())
@@ -1189,28 +1544,23 @@ void StelMainView::dumpOpenGLdiagnostics() const
 		}
 		QMapIterator<QString, QString> iter2(extensionMap);
 		while (iter2.hasNext()) {
-			qDebug() << " -" << iter2.next().key();
+			qInfo().noquote() << " -" << iter2.next().key();
 		}
-		// Apparently EXT_gpu_shader4 is required for GLSL1.3. (http://en.wikipedia.org/wiki/OpenGL#OpenGL_3.0).
-		qDebug() << "EXT_gpu_shader4" << (extensionSet.contains(("EXT_gpu_shader4")) ? "present, OK." : "MISSING!");
-		
+
 		QFunctionPointer programParameterPtr =context->getProcAddress("glProgramParameteri");
-		if (programParameterPtr == 0) {
-			qDebug() << "glProgramParameteri cannot be resolved here. BAD!";
+		if (programParameterPtr == Q_NULLPTR) {
+			qWarning() << "glProgramParameteri cannot be resolved here. BAD!";
 		}
 		programParameterPtr =context->getProcAddress("glProgramParameteriEXT");
-		if (programParameterPtr == 0) {
-			qDebug() << "glProgramParameteriEXT cannot be resolved here. BAD!";
+		if (programParameterPtr == Q_NULLPTR) {
+			qWarning() << "glProgramParameteriEXT cannot be resolved here. BAD!";
 		}
 	}
 	else
 	{
-		qDebug() << "dumpOpenGLdiagnostics(): No OpenGL context";
+		qCritical() << "dumpOpenGLdiagnostics(): No OpenGL context";
 	}
-
-
 }
-
 
 void StelMainView::deinit()
 {
@@ -1223,8 +1573,7 @@ void StelMainView::deinit()
 // Update the translated title
 void StelMainView::initTitleI18n()
 {
-	QString appNameI18n = q_("Stellarium %1").arg(StelUtils::getApplicationVersion());
-	setWindowTitle(appNameI18n);
+	setWindowTitle(StelUtils::getApplicationName());
 }
 
 void StelMainView::setFullScreen(bool b)
@@ -1234,24 +1583,25 @@ void StelMainView::setFullScreen(bool b)
 	else
 	{
 		showNormal();
+
 		// Not enough. If we had started in fullscreen, the inner part of the window is at 0/0, with the frame extending to top/left off screen.
 		// Therefore moving is not possible. We must move to the stored position or at least defaults.
 		if ( (x()<0)  && (y()<0))
 		{
 			QSettings *conf = stelApp->getSettings();
-			QDesktopWidget *desktop = QApplication::desktop();
 			int screen = conf->value("video/screen_number", 0).toInt();
-			if (screen < 0 || screen >= desktop->screenCount())
+			if (screen < 0 || screen >= qApp->screens().count())
 			{
-				qWarning() << "WARNING: screen" << screen << "not found";
+				qWarning() << "Screen" << screen << "not found";
 				screen = 0;
 			}
-			QRect screenGeom = desktop->screenGeometry(screen);
+			QRect screenGeom = qApp->screens().at(screen)->geometry();
 			int x = conf->value("video/screen_x", 0).toInt();
 			int y = conf->value("video/screen_y", 0).toInt();
 			move(x + screenGeom.x(), y + screenGeom.y());
 		}
 	}
+	StelApp::immediateSave("video/fullscreen", b);
 	emit fullScreenChanged(b);
 }
 
@@ -1259,31 +1609,65 @@ void StelMainView::drawEnded()
 {
 	updateQueued = false;
 
-	//requeue the next draw
-	if(needsMaxFPS())
-	{
-		updateQueued = true;
-		minFpsTimer->stop();
-		glWidget->update();
-	}
-	else
-	{
-		if(!minFpsTimer->isActive())
-			minFpsTimer->start();
-	}
+	const int requiredFpsInterval = qRound(1000.f / getDesiredFps());
+#ifndef Q_OS_MACOS
+	if(fpsTimer->interval() != requiredFpsInterval)
+		fpsTimer->setInterval(requiredFpsInterval);
+#else
+	// FIXME: workaround for https://github.com/Stellarium/stellarium/issues/2778, in which touchpad-based
+	// view manipulation can be very laggy on Macs in circumstances where frame rendering more time than
+	// the trackpad move update rate from the OS. This is perhaps a bug in Qt; see the discussion around
+	// https://github.com/Stellarium/stellarium/issues/2778#issuecomment-1722766935 and below for details.
+	fpsTimer->setInterval(qMax(minTimeBetweenFrames, requiredFpsInterval));
+#endif
+
+	if(!fpsTimer->isActive())
+		fpsTimer->start();
+
+	emit frameFinished();
 }
 
-void StelMainView::minFPSUpdate()
+void StelMainView::setFlagCursorTimeout(bool b)
+{
+	if (b == flagCursorTimeout) return;
+
+	flagCursorTimeout = b;
+	if (b) 	// enable timer
+	{
+		cursorTimeoutTimer->start();
+	}
+	else	// disable timer
+	{
+		// Show the previous cursor if the current is "hidden" 
+		if (QGuiApplication::overrideCursor() && (QGuiApplication::overrideCursor()->shape() == Qt::BlankCursor) )
+		{
+			// pop the blank cursor
+			QGuiApplication::restoreOverrideCursor();
+		}
+		// and stop the timer 
+		cursorTimeoutTimer->stop();
+	}
+	
+	StelApp::immediateSave("gui/flag_mouse_cursor_timeout", b);
+	emit flagCursorTimeoutChanged(b);
+}
+
+void StelMainView::hideCursor()
+{
+	// timeout fired...
+	// if the feature is not asked, do nothing
+	if (!flagCursorTimeout) return;
+
+	// "hide" the current cursor by pushing a Blank cursor
+	QGuiApplication::setOverrideCursor(Qt::BlankCursor);
+}
+
+void StelMainView::fpsTimerUpdate()
 {
 	if(!updateQueued)
 	{
 		updateQueued = true;
-		//qDebug()<<"minFPSUpdate";
-		glWidget->update();
-	}
-	else
-	{
-		//qDebug()<<"double update";
+		QTimer::singleShot(0, glWidget, qOverload<>(&StelGLWidget::update));
 	}
 }
 
@@ -1301,7 +1685,6 @@ void StelMainView::contextDestroyed()
 
 void StelMainView::thereWasAnEvent()
 {
-	//qDebug()<<"event";
 	lastEventTimeSec = StelApp::getTotalRunTime();
 }
 
@@ -1313,23 +1696,27 @@ bool StelMainView::needsMaxFPS() const
 	// The current policy is that after an event, the FPS is maximum for 2.5 seconds
 	// after that, it switches back to the default minfps value to save power.
 	// The fps is also kept to max if the timerate is higher than normal speed.
-	const float timeRate = stelApp->getCore()->getTimeRate();
+	const double timeRate = stelApp->getCore()->getTimeRate();
 	return (now - lastEventTimeSec < 2.5) || fabs(timeRate) > StelCore::JD_SECOND;
 }
 
 void StelMainView::moveEvent(QMoveEvent * event)
 {
-	Q_UNUSED(event);
+	const QPoint &pos=frameGeometry().topLeft(); // including frame! (Original event->pos() returns top-left of drawing area)
 
-	// We use the glWidget instead of the event, as we want the screen that shows most of the widget.
-	QWindow* win = glWidget->windowHandle();
-	if(win)
-		stelApp->setDevicePixelsPerPixel(win->devicePixelRatio());
+	if (StelApp::isInitialized())
+	{
+		const qreal dpp = devicePixelRatio();
+		stelApp->setDevicePixelsPerPixel(dpp);
+
+		StelApp::immediateSave("video/screen_x", int(std::lround(pos.x()*dpp)));
+		StelApp::immediateSave("video/screen_y", int(std::lround(pos.y()*dpp)));
+	}
 }
 
 void StelMainView::closeEvent(QCloseEvent* event)
 {
-	Q_UNUSED(event);
+	Q_UNUSED(event)
 	stelApp->quit();
 }
 
@@ -1346,35 +1733,204 @@ void StelMainView::deinitGL()
 	gui = Q_NULLPTR;
 }
 
+void StelMainView::setScreenshotFormat(const QString filetype)
+{
+	const QString candidate=filetype.toLower();
+	const QByteArray candBA=candidate.toUtf8();
+
+	// Make sure format is supported by Qt, but restrict some useless formats.
+	QList<QByteArray> formats = QImageWriter::supportedImageFormats();
+	formats.removeOne("icns");
+	formats.removeOne("wbmp");
+	formats.removeOne("cur");
+	if (formats.contains(candBA))
+	{
+		screenShotFormat=candidate;
+		// apply setting immediately
+		configuration->setValue("main/screenshot_format", candidate);
+		emit screenshotFormatChanged(candidate);
+	}
+	else
+	{
+		qCritical() << "Invalid filetype for screenshot: " << filetype;
+	}
+}
+
+void StelMainView::setFlagScreenshotDateFileName(bool b)
+{
+	flagScreenshotDateFileName=b;
+	StelApp::getInstance().getSettings()->setValue("main/screenshot_datetime_filename", b);
+	emit flagScreenshotDateFileNameChanged(b);
+}
+
+void StelMainView::setScreenshotFileMask(const QString filemask)
+{
+	screenShotFileMask = filemask;
+	StelApp::getInstance().getSettings()->setValue("main/screenshot_datetime_filemask", filemask);
+	emit screenshotFileMaskChanged(filemask);
+}
+
+void StelMainView::setScreenshotDpi(int dpi)
+{
+	screenshotDpi=dpi;
+	StelApp::getInstance().getSettings()->setValue("main/screenshot_dpi", dpi);
+	emit screenshotDpiChanged(dpi);
+}
+
 void StelMainView::saveScreenShot(const QString& filePrefix, const QString& saveDir, const bool overwrite)
 {
-	screenShotPrefix = filePrefix;
+	screenShotPrefix = QFileInfo(filePrefix).fileName(); // Strip away any path elements (Security issue!)
+	if (screenShotPrefix.isEmpty())
+		screenShotPrefix = "stellarium-";
 	screenShotDir = saveDir;
 	flagOverwriteScreenshots=overwrite;
-	emit(screenshotRequested());
+	emit screenshotRequested();
 }
 
 void StelMainView::doScreenshot(void)
 {
 	QFileInfo shotDir;
-#ifdef USE_OLD_QGLWIDGET
-	QImage im = glWidget->grabFrameBuffer();
-#else
+	// Make a screenshot which may be larger than the current window. This is harder than you would think:
+	// fbObj the framebuffer governs size of the target image, that's the easy part, but it also has its limits.
+	// However, the GUI parts need to be placed properly,
+	// HiDPI screens interfere, and the viewing angle has to be maintained.
+	// First, image size:
 	glWidget->makeCurrent();
+	const auto pixelRatio = StelApp::getInstance().getDevicePixelsPerPixel();
+	int physImgWidth  = int(stelScene->width() * pixelRatio);
+	int physImgHeight = int(stelScene->height() * pixelRatio);
+	bool nightModeWasEnabled=nightModeEffect->isEnabled();
+	nightModeEffect->setEnabled(false);
+	if (flagUseCustomScreenshotSize)
+	{
+		// Borrowed from Scenery3d renderer: determine maximum framebuffer size as minimum of texture, viewport and renderbuffer size
+		QOpenGLContext *context = QOpenGLContext::currentContext();
+		if (context)
+		{
+			context->functions()->initializeOpenGLFunctions();
+			//qDebug() << "initializeOpenGLFunctions()...";
+			// TODO: Investigate this further when GL memory issues should appear.
+			// Make sure we have enough free GPU memory!
+#ifndef NDEBUG
+#ifdef GL_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX
+			GLint freeGLmemory;
+			context->functions()->glGetIntegerv(GL_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX, &freeGLmemory);
+			qCDebug(mainview)<<"Free GPU memory:" << freeGLmemory << "kB -- we ask for " << customScreenshotWidth*customScreenshotHeight*8 / 1024 <<"kB";
+#endif
+#ifdef GL_RENDERBUFFER_FREE_MEMORY_ATI
+			GLint freeGLmemoryAMD[4];
+			context->functions()->glGetIntegerv(GL_RENDERBUFFER_FREE_MEMORY_ATI, freeGLmemoryAMD);
+			qCDebug(mainview)<<"Free GPU memory (AMD version):" << static_cast<uint>(freeGLmemoryAMD[1])/1024 << "+"
+			                 << static_cast<uint>(freeGLmemoryAMD[3])/1024 << " of "
+			                 << static_cast<uint>(freeGLmemoryAMD[0])/1024 << "+"
+			                 << static_cast<uint>(freeGLmemoryAMD[2])/1024 << "kB -- we ask for "
+			                 << customScreenshotWidth*customScreenshotHeight*8 / 1024 <<"kB";
+#endif
+#endif
+			GLint texSize,viewportSize[2],rbSize;
+			context->functions()->glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texSize);
+			context->functions()->glGetIntegerv(GL_MAX_VIEWPORT_DIMS, viewportSize);
+			context->functions()->glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &rbSize);
+			qCDebug(mainview)<<"Maximum texture size:"<<texSize;
+			qCDebug(mainview)<<"Maximum viewport dims:"<<viewportSize[0]<<viewportSize[1];
+			qCDebug(mainview)<<"Maximum renderbuffer size:"<<rbSize;
+			int maximumFramebufferSize = qMin(texSize,qMin(rbSize,qMin(viewportSize[0],viewportSize[1])));
+			qCDebug(mainview)<<"Maximum framebuffer size:"<<maximumFramebufferSize;
+
+			physImgWidth =qMin(maximumFramebufferSize, customScreenshotWidth);
+			physImgHeight=qMin(maximumFramebufferSize, customScreenshotHeight);
+		}
+		else
+		{
+			qCWarning(mainview) << "No GL context for screenshot! Aborting.";
+			return;
+		}
+	}
+	// The texture format depends on used GL version. RGB is fine on OpenGL. on GLES, we must use RGBA and circumvent problems with a few more steps.
+	bool isGLES=(QOpenGLContext::currentContext()->format().renderableType() == QSurfaceFormat::OpenGLES);
+
 	QOpenGLFramebufferObjectFormat fbFormat;
 	fbFormat.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
-	QOpenGLFramebufferObject * fbObj = new QOpenGLFramebufferObject(stelScene->width(), stelScene->height(), fbFormat);
+	fbFormat.setInternalTextureFormat(isGLES ? GL_RGBA : GL_RGB); // try to avoid transparent background!
+	QOpenGLFramebufferObject * fbObj = new QOpenGLFramebufferObject(physImgWidth, physImgHeight, fbFormat);
 	fbObj->bind();
-	QOpenGLPaintDevice fbObjPaintDev(stelScene->width(), stelScene->height());
-	QPainter painter(&fbObjPaintDev);
+	// Now the painter has to be convinced to paint to the potentially larger image frame.
+	QOpenGLPaintDevice fbObjPaintDev(physImgWidth, physImgHeight);
+
+	// It seems the projector has its own knowledge about image size. We must adjust fov and image size, but reset afterwards.
+	StelCore *core=StelApp::getInstance().getCore();
+	StelProjector::StelProjectorParams pParams=core->getCurrentStelProjectorParams();
+	StelProjector::StelProjectorParams sParams=pParams;
+	//qCDebug(mainview) << "Screenshot Viewport: x" << pParams.viewportXywh[0] << "/y" << pParams.viewportXywh[1] << "/w" << pParams.viewportXywh[2] << "/h" << pParams.viewportXywh[3];
+	const auto virtImgWidth  = std::ceil(physImgWidth  / pixelRatio);
+	const auto virtImgHeight = std::ceil(physImgHeight / pixelRatio);
+	sParams.viewportXywh[2] = virtImgWidth;
+	sParams.viewportXywh[3] = virtImgHeight;
+
+	sParams.viewportCenter.set(0.0+(0.5+pParams.viewportCenterOffset.v[0])*virtImgWidth,
+	                           0.0+(0.5+pParams.viewportCenterOffset.v[1])*virtImgHeight);
+	sParams.viewportFovDiameter = qMin(virtImgWidth,virtImgHeight);
+	core->setCurrentStelProjectorParams(sParams);
+
+	QPainter painter;
+	painter.begin(&fbObjPaintDev);
+	// next line was above begin(), but caused a complaint. Maybe use after begin()?
 	painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
-	stelScene->render(&painter);
-	painter.end();
-	QImage im = fbObj->toImage();
-	fbObj->release();
-	delete fbObj;
+	stelScene->setSceneRect(0, 0, virtImgWidth, virtImgHeight);
+
+#ifndef NO_GUI
+	// push the button bars back to the sides where they belong, and fix root item clipping its children.
+	dynamic_cast<StelGui*>(gui)->getSkyGui()->setGeometry(0, 0, virtImgWidth, virtImgHeight);
+	rootItem->setSize(QSize(virtImgWidth, virtImgHeight));
+	dynamic_cast<StelGui*>(gui)->forceRefreshGui(); // refresh bar position.
 #endif
 
+	stelScene->render(&painter, QRectF(), QRectF(0,0,virtImgWidth,virtImgHeight) , Qt::KeepAspectRatio);
+	painter.end();
+
+	QImage im;
+	if (isGLES)
+	{
+		// We have RGBA texture with possibly empty spots when atmosphere was off.
+		// See toImage() help entry why to create wrapper here.
+		QImage fboImage(fbObj->toImage());
+		//qDebug() << "FBOimage format:" << fboImage.format(); // returns Format_RGBA8888_Premultiplied
+		QImage im2(fboImage.constBits(), fboImage.width(), fboImage.height(), QImage::Format_RGBX8888);
+		im=im2.copy();
+	}
+	else
+		im=fbObj->toImage();
+	fbObj->release();
+	delete fbObj;
+#ifdef HAVE_EXIV2
+	const bool writeMetadata = flagScreenShotWriteExif &&
+	                           QStringList({"jpg", "jpeg", "png", "tif", "tiff"}).contains(screenShotFormat);
+	// Save the J2000 projector with the screenshot viewport before restoring the live viewport.
+	const StelProjectorP screenshotProjector = writeMetadata ? core->getProjection(StelCore::FrameJ2000) : StelProjectorP{};
+#endif
+	// reset viewport and GUI
+	core->setCurrentStelProjectorParams(pParams);
+	nightModeEffect->setEnabled(nightModeWasEnabled);
+	stelScene->setSceneRect(0, 0, pParams.viewportXywh[2], pParams.viewportXywh[3]);
+	rootItem->setSize(QSize(pParams.viewportXywh[2], pParams.viewportXywh[3]));
+#ifndef NO_GUI
+	StelGui* stelGui = dynamic_cast<StelGui*>(gui);
+	if (stelGui)
+	{
+		stelGui->getSkyGui()->setGeometry(0, 0, pParams.viewportXywh[2], pParams.viewportXywh[3]);
+		stelGui->forceRefreshGui();
+	}
+#endif
+	if (nightModeWasEnabled)
+	{
+		for (int row=0; row<im.height(); ++row)
+			for (int col=0; col<im.width(); ++col)
+			{
+				QRgb rgb=im.pixel(col, row);
+				int gray=qGray(rgb);
+				im.setPixel(col, row, qRgb(gray, 0, 0));
+			}
+	}
 	if (flagInvertScreenShotColors)
 		im.invertPixels();
 
@@ -1385,7 +1941,10 @@ void StelMainView::doScreenshot(void)
 		QString screenshotDirSuffix = "/Stellarium";
 		QString screenshotDir;
 		if (!QStandardPaths::standardLocations(QStandardPaths::PicturesLocation).isEmpty())
-			screenshotDir = QStandardPaths::standardLocations(QStandardPaths::PicturesLocation)[0].append(screenshotDirSuffix);
+		{
+			screenshotDir = QStandardPaths::standardLocations(QStandardPaths::PicturesLocation).constFirst();
+			screenshotDir.append(screenshotDirSuffix);
+		}
 		else
 			screenshotDir = StelFileMgr::getUserDir().append(screenshotDirSuffix);
 
@@ -1396,7 +1955,7 @@ void StelMainView::doScreenshot(void)
 		}
 		catch (std::runtime_error &e)
 		{
-			qDebug("Error: cannot create screenshot directory: %s", e.what());
+			qCritical() << "Error: cannot create screenshot directory:" << e.what();
 		}
 	}
 
@@ -1407,47 +1966,681 @@ void StelMainView::doScreenshot(void)
 
 	if (!shotDir.isDir())
 	{
-		qWarning() << "ERROR requested screenshot directory is not a directory: " << QDir::toNativeSeparators(shotDir.filePath());
+		qCritical() << "Requested screenshot directory is not a directory: " << QDir::toNativeSeparators(shotDir.filePath());
 		return;
 	}
 	else if (!shotDir.isWritable())
 	{
-		qWarning() << "ERROR requested screenshot directory is not writable: " << QDir::toNativeSeparators(shotDir.filePath());
+		qCritical() << "Requested screenshot directory is not writable: " << QDir::toNativeSeparators(shotDir.filePath());
 		return;
 	}
 
 	QFileInfo shotPath;
 	if (flagOverwriteScreenshots)
 	{
-		shotPath = QFileInfo(shotDir.filePath() + "/" + screenShotPrefix + ".png");
+		shotPath = QFileInfo(shotDir.filePath() + "/" + screenShotPrefix + "." + screenShotFormat);
 	}
 	else
 	{
-		for (int j=0; j<100000; ++j)
+		QString shotPathString;
+		if (flagScreenshotDateFileName)
 		{
-			shotPath = QFileInfo(shotDir.filePath() + "/" + screenShotPrefix + QString("%1").arg(j, 3, 10, QLatin1Char('0')) + ".png");
-			if (!shotPath.exists())
-				break;
+			// name screenshot files with current time
+			QString currentTime = QDateTime::currentDateTime().toString(screenShotFileMask);
+			shotPathString = QString("%1/%2%3.%4").arg(shotDir.filePath(), screenShotPrefix, currentTime, screenShotFormat);
+			shotPath = QFileInfo(shotPathString);
+		}
+		else
+		{
+			// build filter for file list, so we only select Stellarium screenshot files (prefix*.format)
+			QString shotFilePattern = QString("%1*.%2").arg(screenShotPrefix, screenShotFormat);
+			QStringList fileNameFilters(shotFilePattern);
+			// get highest-numbered file in screenshot directory
+			QDir dir(shotDir.filePath());
+			QStringList existingFiles = dir.entryList(fileNameFilters);
+
+			// screenshot number - default to 1 for empty directory
+			int shotNum = 1;
+			if (!existingFiles.empty())
+			{
+				// already have screenshots, find largest number
+				QString lastFileName = existingFiles[existingFiles.size() - 1];
+
+				// extract number from highest-numbered file name
+				QString lastShotNumString = lastFileName.replace(screenShotPrefix, "").replace("." + screenShotFormat, "");
+				// new screenshot number = start at highest number
+				shotNum = lastShotNumString.toInt() + 1;
+			}
+
+			// build new screenshot path: "path/prefix-num.format"
+			// num is at least 3 characters
+			QString shotNumString = QString::number(shotNum).rightJustified(3, '0');
+			shotPathString = QString("%1/%2%3.%4").arg(shotDir.filePath(), screenShotPrefix, shotNumString, screenShotFormat);
+			shotPath = QFileInfo(shotPathString);
+			// validate if new screenshot number is valid (non-existent)
+			while (shotPath.exists()) {
+				shotNum++;
+				shotNumString = QString::number(shotNum).rightJustified(3, '0');
+				shotPathString = QString("%1/%2%3.%4").arg(shotDir.filePath(), screenShotPrefix, shotNumString, screenShotFormat);
+				shotPath = QFileInfo(shotPathString);
+			}
 		}
 	}
-	qDebug() << "INFO Saving screenshot in file: " << QDir::toNativeSeparators(shotPath.filePath());
-	if (!im.save(shotPath.filePath())) {
-		qWarning() << "WARNING failed to write screenshot to: " << QDir::toNativeSeparators(shotPath.filePath());
+	/*
+	// OPTIONAL: Determine free space and reject storing. This should avoid filling user space.
+	QStorageInfo storageInfo(shotPath.filePath());
+	if (storageInfo.bytesAvailable() < 50*1024*1024)
+	{
+		qWarning() << "Less than 50MB free. Not storing screenshot to" << shotPath.filePath();
+		qWarning() << "You must clean up your system to free disk space!";
+		return;
 	}
+	*/
+
+	// Set preferred image resolution (for some printing workflows)
+	im.setDotsPerMeterX(qRound(screenshotDpi*100./2.54));
+	im.setDotsPerMeterY(qRound(screenshotDpi*100./2.54));
+	const QString path = shotPath.filePath();
+	qInfo() << "Saving screenshot to file: " << QDir::toNativeSeparators(path);
+	QFile file(path);
+	QIODevice* imageDevice = &file;
+#ifdef HAVE_EXIV2
+	QBuffer encodedImage;
+	if (writeMetadata)
+		imageDevice = &encodedImage;
+#endif
+	{
+		QImageWriter imageWriter(imageDevice, screenShotFormat.toUtf8());
+		if (screenShotFormat=="tif")
+			imageWriter.setCompression(1); // use LZW
+		if (screenShotFormat=="jpg")
+		{
+			imageWriter.setQuality(75); // This is actually default
+		}
+		if (screenShotFormat=="jpeg")
+		{
+			imageWriter.setQuality(100);
+		}
+		if (!imageWriter.write(im))
+		{
+			qCritical() << "Failed to write screenshot:" << path << qUtf8Printable(imageWriter.errorString());
+			return;
+		}
+	}
+	imageDevice->close();
+
+#ifdef HAVE_EXIV2
+	if (writeMetadata)
+	{
+		QSaveFile output(path);
+		if (!output.open(QIODevice::WriteOnly) ||
+		    !writeExif(core, encodedImage.data(), output, im.width(), im.height(), screenshotProjector) ||
+		    !output.commit())
+		{
+			qCritical() << "Failed to save screenshot:" << path << qUtf8Printable(output.errorString());
+		}
+	}
+#endif
 }
 
-QPoint StelMainView::getMousePos()
+#ifdef HAVE_EXIV2
+void StelMainView::setFlagScreenshotWriteExif(const bool writeExif)
+{
+	flagScreenShotWriteExif = writeExif;
+	StelApp::getInstance().getSettings()->setValue("main/screenshot_exif", flagScreenShotWriteExif);
+	emit flagScreenshotWriteExifChanged(flagScreenShotWriteExif);
+}
+
+void StelMainView::setFlagScreenshotWriteHostID(const bool writeHostID)
+{
+	flagScreenShotWriteHostID = writeHostID;
+	StelApp::getInstance().getSettings()->setValue("main/screenshot_exif_hostID", flagScreenShotWriteHostID);
+	emit flagScreenshotWriteHostIDChanged(flagScreenShotWriteHostID);
+}
+
+void StelMainView::setScreenshotArtist(const QString artistName)
+{
+	screenShotArtist = artistName;
+	StelApp::getInstance().getSettings()->setValue("main/screenshot_artist", artistName);
+	emit screenshotArtistChanged(artistName);
+}
+
+void StelMainView::setScreenshotCopyright(const QString copyrightName)
+{
+	screenShotCopyright = copyrightName;
+	StelApp::getInstance().getSettings()->setValue("main/screenshot_copyright", copyrightName);
+	emit screenshotCopyrightChanged(copyrightName);
+}
+
+void StelMainView::setScreenshotTerms(const QString terms)
+{
+	screenShotTerms = terms;
+	StelApp::getInstance().getSettings()->setValue("main/screenshot_terms", terms);
+	emit screenshotTermsChanged(screenShotTerms);
+}
+
+// Helper to convert decimal degrees to EXIF GPS rational components (Degrees, Minutes, Seconds)
+std::string convertToExifDms(double decimalDegrees)
+{
+	double absolute = std::abs(decimalDegrees);
+	int degrees = static_cast<int>(absolute);
+
+	double minutesRaw = (absolute - degrees) * 60.0;
+	int minutes = static_cast<int>(minutesRaw);
+
+	double seconds = (minutesRaw - minutes) * 60.0;
+
+	// EXIF rational structures accept strings formatted as "deg/1 min/1 sec/1000"
+	// We scale seconds by 1000 to preserve precision up to 3 decimal places
+	std::ostringstream oss;
+	oss << degrees << "/1 " << minutes << "/1 "
+	    << static_cast<int>(std::round(seconds * 1000.0)) << "/1000";
+	return oss.str();
+}
+// Auxiliary function by Claude.ai.
+// Add an XMP ordered array (rdf:Seq) of values
+static void setSeq(Exiv2::XmpData& xmp, const std::string& key,
+		   const std::vector<std::string>& items)
+{
+	auto v = Exiv2::Value::create(Exiv2::xmpSeq);
+	for (const auto& s : items) v->read(s);   // each read() appends one item
+	xmp.add(Exiv2::XmpKey(key), v.get());
+}
+
+struct AvmSpatialData
+{
+	double raDeg;
+	double decDeg;
+	double scaleXDegPerPx;
+	double scaleYDegPerPx;
+	double rotationDeg;
+	double refPixelX;
+	double refPixelY;
+};
+
+AvmSpatialData computeAvmSpatial(StelCore* core, const StelProjectorP& proj)
+{
+	// The projector reports the center relative to its viewport origin in device pixels.
+	const auto viewportCenter = proj->getViewportCenter();
+	const double cx = viewportCenter[0] + proj->getViewportPosX();
+	const double cy = viewportCenter[1] + proj->getViewportPosY();
+
+	// 1. Unproject the true projection center to J2000 coordinates
+	Vec3d centerJ2000;
+	proj->unProject(cx, cy, centerJ2000);
+
+	double raRad = 0.0, decRad = 0.0;
+	StelUtils::rectToSphe(&raRad, &decRad, centerJ2000);
+
+	// 2. Step slightly toward J2000 North (+Dec) to measure local orientation & pixel scale
+	constexpr double deltaRad = 10.0 * M_PI / (180.0 * 3600.0); // 10 arcseconds
+	double northDecRad = decRad + deltaRad;
+	double northRaRad  = raRad;
+	if (northDecRad > M_PI_2)
+	{
+		northDecRad = M_PI - northDecRad;
+		northRaRad += M_PI;
+	}
+
+	Vec3d northJ2000;
+	StelUtils::spheToRect(northRaRad, northDecRad, northJ2000);
+
+	Vec3d winCenter, winNorth;
+	proj->project(centerJ2000, winCenter);
+	proj->project(northJ2000, winNorth);
+
+	// 3. Rotation angle (OpenGL +Y is already "up" toward top of screenshot)
+	const double dx = winNorth[0] - winCenter[0];
+	const double dy = winNorth[1] - winCenter[1];
+
+	// AVM 1.2, 6.2.2: the sign of Scale[1] marks a mirrored image, Scale[2] is always positive.
+	const bool mirrored = (core->getFlipHorz() != core->getFlipVert());
+	// AVM 1.2, 6.2.1: positive rotation turns north counter-clockwise from "up" (clockwise in a mirrored image).
+	double rotDeg = std::atan2(mirrored ? dx : -dx, dy) * (180.0 / M_PI);
+	if (rotDeg < 0.0)
+		rotDeg += 360.0;
+
+	// 4. Pixel scale at the projection center in degrees per device pixel
+	const double scaleDegPerImagePx = (deltaRad * 180.0 / M_PI) / std::hypot(dx, dy);
+
+	const double scaleX = mirrored ? scaleDegPerImagePx : -scaleDegPerImagePx;
+	const double scaleY = scaleDegPerImagePx;
+
+	// 5. The lower-left pixel center is (0.5, 0.5) in OpenGL window coordinates.
+	// Add 0.5 to each coordinate to map that center to FITS (1, 1) for AVM.
+	const double refPixelX = cx + 0.5;
+	const double refPixelY = cy + 0.5;
+
+	double raDeg = raRad * (180.0 / M_PI);
+	if (raDeg < 0.0)
+		raDeg += 360.0;
+
+	return {
+		raDeg,
+		decRad * (180.0 / M_PI),
+		scaleX,
+		scaleY,
+		rotDeg,
+		refPixelX,
+		refPixelY
+	};
+}
+
+bool StelMainView::writeExif(StelCore *core, const QByteArray& imageBytes, QIODevice& output,
+			     const int imWidth, const int imHeight, const StelProjectorP& screenshotProjector)
+{
+	if (imageBytes.isEmpty())
+		return false;
+
+#if EXIV2_TEST_VERSION(0, 28, 0)
+	using ImageSize = size_t;
+#else
+	using ImageSize = long;
+#endif
+	constexpr auto maxImageSize = static_cast<quint64>(std::numeric_limits<ImageSize>::max());
+	if (static_cast<quint64>(imageBytes.size()) > maxImageSize)
+	{
+		qWarning() << "Screenshot is too large for Exiv2 metadata:" << imageBytes.size();
+		return output.write(imageBytes) == imageBytes.size();
+	}
+
+	auto fmtDouble = [](double val, int precision = 8)
+	{
+		std::ostringstream oss;
+		oss << std::fixed << std::setprecision(precision) << val;
+		return oss.str();
+	};
+	try
+	{
+		StelMovementMgr *movMgr=GETSTELMODULE(StelMovementMgr);
+		StelLocation loc=core->getCurrentLocation();
+		LandscapeMgr *landscapeMgr=dynamic_cast<LandscapeMgr*>(GETSTELMODULE(LandscapeMgr));
+		StelPropertyMgr *propMgr=StelApp::getInstance().getStelPropertyManager();
+		StelSkyDrawer *drawer=core->getSkyDrawer();
+
+		const auto* data = reinterpret_cast<const Exiv2::byte*>(imageBytes.constData());
+		auto image = Exiv2::ImageFactory::open(data, static_cast<ImageSize>(imageBytes.size()));
+		Exiv2::ExifData &exifData = image->exifData();
+		Exiv2::XmpData  &xmpData  = image->xmpData();
+
+		QVariantMap infoMap; // Container to store image and scene information
+		StelObjectMgr *objMgr=&StelApp::getInstance().getStelObjectMgr();
+		const auto sel=objMgr->getSelectedObject();
+		if (sel.length()>0)
+		{
+			infoMap = sel[0]->getInfoMap(core);
+		}
+
+		// See https://exiv2.org/examples.html#example2, but we can use more modern syntax that reads/assigns respective data type automatically.
+
+		// TECHNICALITIES
+
+		exifData["Exif.Image.Software"]       = "Stellarium " + StelUtils::getApplicationVersion().toStdString();
+		exifData["Exif.Image.ImageWidth"]     = std::to_string(imWidth);
+		exifData["Exif.Image.ImageLength"]    = std::to_string(imHeight);
+		exifData["Exif.Image.XResolution"]    = QString("%1/1").arg(screenshotDpi).toStdString();
+		exifData["Exif.Image.YResolution"]    = QString("%1/1").arg(screenshotDpi).toStdString();
+		exifData["Exif.Image.ResolutionUnit"] = "2"; // 2=inches
+		exifData["Exif.Image.Artist"]         = screenShotArtist.toStdString();
+		if (flagScreenShotWriteHostID)
+			exifData["Exif.Image.HostComputer"]   = QString("%1 (%2)").arg(QSysInfo::machineHostName(), StelUtils::getOperatingSystemInfo()).toStdString();
+		if (screenShotCopyright.length()>0)
+			exifData["Exif.Image.Copyright"] = QString("%1, %2. %3").
+								arg(QString::number(QDate::currentDate().year()),
+								    screenShotCopyright,
+								    screenShotTerms).toStdString();
+		// SIMULATION TIME
+		const QDateTime now  = QDateTime::currentDateTime();
+		const QString nowStr = StelUtils::julianDayToExifString(now.date().toJulianDay() + StelUtils::qTimeToJDFraction(now.time()));
+
+		// No problems before 1970/1900! IrfanView even accepts negative and 5-digit years.
+		// Add Zone-based simulation time as date of exposure
+		const double tzOffset = core->getUTCOffset(core->getJD());
+		QString dateTimeStr=StelUtils::julianDayToExifString(core->getJD()+tzOffset/24.);
+		// Timezone format could be "Z", but we use only the long variants "+HH:MM" or "-HH:MM".
+		QTime tz = QTime(0, 0, 0).addSecs(static_cast<int>(3600*qAbs(tzOffset)));
+		QString timeZone = QString(tzOffset<0.0 ? "-%1" : "+%1").arg(tz.toString("hh:mm"));
+		// DateTimeOriginal is officially specified with 4-digit years only. At least one viewer can work with 6-digit and/or negative years.
+		// I propose we start with being generous. If a user reports a problem, we can return to 4-digit positive-only later.
+		exifData["Exif.Photo.DateTimeOriginal"]    = dateTimeStr.toStdString(); // simulation time.
+		infoMap["date_time"]                       = StelUtils::julianDayToISO8601String(core->getJD()+tzOffset/24.);
+		exifData["Exif.Photo.DateTimeDigitized"]   = nowStr.toStdString();      // image creation time
+		exifData["Exif.Photo.OffsetTimeOriginal"]  = timeZone.toStdString();
+		//exifData["Exif.Image.TimeZoneOffset"]    = timeZone.toStdString();// Ill-defined. Better don't use!
+		xmpData["Xmp.exif.TimeZoneName"]           = loc.ianaTimeZone.toStdString(); // Use a customized XMP tag. Name is free!
+
+		// GPS Timestamp is always UTC.
+		int year, month, day, hour, minute, second;
+		StelUtils::getDateTimeFromJulianDay(core->getJD(), &year, &month, &day, &hour, &minute, &second);
+		// Caveat: Not sure if this works with negative years. See StelUtils::julianDayToISO8601String()
+		exifData["Exif.GPSInfo.GPSDateStamp"] = QString("%1:%2:%3")                    // String,  "YYYY:MM:DD"
+							.arg(year,4,10,QLatin1Char('0'))
+							.arg(month,2,10,QLatin1Char('0'))
+							.arg(day,2,10,QLatin1Char('0')).toStdString();
+		exifData["Exif.GPSInfo.GPSTimeStamp"] = QString("%1/1 %2/1 %3/1")            // 3 rational numbers, hh/1, mm/1, ss/1.
+							.arg(hour,2,10,QLatin1Char('0'))
+							.arg(minute,2,10,QLatin1Char('0'))
+							.arg(second,2,10,QLatin1Char('0')).toStdString();
+
+		// LOCATION
+		exifData["Exif.GPSInfo.GPSVersionID"]        = "2 2 0 0"; // mandatory.
+		if (loc.planetName=="Earth")
+			exifData["Exif.GPSInfo.GPSMapDatum"] = "WGS-84"; // fixed for Earth, omit for other places.
+		exifData["Exif.GPSInfo.GPSLatitudeRef"]      = (loc.getLatitude()>0.f ? "N" : "S");
+		exifData["Exif.GPSInfo.GPSLatitude"]         = convertToExifDms(loc.getLatitude()); // 3 rational numbers dd/1,mm/1,ss/1
+		exifData["Exif.GPSInfo.GPSLongitudeRef"]     = (loc.getLongitude()>0.f ? "E" : "W");
+		exifData["Exif.GPSInfo.GPSLongitude"]        = convertToExifDms(loc.getLongitude()); // 3 rational numbers dd/1,mm/1,ss/1
+		exifData["Exif.GPSInfo.GPSAltitudeRef"]      = loc.altitude >= 0 ? "0" : "1"; // 0 indicates positive MASL, 1 negative.
+		exifData["Exif.GPSInfo.GPSAltitude"]         = QString("%1/1").arg(abs(loc.altitude)).toStdString(); // 1 rational number, meters
+		if (landscapeMgr->getFlagAtmosphere())
+		{
+			exifData["Exif.Photo.Temperature"] = QString("%1/100").arg(int(100.*drawer->getAtmosphereTemperature())).toStdString(); // [Celsius]
+			exifData["Exif.Photo.Pressure"]    = QString("%1/100").arg(int(100.*drawer->getAtmospherePressure())).toStdString();    // [hPa]
+		}
+
+		// TARGET and view orientation?
+		double azimuth=0;
+		double altitude=0;
+		Vec3d currentAim=core->j2000ToAltAz(movMgr->getViewDirectionJ2000(), StelCore::RefractionOff);
+		StelUtils::rectToSphe(&azimuth, &altitude, currentAim);
+		azimuth= StelUtils::fmodpos(180.-azimuth*M_180_PI, 360.);
+		altitude *= M_180_PI;
+
+		exifData["Exif.GPSInfo.GPSImgDirection"]     = QString("%1/1000").arg(QString::number(int(round(azimuth*1000.0)))).toStdString(); // True azimuth, degrees [0..359.99]
+		exifData["Exif.Photo.CameraElevationAngle"]  = QString("%1/1000").arg(QString::number(int(round(altitude*1000.0)))).toStdString(); // center orientation, degrees
+		exifData["Exif.GPSInfo.GPSImgDirectionRef"]  = "T"; // azimuth value is True (not magnetic) azimuth
+
+		// Not sure whether we should (ab)use those?
+		//exifData["Exif.GPSInfo.GPSDestLatitudeRef"]  = "N"); // "N"/"S" -- declination of target
+		//exifData["Exif.GPSInfo.GPSDestLatitude"]     = lat); // 3 rational numbers dd/1,mm/1,ss/1 -- declination of target
+		//exifData["Exif.GPSInfo.GPSDestLongitudeRef"] = "E"); // "E"/"W" -- RA of target
+		//exifData["Exif.GPSInfo.GPSDestLongitude"]    = lng); // 3 rational numbers dd/1,mm/1,ss/1 -- RA of target
+
+		// We may want to use Xmp.avm (Astronomy Visualization Metadata) to extend descriptions with astronomical coordinates.
+		// A full table is at https://noirlab.edu/public/media/archives/techdocs/pdf/techdoc115.pdf
+		AvmSpatialData avm=computeAvmSpatial(core, screenshotProjector);
+		xmpData["Xmp.avm.MetadataVersion"]         = "1.2";
+		xmpData["Xmp.avm.Type"]                    = "Simulation";
+		setSeq(xmpData, "Xmp.avm.Instrument", {"Stellarium " + StelUtils::getApplicationVersion().toStdString()}); // an ordered list in AVM
+		xmpData["Xmp.avm.Spatial.CoordinateFrame"] = "ICRS";
+		xmpData["Xmp.avm.Spatial.Equinox"]         = "J2000";
+		xmpData["Xmp.avm.Spatial.Quality"]         = "Full";
+		xmpData["Xmp.avm.MetadataDate"]            = StelUtils::julianDayToISO8601String(now.date().toJulianDay() + StelUtils::qTimeToJDFraction(now.time())).toStdString();
+		xmpData["Xmp.avm.Spatial.Rotation"]        = fmtDouble(avm.rotationDeg, 6);
+		setSeq(xmpData, "Xmp.avm.Spatial.ReferencePixel",     {fmtDouble(avm.refPixelX, 2), fmtDouble(avm.refPixelY, 2)});
+		setSeq(xmpData, "Xmp.avm.Spatial.ReferenceValue",     {fmtDouble(avm.raDeg, 8), fmtDouble(avm.decDeg, 8)});
+		setSeq(xmpData, "Xmp.avm.Spatial.Scale",              {fmtDouble(avm.scaleXDegPerPx, 10), fmtDouble(avm.scaleYDegPerPx, 10)});
+		setSeq(xmpData, "Xmp.avm.Spatial.ReferenceDimension", {std::to_string(imWidth), std::to_string(imHeight)});
+		if (sel.length()>0)
+			xmpData["Xmp.dc.subject"] = sel[0]->getNameI18n().toStdString(); // AVM Subject.Name is stored as dc:subject
+
+		// BIG TOPIC: Projections. A few non-perspective projections are defined as panorama formats by Google. But for some, we can only specify projection name and our VFoV.
+		const double fov=core->getMovementMgr()->getCurrentFov();
+
+		const StelCore::ProjectionType projType=core->getCurrentProjectionType();
+		switch (projType)
+		{
+			case StelCore::ProjectionPerspective:
+			{
+				const double focalLengthEquiv=24.0/(2*tan(fov*M_PI_180*0.5));
+				// Set the human-readable string descriptive name
+				exifData["Exif.Photo.LensModel"] = QString("%1-mm (35mm equivalent) Perspective Lens with FOV %2 degrees")
+						.arg(QString::number(focalLengthEquiv, 'f', 1), QString::number(fov, 'f', 1)).toStdString();
+				exifData["Exif.Photo.FocalLengthIn35mmFilm"] = QString::number(int(focalLengthEquiv)).toStdString();
+				//exifData["Exif.Image.FocalLength"]          =  focalLengthEquiv; // Maybe explicitly add this, or some f as diagonal relative to 35mm? (vFoV=24mm)
+
+				// Tentative first tags, suggested by Claude.
+				xmpData["Xmp.avm.Spatial.CoordsystemProjection"] = "TAN";
+
+				break;
+			}
+			case StelCore::ProjectionCylinderFill:
+			{
+				// Set the human-readable string descriptive name
+				exifData["Exif.Photo.LensModel"] = "360x180-degree Equirectangular Lens";
+
+				// AVM
+				xmpData["Xmp.avm.Spatial.CoordsystemProjection"] = "CAR"; // Plate Carrée
+				// The values from AVM are only correct if W==2H. For 'general' screenshots this is not guaranteed, we must recompute.
+				setSeq(xmpData, "Xmp.avm.Spatial.Scale", {std::to_string((avm.scaleXDegPerPx>0 ? 360. : -360.)/imWidth),
+									  std::to_string(180./imHeight)});
+
+				// GPano tags. These describe a full-size equirectangular.
+				xmpData["Xmp.GPano.ProjectionType"] = "equirectangular";
+				xmpData["Xmp.GPano.UsePanoramaViewer"] = "True";
+				xmpData["Xmp.GPano.FullPanoWidthPixels"]  = std::to_string(imWidth);
+				xmpData["Xmp.GPano.FullPanoHeightPixels"] = std::to_string(imHeight);
+				// Unfortunately, if not 2:1 sized, GPano viewers will still not show it. So this requires custom screenshot sizes.
+				if (imWidth != 2*imHeight)
+				{
+					qInfo() << "EXIF Info: Image dimension skewed. This will not load as panorama in GPano aware viewers. Use custom size if needed.";
+					exifData["Exif.Photo.LensModel"] = "360x180-degree Rectangular Lens";
+				}
+				// TBD: We can offset viewport centre also here, but it may not be meaningful in XMP terms.
+				break;
+			}
+			case StelCore::ProjectionCylinder:
+			{
+				// Set the human-readable string descriptive name
+				exifData["Exif.Photo.LensModel"] = QString("%1-degree VFoV Equidistant Cylinder Lens").arg(QString::number(fov, 'f', 1)).toStdString();
+
+				// GPano tags
+				xmpData["Xmp.GPano.ProjectionType"] = "equirectangular";
+				xmpData["Xmp.GPano.UsePanoramaViewer"]    = "True";
+				xmpData["Xmp.GPano.CroppedAreaImageWidthPixels"]  = std::to_string(imWidth);
+				xmpData["Xmp.GPano.CroppedAreaImageHeightPixels"] = std::to_string(imHeight);
+
+				// Define the full field of view dimensions in pixels
+				const int hFull=imHeight*(180./fov);
+				xmpData["Xmp.GPano.FullPanoHeightPixels"] = std::to_string(hFull);
+				xmpData["Xmp.GPano.FullPanoWidthPixels"]  = std::to_string(2*hFull);
+
+				// Deal with Stellarium's projection offset variables
+				const double centerOffset_x =  core->getViewportHorizontalOffset()*imWidth/100.;
+				const double centerOffset_y = -core->getViewportVerticalOffset()*imHeight/100.; // VERIFY DIRECTION
+
+				// Define the portion of the view our crop actually occupies
+				// We actually are zooming into the center of a much larger pano.
+				// TBD: check viewport offset handling!
+				xmpData["Xmp.GPano.CroppedAreaLeftPixels"]   = std::to_string(int((2*hFull-imWidth)/2  + centerOffset_x));
+				xmpData["Xmp.GPano.CroppedAreaTopPixels"]    = std::to_string(int((  hFull-imHeight)/2 + centerOffset_y));
+
+				// Spatial Orientation (Pan/Tilt/Roll)
+				double gpanoHeading, gpanoPitch;
+				// Convert Stellarium's active viewport center coordinates to match the GPano definitions:
+				if (movMgr->getMountMode()==StelMovementMgr::MountAltAzimuthal)
+				{
+					gpanoHeading = azimuth; // Ensure 0 = North, 90 = East
+					gpanoPitch   = altitude; // Horizon = 0, Zenith = 90, Nadir = -90
+				}
+				else
+				{
+					double ra=0;
+					double dec=0;
+					Vec3d currentAim=core->j2000ToEquinoxEqu(movMgr->getViewDirectionJ2000(), StelCore::RefractionOff);
+					StelUtils::rectToSphe(&ra, &dec, currentAim);
+					ra   = StelUtils::fmodpos(ra*M_180_PI, 360.); // We use ra in degrees here.
+					dec *= M_180_PI;
+
+					gpanoHeading = 360.-ra; // we must obey azimuthal sense of rotation.
+					gpanoPitch   = dec; // Equator = 0, N.Pole = 90, S.Pole = -90
+				}
+				xmpData["Xmp.GPano.PoseHeadingDegrees"] = std::to_string(gpanoHeading);
+				xmpData["Xmp.GPano.PosePitchDegrees"]   = std::to_string(gpanoPitch);
+				xmpData["Xmp.GPano.PoseRollDegrees"]    = "0";
+
+				// AVM
+				xmpData["Xmp.avm.Spatial.CoordsystemProjection"] = "CAR"; // Plate Carrée
+
+				break;
+			}
+			case StelCore::ProjectionMercator:
+			{
+				// Set the human-readable string descriptive name
+				exifData["Exif.Photo.LensModel"] = QString("%1-degree VFoV Mercator Lens").arg(QString::number(fov, 'f', 1)).toStdString();
+
+				xmpData["Xmp.GPano.ProjectionType"] = "cylindrical";
+				xmpData["Xmp.GPano.CroppedAreaImageWidthPixels"]  = std::to_string(imWidth);
+				xmpData["Xmp.GPano.CroppedAreaImageHeightPixels"] = std::to_string(imHeight);
+
+				// All the remaining are rather hypothetical: I have no software to test the results.
+				// Define the full field of view dimensions in pixels
+				// The cylindrical projects the poles to infinity. We cut off somewhere near 80° unless viewport is also shifted.
+				// Esp., we must know width of a full 360° pano. The height remains unspecified, because it is always a crop.
+				// 2*pi*pxPerRad should be 360° width! So simple?
+
+				const double centerPixelPerRad = screenshotProjector->getPixelPerRadAtCenter();
+				xmpData["Xmp.GPano.FullPanoWidthPixels"]  = std::to_string(int(2*M_PI*centerPixelPerRad));
+				xmpData["Xmp.GPano.CroppedAreaTopPixels"] = std::to_string(int((-imHeight)/2)); // TBD: Adjust for viewport shift.
+
+				// 4. Define the portion of the view your crop actually occupies
+				// We actually are zooming into the center of a much larger pano.
+				// The left edge depends on view size and view azimuth.
+				if (imWidth>=int(2*M_PI*centerPixelPerRad)) // fully zoomed out?
+					xmpData["Xmp.GPano.CroppedAreaLeftPixels"]   = std::to_string(0);
+				else
+					xmpData["Xmp.GPano.CroppedAreaLeftPixels"]   = std::to_string(int(M_PI*centerPixelPerRad-imWidth/2));
+
+				// Spatial Orientation (Pan/Tilt/Roll)
+				double gpanoHeading, gpanoPitch;
+				// Convert Stellarium's active viewport center coordinates to match the GPano definitions:
+				if (movMgr->getMountMode()==StelMovementMgr::MountAltAzimuthal)
+				{
+					gpanoHeading = azimuth; // Ensure 0 = North, 90 = East
+					gpanoPitch   = altitude; // Horizon = 0, Zenith = 90, Nadir = -90
+				}
+				else
+				{
+					double ra=0;
+					double dec=0;
+					Vec3d currentAim=core->j2000ToEquinoxEqu(movMgr->getViewDirectionJ2000(), StelCore::RefractionOff);
+					StelUtils::rectToSphe(&ra, &dec, currentAim);
+					ra   = StelUtils::fmodpos(ra*M_180_PI, 360.); // We use ra in degrees here.
+					dec *= M_180_PI;
+
+					gpanoHeading = 360.-ra; // we must obey azimuthal sense of rotation.
+					gpanoPitch   = dec; // Equator = 0, N.Pole = 90, S.Pole = -90
+				}
+
+				xmpData["Xmp.GPano.PoseHeadingDegrees"] = std::to_string(gpanoHeading);
+				xmpData["Xmp.GPano.PosePitchDegrees"]   = std::to_string(gpanoPitch);
+				xmpData["Xmp.GPano.PoseRollDegrees"]    = "0";
+
+				xmpData["Xmp.avm.Spatial.CoordsystemProjection"] = "MER"; // Mercator
+
+				break;
+			}
+			default:
+			{
+				const QMap<StelCore::ProjectionType, QPair<QString, QString>>pMap = {
+					{StelCore::ProjectionStereographic, {"STG", "Stereographic"}},
+					{StelCore::ProjectionFisheye,       {"ARC", "Fisheye"}},
+					{StelCore::ProjectionEqualArea,     {"ZEA", "Equal-Area"}},
+					{StelCore::ProjectionHammer,        {"AIT", "Hammer-Aitoff"}},
+					{StelCore::ProjectionMollweide,     {"",    "Mollweide"}},
+					{StelCore::ProjectionOrthographic,  {"SIN", "Orthographic"}},
+					{StelCore::ProjectionSinusoidal,    {"",    "Sinusoidal"}},
+					{StelCore::ProjectionMiller,        {"",    "Miller Cylindrical"}}};
+				// Set the human-readable string descriptive name
+				QPair<QString, QString>pCode=pMap.value(projType, {"", "unknown-type"});
+				exifData["Exif.Photo.LensModel"] = QString("%1-degree VFoV %2 Lens").arg(QString::number(fov, 'f', 1), pCode.second).toStdString();
+				if (!pCode.first.isEmpty())
+					xmpData["Xmp.avm.Spatial.CoordsystemProjection"] = pCode.first.toStdString();
+			}
+		}
+
+		// NOW, ADD SOME IMAGE DESCRIPTION
+		// We can throw in some more image information into Exif.Photo.UserComment. This can be a packed JSON string as well!
+
+		const QMap<StelMovementMgr::MountMode, QString>mountModeMap = {
+			{ StelMovementMgr::MountAltAzimuthal      , "azimuthal"},
+			{ StelMovementMgr::MountEquinoxEquatorial , "equatorial"},
+			{ StelMovementMgr::MountGalactic          , "galactic"},
+			{ StelMovementMgr::MountSupergalactic     , "supergalactic"}
+		};
+		infoMap["mount_mode"] = mountModeMap.value(movMgr->getMountMode(), "unspecified");
+
+		infoMap["location_name"]   = loc.name;
+		infoMap["location_region"] = loc.region;
+		infoMap["location_timezone_name"] = loc.ianaTimeZone;
+
+		// If landscape is displayed sets location, prefer use of landscape name.
+		Landscape *landscape=landscapeMgr->getCurrentLandscape();
+		if (landscapeMgr->getFlagLandscapeSetsLocation() && landscape->hasLocation() && landscapeMgr->getFlagLandscape())
+		{
+			if (landscape->getLocation().name.length()>0)
+				infoMap["location_name"]=landscape->getLocation().name;
+			else
+				infoMap["location_name"]=landscape->getName();
+			if (landscape->getLocation().region.length()>0)
+				infoMap["location_region"]=landscape->getLocation().region;
+		}
+		infoMap["atmosphere"]       = landscapeMgr->getFlagAtmosphere() ? landscapeMgr->getAtmosphereModel() : "off";
+
+		infoMap["topocentric_view"] = core->getUseTopocentricCoordinates();
+		infoMap["nutation"]         = core->getUseNutation() ? "1" : "0";
+		infoMap["parallax"]         = core->getUseParallax() ?  QString::number(core->getParallaxFactor(), 'f', 1) : "0";
+		infoMap["aberration"]       = core->getUseAberration() ?  QString::number(core->getAberrationFactor(), 'f', 1) : "0";
+		infoMap["DeltaT"]           = core->getDeltaT();
+		infoMap["DeltaT_model"]     = core->getCurrentDeltaTAlgorithmKey();
+
+		// Gridlines. For now, only the full grids
+		infoMap["grid_azimuthal"] = propMgr->getStelPropertyValue("GridLinesMgr.azimuthalGridDisplayed").toBool();
+		infoMap["grid_eqJNow"]    = propMgr->getStelPropertyValue("GridLinesMgr.equatorGridDisplayed").toBool();
+		infoMap["grid_eqJ2000"]   = propMgr->getStelPropertyValue("GridLinesMgr.equatorJ2000GridDisplayed").toBool();
+		infoMap["grid_eqFixed"]   = propMgr->getStelPropertyValue("GridLinesMgr.fixedEquatorGridDisplayed").toBool();
+		infoMap["grid_eclJ2000"]  = propMgr->getStelPropertyValue("GridLinesMgr.eclipticJ2000GridDisplayed").toBool();
+		infoMap["grid_eclJNow"]   = propMgr->getStelPropertyValue("GridLinesMgr.eclipticGridDisplayed").toBool();
+		infoMap["grid_gal"]       = propMgr->getStelPropertyValue("GridLinesMgr.galacticGridDisplayed").toBool();
+		infoMap["grid_supergal"]  = propMgr->getStelPropertyValue("GridLinesMgr.supergalacticGridDisplayed").toBool();
+		// TBD: More Skyculture details?
+		infoMap["SC_id"]          = propMgr->getStelPropertyValue("StelSkyCultureMgr.currentSkyCultureID").toString();
+
+		// TBD: Ocular/Telescope details? This should first be prepared in the Oculars plugin.
+		//#ifdef USE_STATIC_PLUGIN_OCULARS
+		//if (propMgr->getStelPropertyValue("Oculars.enableOcular").toBool()){...}
+		//exifData["Exif.Image.FNumber"]              = F_number;            // not meaningful, or maybe with Oculars.Telescope combo?
+		//#endif
+		// TBD: Other settings?
+
+		// Convert the QVariantMap to a JSON String
+		// Using QJsonDocument::Compact removes all whitespace/newlines to save EXIF space
+		QByteArray jsonString = QJsonDocument(QJsonObject::fromVariantMap(infoMap)).toJson(QJsonDocument::Compact);
+		exifData["Exif.Photo.UserComment"] = jsonString.toStdString();
+
+		exifData["Exif.Image.ImageDescription"] = QString("%1 (%2: %3°)").arg(sel.length()>0 ?  sel[0]->getNameI18n() : qc_("Stellarium View", "Screenshot default title"),
+										      qc_("FOV", "abbreviation"),
+										      QString::number(fov, 'g', 3)).toStdString();
+
+		// *************************************************************************
+		// Add the metadata to the encoded image in memory.
+		image->setExifData(exifData);
+		image->setXmpData(xmpData);
+		image->writeMetadata();
+
+		auto& imageIo = image->io();
+		const auto updatedSize = static_cast<qint64>(imageIo.size());
+		const auto* updatedBytes = reinterpret_cast<const char*>(imageIo.mmap());
+		if (updatedSize > 0 && updatedBytes)
+			return output.write(updatedBytes, updatedSize) == updatedSize;
+		qWarning() << "Cannot get updated screenshot data from Exiv2";
+	}
+	catch (const Exiv2::Error& e)
+	{
+		qWarning() << "Cannot add screenshot metadata:" << e.what();
+	}
+	return output.write(imageBytes) == imageBytes.size();
+}
+#endif
+
+QPoint StelMainView::getMousePos() const
 {
 	return glWidget->mapFromGlobal(QCursor::pos());
 }
 
 QOpenGLContext* StelMainView::glContext() const
 {
-#ifdef USE_OLD_QGLWIDGET
-	return glWidget->context()->contextHandle();
-#else
 	return glWidget->context();
-#endif
 }
 
 void StelMainView::glContextMakeCurrent()
@@ -1459,3 +2652,73 @@ void StelMainView::glContextDoneCurrent()
 {
 	glWidget->doneCurrent();
 }
+
+// Set the sky background color. Everything else than black creates a work of art!
+void StelMainView::setSkyBackgroundColor(Vec3f color)
+{
+	rootItem->setSkyBackgroundColor(color);
+	StelApp::getInstance().getSettings()->setValue("color/sky_background_color", color.toStr());
+	emit skyBackgroundColorChanged(color);
+}
+
+// Get the sky background color. Everything else than black creates a work of art!
+Vec3f StelMainView::getSkyBackgroundColor() const
+{
+	return rootItem->getSkyBackgroundColor();
+}
+
+QRectF StelMainView::setWindowSize(int width, int height)
+{
+	// Make sure to leave fullscreen if necessary.
+	if (isFullScreen())
+		setFullScreen(false);
+	QRect geo=geometry();
+	geo.setWidth(width);
+	geo.setHeight(height);
+	setGeometry(geo);
+
+	return stelScene->sceneRect(); // retrieve what was finally available.
+}
+
+void StelMainView::bumpScreensaver()
+{
+#ifdef Q_OS_WIN
+	EXECUTION_STATE state = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+	if (state==NULL)
+		qWarning() << "Cannot trigger screensaver inhibition";
+#else
+	qInfo() << "Screensaver deactivation not implemented on this operating system.";
+#endif
+}
+
+// take action to inhibit screensaver when display is running in fullscreen mode
+// private slot. Connect to fullScreenChanged(b)
+void StelMainView::disableScreensaver(bool fullscreen)
+{
+	if (fullscreen)
+	{
+		//qInfo() << "Disabling screensaver while in fullscreen";
+		screensaverInhibitorTimer = new QTimer(this);
+		screensaverInhibitorTimer->setTimerType(Qt::VeryCoarseTimer);
+		connect(screensaverInhibitorTimer, &QTimer::timeout, this, &StelMainView::bumpScreensaver);
+		screensaverInhibitorTimer->start(30000); // Bump system every 30 seconds
+	}
+	else
+	{
+		//qInfo() << "Re-enabling screensaver while leaving fullscreen";
+		if (screensaverInhibitorTimer)
+		{
+			screensaverInhibitorTimer->stop();
+			delete screensaverInhibitorTimer;
+			screensaverInhibitorTimer=nullptr;
+#ifdef Q_OS_WIN
+			EXECUTION_STATE state = SetThreadExecutionState(ES_CONTINUOUS);
+			if (state==NULL)
+				qWarning() << "Cannot disable screensaver inhibition";
+#else
+			qInfo() << "Screensaver reactivation not yet implemented on this platform.";
+#endif
+		}
+	}
+}
+

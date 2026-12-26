@@ -16,12 +16,15 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELAUDIOMGR_HPP_
-#define _STELAUDIOMGR_HPP_
+#ifndef STELAUDIOMGR_HPP
+#define STELAUDIOMGR_HPP
 
 #include <QObject>
 #include <QMap>
 #include <QString>
+#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0)) && defined(ENABLE_MEDIA)
+#include <QAudioOutput>
+#endif
 
 class QMediaPlayer;
 
@@ -30,8 +33,8 @@ class StelAudioMgr : public QObject
 	Q_OBJECT
 
 public:
-	StelAudioMgr();
-	~StelAudioMgr();
+	StelAudioMgr(bool enable);
+	~StelAudioMgr() override;
 
 public slots:
 	//! Load sound file to be accessed under ID.
@@ -53,7 +56,11 @@ public slots:
 	qint64 duration(const QString& id);
 
 private:
+	bool enabled; // global switch configured by constructor
 	QMap<QString, QMediaPlayer*> audioObjects;
+#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0)) && defined(ENABLE_MEDIA)
+	QAudioOutput *audioOutput;
+#endif
 };
 
-#endif // _STELAUDIOMGR_HPP_
+#endif // STELAUDIOMGR_HPP

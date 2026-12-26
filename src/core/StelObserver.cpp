@@ -21,12 +21,9 @@
 #include "StelUtils.hpp"
 #include "SolarSystem.hpp"
 #include "Planet.hpp"
-#include "StelLocaleMgr.hpp"
-#include "StelTranslator.hpp"
 #include "StelApp.hpp"
 #include "StelCore.hpp"
 
-#include "StelLocationMgr.hpp"
 #include "StelModuleMgr.hpp"
 #include "LandscapeMgr.hpp"
 
@@ -34,12 +31,17 @@
 #include <QSettings>
 #include <QStringList>
 
+//! @class ArtificialPlanet Auxiliary construct used during transitions from one planet to another.
 class ArtificialPlanet : public Planet
 {
 public:
 	ArtificialPlanet(const PlanetP& orig);
 	void setDest(const PlanetP& dest);
+	//! computes position and orientation between itself and @variable dest.
+	//! @param f1 mixing factor. [0...1]. 1 means dest.
 	void computeAverage(double f1);
+	//! This does nothing, but avoids a crash.
+	void computePosition(const StelObserver *observer, const double dateJDE, const Vec3d &aberrationPush) override;
 private:
 	void setRot(const Vec3d &r);
 	static Vec3d getRot(const Planet* p);
@@ -49,7 +51,7 @@ private:
 };
 
 ArtificialPlanet::ArtificialPlanet(const PlanetP& orig) :
-		Planet("art", 0, 0, Vec3f(0,0,0), 0, 0, "", "", "", Q_NULLPTR, Q_NULLPTR, Q_NULLPTR, false, true, false, true, "artificial"),
+		Planet("art", 0, 0, Vec3f(0,0,0), 0, 0, "", "", "", "", Q_NULLPTR, Q_NULLPTR, Q_NULLPTR, false, true, false, false, "artificial"),
 		dest(Q_NULLPTR), orig_name(orig->getEnglishName()), orig_name_i18n(orig->getNameI18n())
 {
 	// set parent = sun:
@@ -71,8 +73,8 @@ ArtificialPlanet::ArtificialPlanet(const PlanetP& orig) :
 void ArtificialPlanet::setDest(const PlanetP& dest)
 {
 	ArtificialPlanet::dest = dest;
-	englishName = QString("%1->%2").arg(orig_name).arg(dest->getEnglishName());
-	nameI18 = QString("%1->%2").arg(orig_name_i18n).arg(dest->getNameI18n());
+	englishName = QString("%1->%2").arg(orig_name, dest->getEnglishName());
+	nameI18 = QString("%1->%2").arg(orig_name_i18n, dest->getNameI18n());
 
 	// rotation:
 	const RotationElements &r(dest->getRotationElements());
@@ -82,8 +84,8 @@ void ArtificialPlanet::setDest(const PlanetP& dest)
 
 	re.epoch = r.epoch;
 	re.period = r.period;
-	if (re.offset - r.offset < -180.f) re.offset += 360.f; else
-	if (re.offset - r.offset >  180.f) re.offset -= 360.f;
+	if (re.offset - r.offset < -180.) re.offset += 360.; else
+	if (re.offset - r.offset >  180.) re.offset -= 360.;
 }
 
 void ArtificialPlanet::setRot(const Vec3d &r)
@@ -137,6 +139,13 @@ Vec3d ArtificialPlanet::getRot(const Planet* p)
 	return r;
 }
 
+void ArtificialPlanet::computePosition(const StelObserver *observer, const double dateJDE, const Vec3d &aberrationpush)
+{
+	Q_UNUSED(observer)
+	Q_UNUSED(dateJDE)
+	Q_UNUSED(aberrationpush)
+}
+
 void ArtificialPlanet::computeAverage(double f1)
 {
 	const double f2 = 1.0 - f1;
@@ -161,9 +170,6 @@ void ArtificialPlanet::computeAverage(double f1)
 	// rotation offset
 	re.offset = f1*re.offset + f2*dest->getRotationElements().offset;
 }
-
-
-
 
 StelObserver::StelObserver(const StelLocation &loc) : currentLocation(loc)
 {
@@ -195,71 +201,32 @@ Vec3d StelObserver::getCenterVsop87Pos(void) const
 // Since V0.14, we follow Meeus, Astr. Alg. 2nd ed, Ch.11., but used offset rho in a wrong way. (offset angle phi in distance rho.)
 double StelObserver::getDistanceFromCenter(void) const
 {
-	if (getHomePlanet()->getRadius()==0.0) // the transitional ArtificialPlanet or SpaceShipObserver has this
-		return currentLocation.altitude/(1000*AU);
-
-	const double a=getHomePlanet()->getRadius();
-	const double bByA = getHomePlanet()->getOneMinusOblateness(); // b/a;
-
-	if (fabs(currentLocation.latitude)>=89.9) // avoid tan(90) issues.
-		return a * bByA;
-
-	const double latRad=currentLocation.latitude*(M_PI/180.0);
-	const double u = atan( bByA * tan(latRad));
-	// qDebug() << "getDistanceFromCenter: a=" << a*AU << "b/a=" << bByA << "b=" << bByA*a *AU  << "latRad=" << latRad << "u=" << u;
-	Q_ASSERT(fabs(u)<= fabs(latRad));
-	const double altFix = currentLocation.altitude/(1000.0*AU*a);
-
-	const double rhoSinPhiPrime= bByA * sin(u) + altFix*sin(latRad);
-	//double rhoCosPhiPrime= bByA * cos(u) + altFix*cos(latRad); // WARNING! bByA is not in the book!!! THIS IS A TEST!
-	const double rhoCosPhiPrime=        cos(u) + altFix*cos(latRad);
-
-	const double rho = sqrt(rhoSinPhiPrime*rhoSinPhiPrime+rhoCosPhiPrime*rhoCosPhiPrime);
-	return rho*a;
+	Vec4d tmp=getTopographicOffsetFromCenter();
+	return tmp.v[3];
 }
 
 // Used to approximate solution with assuming a spherical planet.
 // Since V0.14, following Meeus, Astr. Alg. 2nd ed, Ch.11.
 // Since V0.16, we can produce the usual offset values plus geocentric latitude phi'.
-Vec3d StelObserver::getTopographicOffsetFromCenter(void) const
+// Since V0.19.1 we give rho*a as fourth return value, simplifying the previous method.
+Vec4d StelObserver::getTopographicOffsetFromCenter(void) const
 {
-	if (getHomePlanet()->getRadius()==0.0) // the transitional ArtificialPlanet or SpaceShipObserver has this
-		return currentLocation.altitude/(1000*AU);
+	if (getHomePlanet()->getEquatorialRadius()==0.0) // the transitional ArtificialPlanet or SpaceShipObserver have this
+		return Vec4d(0.,0.,static_cast<double>(currentLocation.getLatitude())*(M_PI/180.0),currentLocation.altitude/(1000.0*AU));
 
-	const double a=getHomePlanet()->getRadius();
-	const double bByA = getHomePlanet()->getOneMinusOblateness(); // b/a;
-
-	if (fabs(currentLocation.latitude)>=89.9) // avoid tan(90) issues.
-		return a * bByA;
-
-	const double latRad=currentLocation.latitude*(M_PI/180.0);
-	const double u = atan( bByA * tan(latRad));
-	// qDebug() << "getDistanceFromCenter: a=" << a*AU << "b/a=" << bByA << "b=" << bByA*a *AU  << "latRad=" << latRad << "u=" << u;
-	Q_ASSERT(fabs(u)<= fabs(latRad));
-	const double altFix = currentLocation.altitude/(1000.0*AU*a);
-
-	const double rhoSinPhiPrime= bByA * sin(u) + altFix*sin(latRad);
-	const double rhoCosPhiPrime=        cos(u) + altFix*cos(latRad);
-
-	const double rho = sqrt(rhoSinPhiPrime*rhoSinPhiPrime+rhoCosPhiPrime*rhoCosPhiPrime);
-	//return rho*a;
-	double phiPrime=asin(rhoSinPhiPrime/rho);
-	return Vec3d(rhoCosPhiPrime*a, rhoSinPhiPrime*a, phiPrime);
+	return getHomePlanet()->getRectangularCoordinates(static_cast<double>(currentLocation.getLongitude()),
+							  static_cast<double>(currentLocation.getLatitude()),
+							  currentLocation.altitude);
 }
 
 // For Earth we require JD, for other planets JDE to describe rotation!
 Mat4d StelObserver::getRotAltAzToEquatorial(double JD, double JDE) const
 {
-	double lat = currentLocation.latitude;
+	double lat = qBound(-90.0, static_cast<double>(currentLocation.getLatitude()), 90.0);
 	// TODO: Figure out how to keep continuity in sky as we reach poles
 	// otherwise sky jumps in rotation when reach poles in equatorial mode
 	// This is a kludge
-	// GZ: Actually, why would that be? Lat should be clamped elsewhere. Added tests to track down problems in other locations.
-	Q_ASSERT(lat <=  90.0);
-	Q_ASSERT(lat >= -90.0);
-	if( lat > 90.0 )  lat = 90.0;
-	if( lat < -90.0 ) lat = -90.0;
-	return Mat4d::zrotation((getHomePlanet()->getSiderealTime(JD, JDE)+currentLocation.longitude)*M_PI/180.)
+	return Mat4d::zrotation((getHomePlanet()->getSiderealTime(JD, JDE)+static_cast<double>(currentLocation.getLongitude()))*M_PI/180.)
 		* Mat4d::yrotation((90.-lat)*M_PI/180.);
 }
 
@@ -268,9 +235,11 @@ Mat4d StelObserver::getRotEquatorialToVsop87(void) const
 	return getHomePlanet()->getRotEquatorialToVsop87();
 }
 
+// The transit can be cut short by feeding atimeToGo, a value smaller than the transition time
 SpaceShipObserver::SpaceShipObserver(const StelLocation& startLoc, const StelLocation& target, double atransitSeconds, double atimeToGo) : StelObserver(startLoc),
 		moveStartLocation(startLoc), moveTargetLocation(target), artificialPlanet(Q_NULLPTR), timeToGo(atimeToGo), transitSeconds(atransitSeconds)
 {
+	Q_ASSERT((atimeToGo<0) || (atimeToGo>=0 && atimeToGo<=atransitSeconds));
 	if(timeToGo<0.0)
 		timeToGo = transitSeconds;
 
@@ -296,6 +265,13 @@ SpaceShipObserver::SpaceShipObserver(const StelLocation& startLoc, const StelLoc
 		artificialPlanet = QSharedPointer<Planet>(artPlanet);
 	}
 	planet = targetPlanet;
+	// avoid confusion with debug messages...
+	currentLocation.region=QString();
+	currentLocation.state=QString();
+	currentLocation.isUserLocation=true;
+	currentLocation.role='X';
+	currentLocation.landscapeKey=moveTargetLocation.landscapeKey;
+	currentLocation.ianaTimeZone=moveTargetLocation.ianaTimeZone;
 }
 
 SpaceShipObserver::~SpaceShipObserver()
@@ -307,49 +283,35 @@ SpaceShipObserver::~SpaceShipObserver()
 bool SpaceShipObserver::update(double deltaTime)
 {
 	if (timeToGo <= 0.) return false; // Already over.
+	if (deltaTime==0.) return false;
 	timeToGo -= deltaTime;
+	SolarSystem* ss = GETSTELMODULE(SolarSystem);
 
 	// If move is over
 	if (timeToGo <= 0.)
 	{
 		timeToGo = 0.;
 		currentLocation = moveTargetLocation;
-		LandscapeMgr* ls = GETSTELMODULE(LandscapeMgr);
-		SolarSystem* ss = GETSTELMODULE(SolarSystem);
-		if (ls->getFlagLandscapeAutoSelection())
-		{
-			QString pType = ss->getPlanetType(currentLocation.planetName);
-			// If we have a landscape for target planet then set it or check and use
-			// landscape type of target planet, otherwise use default landscape
-			if (ls->getAllLandscapeNames().indexOf(currentLocation.planetName)>0)
-				ls->setCurrentLandscapeName(currentLocation.planetName);
-			else if (ls->getAllLandscapeIDs().indexOf(pType)>0)
-				ls->setCurrentLandscapeID(pType);
-			else
-				ls->setCurrentLandscapeID(ls->getDefaultLandscapeID());
-		}
+		StelApp::getInstance().getCore()->setClearSkyOnce();
 	}
 	else
 	{
+		currentLocation.name = ss->searchByEnglishName(moveStartLocation.planetName)->getNameI18n() + " -> " +
+						      ss->searchByEnglishName(moveTargetLocation.planetName)->getNameI18n();
 		if (artificialPlanet)
 		{
 			// Update SpaceShip position
 			static_cast<ArtificialPlanet*>(artificialPlanet.data())->computeAverage(timeToGo/(timeToGo + deltaTime));			
-			currentLocation.planetName = "SpaceShip";
-			const StelTranslator& trans = StelApp::getInstance().getLocaleMgr().getSkyTranslator();
-			currentLocation.name = trans.qtranslate(moveStartLocation.planetName) + " -> " + trans.qtranslate(moveTargetLocation.planetName);
+			currentLocation.planetName = "SpaceShip";			
 		}
 		else
-		{
-			currentLocation.name = moveStartLocation.name + " -> " + moveTargetLocation.name;
 			currentLocation.planetName = moveTargetLocation.planetName;
-		}
 
 		// Move the lon/lat/alt on the planet
-		const double moveToMult = 1.-(timeToGo/transitSeconds);
-		currentLocation.latitude = moveStartLocation.latitude - moveToMult*(moveStartLocation.latitude-moveTargetLocation.latitude);
-		currentLocation.longitude = moveStartLocation.longitude - moveToMult*(moveStartLocation.longitude-moveTargetLocation.longitude);
-		currentLocation.altitude = int(moveStartLocation.altitude - moveToMult*(moveStartLocation.altitude-moveTargetLocation.altitude));		
+		const float moveToMult = 1.f-static_cast<float>(timeToGo/transitSeconds);
+		currentLocation.setLatitude( moveStartLocation.getLatitude() - moveToMult*(moveStartLocation.getLatitude()-moveTargetLocation.getLatitude()));
+		currentLocation.setLongitude(moveStartLocation.getLongitude() - moveToMult*(moveStartLocation.getLongitude()-moveTargetLocation.getLongitude()));
+		currentLocation.altitude = int(moveStartLocation.altitude - moveToMult*(moveStartLocation.altitude-moveTargetLocation.altitude));
 	}
 	return true;
 }

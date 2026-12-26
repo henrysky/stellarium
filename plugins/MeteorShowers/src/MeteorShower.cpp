@@ -18,17 +18,18 @@
  */
 
 #include <QtMath>
+#include <QFont>
 
 #include "LandscapeMgr.hpp"
+#include "StelLocaleMgr.hpp"
 #include "MeteorShower.hpp"
-#include "MeteorShowers.hpp"
-#include "SporadicMeteorMgr.hpp"
 #include "StelApp.hpp"
 #include "StelCore.hpp"
 #include "StelModuleMgr.hpp"
-#include "StelObjectMgr.hpp"
+#include "StelPainter.hpp"
 #include "StelTexture.hpp"
 #include "StelUtils.hpp"
+#include "SolarSystem.hpp"
 
 const QString MeteorShower::METEORSHOWER_TYPE = QStringLiteral("MeteorShower");
 
@@ -48,32 +49,52 @@ MeteorShower::MeteorShower(MeteorShowersMgr* mgr, const QVariantMap& map)
 		|| !map.contains("radiantAlpha") || !map.contains("radiantDelta"))
 	{
 		qWarning() << "MeteorShower: INVALID meteor shower!" << map.value("showerID").toString();
-		qWarning() << "MeteorShower: Please, check your 'showers.json' catalog!";
+		qWarning() << "MeteorShower: Please, check your 'MeteorShowers.json' catalog!";
 		return;
 	}
 
 	m_showerID = map.value("showerID").toString();
 	m_designation  = map.value("designation").toString();
+	m_IAUNumber = map.value("IAUNo").toString();
 	m_speed = map.value("speed").toInt();
-	m_radiantAlpha = StelUtils::getDecAngle(map.value("radiantAlpha").toString());
-	m_radiantDelta = StelUtils::getDecAngle(map.value("radiantDelta").toString());
+	m_radiantAlpha = map.value("radiantAlpha").toFloat()*M_PI_180;
+	m_radiantDelta = map.value("radiantDelta").toFloat()*M_PI_180;
 	// initialize position to keep valgrind happy
 	StelUtils::spheToRect(m_radiantAlpha, m_radiantDelta, m_position);
 	m_parentObj = map.value("parentObj").toString();
 	m_pidx = map.value("pidx").toFloat();
 
-	// the catalog (IMO) will give us the drift for a five-day interval from peak
-	m_driftAlpha = StelUtils::getDecAngle(map.value("driftAlpha").toString()) / 5.f;
-	m_driftDelta = StelUtils::getDecAngle(map.value("driftDelta").toString()) / 5.f;
+	// Rate of radiant drift from IAU MDC database (degree per solar longitude)
+	// https://www.ta3.sk/IAUC22DB/MDC2007/
+	m_driftAlpha = static_cast<float>(map.value("driftAlpha").toFloat()*M_PI_180);
+	m_driftDelta = static_cast<float>(map.value("driftDelta").toFloat()*M_PI_180);
 
-	m_rAlphaPeak = m_radiantAlpha;
-	m_rDeltaPeak = m_radiantDelta;
+	// Antihelion radiant
+	if (m_showerID == "ANT")
+	{
+		StelCore* core = StelApp::getInstance().getCore();
+		static SolarSystem *ssystem=GETSTELMODULE(SolarSystem);
+		double ra_equ, dec_equ, currentLambda, beta;
+		
+		StelUtils::rectToSphe(&ra_equ,&dec_equ, ssystem->getSun()->getJ2000EquatorialPos(core));
+		StelUtils::equToEcl(ra_equ, dec_equ, eclJ2000, &currentLambda, &beta);
+
+		// 15 deg. east of opposition point along the ecliptic
+		// Lunsford, R. (2004), "The anthelion radiant", WGN, Journal of the International Meteor Organization, vol. 32, no.3, p.81-83, July 2004
+		StelUtils::eclToEqu(currentLambda+(195.*M_PI_180), 0., eclJ2000, &ra_equ, &dec_equ);
+		m_radiantAlpha = ra_equ;
+		m_radiantDelta = dec_equ;
+	}
+
+	m_rAlphaPeak = static_cast<float>(m_radiantAlpha);
+	m_rDeltaPeak = static_cast<float>(m_radiantDelta);
 
 	const int genericYear = 1000;
+	eclJ2000 = GETSTELMODULE(SolarSystem)->getEarth()->getRotObliquity(2451545.0);
 
 	// build the activity list
 	QList<QVariant> activities = map.value("activity").toList();
-	foreach(const QVariant &ms, activities)
+	for (const auto& ms : activities)
 	{
 		QVariantMap activityMap = ms.toMap();
 		Activity d;
@@ -93,8 +114,8 @@ MeteorShower::MeteorShower(MeteorShowersMgr* mgr, const QVariantMap& map)
 
 			if (!ok)
 			{
-				qWarning() << "MeteorShower: INVALID data for " << m_showerID;
-				qWarning() << "MeteorShower: Please, check your 'showers.json' catalog!";
+				qWarning() << "[MeteorShower] INVALID data for " << m_showerID;
+				qWarning() << "[MeteorShower] Please, check your 'MeteorShowers.json' catalog!";
 				return;
 			}
 		}
@@ -104,24 +125,24 @@ MeteorShower::MeteorShower(MeteorShowersMgr* mgr, const QVariantMap& map)
 		//
 		d.year = activityMap.value("year").toInt();
 		QString year = QString::number(d.year == 0 ? genericYear : d.year);
-
-		QString start = activityMap.value("start").toString();
-		start = start.isEmpty() ? "" : start + " " + year;
-		d.start = QDate::fromString(start, "MM.dd yyyy");
-
-		QString finish = activityMap.value("finish").toString();
-		finish = finish.isEmpty() ? "" : finish + " " + year;
-		d.finish = QDate::fromString(finish, "MM.dd yyyy");
-
-		QString peak = activityMap.value("peak").toString();
-		peak = peak.isEmpty() ? "" : peak + " " + year;
-		d.peak = QDate::fromString(peak, "MM.dd yyyy");
+		d.start = activityMap.value("start").toDouble(); // solar longitude at start
+		d.finish = activityMap.value("finish").toDouble(); // solar longitude at finish
+		
+		//
+		// 'sollong', '"disttype', 'b1' and 'b2' fields
+		//
+		d.peak = activityMap.value("peak").toDouble(); // solar longitude at ZHRmax
+		d.disttype = activityMap.value("disttype").toInt();
+		d.b1 = activityMap.value("b1").toDouble();
+		d.b2 = activityMap.value("b2").toDouble();
+		// set default value if there is no value in the database
+		if (d.b1 == 0) d.b1 = 0.19;
+		if (d.b2 == 0) d.b2 = 0.19;
 
 		m_activities.append(d);
 	}
 
 	// filling null values of the activity list with generic data
-	// and fixing the edge cases (showers between december and january)
 	const Activity& g = m_activities.at(0);
 	const int activitiesSize = m_activities.size();
 	for (int i = 0; i < activitiesSize; ++i)
@@ -135,32 +156,9 @@ MeteorShower::MeteorShower(MeteorShowersMgr* mgr, const QVariantMap& map)
 				a.variable = g.variable;
 			}
 
-			int aux = a.year - genericYear;
-			a.start = a.start.isValid() ? a.start : g.start.addYears(aux);
-			a.finish = a.finish.isValid() ? a.finish : g.finish.addYears(aux);
-			a.peak = a.peak.isValid() ? a.peak : g.peak.addYears(aux);
-		}
-
-		if (a.start.isValid() && a.finish.isValid() && a.peak.isValid())
-		{
-			// Fix the 'finish' year! Handling cases when the shower starts on
-			// the current year and ends on the next year!
-			if(a.start.operator >(a.finish))
-			{
-				a.finish = a.finish.addYears(1);
-			}
-			// Fix the 'peak' year
-			if(a.start.operator >(a.peak))
-			{
-				a.peak = a.peak.addYears(1);
-			}
-		}
-		else
-		{
-			qWarning() << "MeteorShower: INVALID data for "
-				   << m_showerID << "Unable to read some dates!";
-			qWarning() << "MeteorShower: Please, check your 'showers.json' catalog!";
-			return;
+			if (a.start == 0) a.start = g.start;
+			if (a.finish == 0) a.finish = g.finish;
+			if (a.peak == 0) a.peak = g.peak;
 		}
 
 		m_activities.replace(i, a);
@@ -169,7 +167,7 @@ MeteorShower::MeteorShower(MeteorShowersMgr* mgr, const QVariantMap& map)
 	if(map.contains("colors"))
 	{
 		int totalIntensity = 0;
-		foreach(const QVariant &ms, map.value("colors").toList())
+		for (const auto& ms : map.value("colors").toList())
 		{
 			QVariantMap colorMap = ms.toMap();
 			QString color = colorMap.value("color").toString();
@@ -180,9 +178,9 @@ MeteorShower::MeteorShower(MeteorShowersMgr* mgr, const QVariantMap& map)
 
 		// the total intensity must be 100
 		if (totalIntensity != 100) {
-			qWarning() << "MeteorShower: INVALID data for "
+			qWarning() << "[MeteorShower] INVALID data for "
 				   << m_showerID << "The total intensity must be equal to 100";
-			qWarning() << "MeteorShower: Please, check your 'showers.json' catalog!";
+			qWarning() << "[MeteorShower] Please, check your 'MeteorShowers.json' catalog!";
 			m_colors.clear();
 		}
 	}
@@ -228,21 +226,23 @@ void MeteorShower::update(StelCore* core, double deltaTime)
 		return;
 	}
 
-	// gets the current UTC date
-	double currentJD = core->getJD();
-	QDate currentDate = QDate::fromJulianDay(currentJD);
+	static SolarSystem *ssystem=GETSTELMODULE(SolarSystem);
+	double ra_equ, dec_equ, currentSolLong, beta;
+	StelUtils::rectToSphe(&ra_equ,&dec_equ, ssystem->getSun()->getJ2000EquatorialPos(core));
+	StelUtils::equToEcl(ra_equ, dec_equ, eclJ2000, &currentSolLong, &beta);
 
 	// updating status and activity
 	bool found = false;
+	currentSolLong = StelUtils::fmodpos(currentSolLong, 2.*M_PI) / M_PI_180; // solar longitude in degrees
 	m_status = INACTIVE;
-	m_activity = hasConfirmedShower(currentDate, found);
+	m_activity = hasConfirmedShower(currentSolLong, found);
 	if (found)
 	{
 		m_status = ACTIVE_CONFIRMED;
 	}
 	else
 	{
-		m_activity = hasGenericShower(currentDate, found);
+		m_activity = hasGenericShower(currentSolLong, found);
 		if (found)
 		{
 			m_status = ACTIVE_GENERIC;
@@ -256,13 +256,25 @@ void MeteorShower::update(StelCore* core, double deltaTime)
 	}
 
 	// fix the radiant position (considering drift)
-	m_radiantAlpha = m_rAlphaPeak;
-	m_radiantDelta = m_rDeltaPeak;
+	m_radiantAlpha = static_cast<double>(m_rAlphaPeak);
+	m_radiantDelta = static_cast<double>(m_rDeltaPeak);
 	if (m_status != INACTIVE)
 	{
-		double daysToPeak = currentJD - m_activity.peak.toJulianDay();
-		m_radiantAlpha += m_driftAlpha * daysToPeak;
-		m_radiantDelta += m_driftDelta * daysToPeak;
+		double dLong = currentSolLong - m_activity.peak;
+		if (dLong<-180.) dLong += 360.;
+		m_radiantAlpha += static_cast<double>(m_driftAlpha) * dLong;
+		m_radiantDelta += static_cast<double>(m_driftDelta) * dLong;
+	}
+
+	// special case of antihelion radiant
+	if (m_showerID == "ANT")
+	{
+		// Antihelion radiant is 15 deg. east of the solar opposition point along the ecliptic
+		// Source: The anthelion radiant
+		// Lunsford, R., WGN, Journal of the International Meteor Organization, vol. 32, no.3, p.81-83, July 2004
+		StelUtils::eclToEqu((currentSolLong+195.)*M_PI_180, 0., eclJ2000, &ra_equ, &dec_equ);
+		m_radiantAlpha = ra_equ;
+		m_radiantDelta = dec_equ;
 	}
 
 	// step through and update all active meteors
@@ -271,8 +283,8 @@ void MeteorShower::update(StelCore* core, double deltaTime)
 		if (!m->update(deltaTime))
 		{
 			//important to delete when no longer active
-			delete m;
 			m_activeMeteors.removeOne(m);
+			delete m;
 		}
 	}
 
@@ -284,26 +296,26 @@ void MeteorShower::update(StelCore* core, double deltaTime)
 	}
 
 	// calculates a ZHR for the current date
-	int currentZHR = calculateZHR(currentJD);
+	int currentZHR = calculateZHR(core);
 	if (currentZHR < 1)
 	{
 		return;
 	}
 
 	// average meteors per frame
-	float mpf = currentZHR * deltaTime / 3600.f;
+	const float mpf = currentZHR * static_cast<float>(deltaTime) / 3600.f;
 
 	// maximum amount of meteors for the current frame
 	int maxMpf = qRound(mpf);
 	maxMpf = maxMpf < 1 ? 1 : maxMpf;
 
-	float rate = mpf / (float) maxMpf;
+	float rate = mpf / static_cast<float>(maxMpf);
 	for (int i = 0; i < maxMpf; ++i)
 	{
-		float prob = (float) qrand() / (float) RAND_MAX;
+		float prob = StelApp::getInstance().getRandF();
 		if (prob < rate)
 		{
-			MeteorObj *m = new MeteorObj(core, m_speed, m_radiantAlpha, m_radiantDelta,
+			MeteorObj *m = new MeteorObj(core, m_speed, static_cast<float>(m_radiantAlpha), static_cast<float>(m_radiantDelta),
 						     m_pidx, m_colors, m_mgr->getBolideTexture());
 			if (m->isAlive())
 			{
@@ -338,7 +350,7 @@ void MeteorShower::drawRadiant(StelCore *core)
 	painter.setBlending(true, GL_SRC_ALPHA, GL_ONE);
 
 	Vec3f rgb;
-	float alpha = 0.85f + ((float) qrand() / (float) RAND_MAX) / 10.f;
+	float alpha = 0.85f + StelApp::getInstance().getRandF() / 10.f;
 	switch(m_status)
 	{
 		case ACTIVE_CONFIRMED: //Active, confirmed data
@@ -350,8 +362,7 @@ void MeteorShower::drawRadiant(StelCore *core)
 		default: //Inactive
 			rgb = m_mgr->getColorIR();
 	}
-	rgb /= 255.f;
-	painter.setColor(rgb[0], rgb[1], rgb[2], alpha);
+	painter.setColor(rgb, alpha);
 
 	// Hide the radiant markers at during day light and make it visible
 	// when first stars will shine on the sky.
@@ -362,15 +373,18 @@ void MeteorShower::drawRadiant(StelCore *core)
 	if (m_mgr->getEnableMarker() && painter.getProjector()->projectCheck(m_position, win) && mag<=mlimit)
 	{
 		m_mgr->getRadiantTexture()->bind();
-		painter.drawSprite2dMode(XY[0], XY[1], 45);
+		const float scale = StelApp::getInstance().getScreenScale();
+		painter.drawSprite2dModeNoDeviceScale(static_cast<float>(XY[0]), static_cast<float>(XY[1]), 45 * scale);
 
 		if (m_mgr->getEnableLabels())
 		{
-			painter.setFont(m_mgr->getFont());
-			float size = getAngularSize(Q_NULLPTR)*M_PI/180.*painter.getProjector()->getPixelPerRadAtCenter();
-			float shift = 8.f + size/1.8f;
+			painter.setColor(rgb);
+			QFont font=QGuiApplication::font();
+			font.setPixelSize(m_mgr->getFontSize());
+			painter.setFont(font);
+			const float shift = 8.f * scale;
 			if ((mag+1.f)<mlimit)
-				painter.drawText(XY[0]+shift, XY[1]+shift, getNameI18n(), 0, 0, 0, false);
+				painter.drawText(static_cast<float>(XY[0])+shift, static_cast<float>(XY[1])+shift, getNameI18n(), 0, 0, 0, false);
 		}
 	}
 }
@@ -390,248 +404,367 @@ void MeteorShower::drawMeteors(StelCore *core)
 
 	// step through and draw all active meteors
 	StelPainter painter(core->getProjection(StelCore::FrameAltAz));
-	foreach (MeteorObj* m, m_activeMeteors)
+	for (auto* m : std::as_const(m_activeMeteors))
 	{
 		m->draw(core, painter);
 	}
 }
 
-MeteorShower::Activity MeteorShower::hasGenericShower(QDate date, bool &found) const
+MeteorShower::Activity MeteorShower::hasGenericShower(double currentSolLong, bool &found) const
 {
-	int year = date.year();
 	Activity g = m_activities.at(0);
-	bool peakOnStart = g.peak.year() == g.start.year(); // 'peak' and 'start' on the same year ?
 
-	//Fix the 'generic years'!
-	// Handling cases when the shower starts on the current year and
-	// ends on the next year; or when it started on the last year...
-	if (g.start.year() != g.finish.year()) // edge case?
+	double finishLong = g.finish;
+	if (g.start > finishLong) finishLong += 360.;
+	if (currentSolLong>=(g.start) && currentSolLong<=(finishLong))
 	{
-		// trying the current year with the next year
-		g.start.setDate(year, g.start.month(), g.start.day());
-		g.finish.setDate(year + 1, g.finish.month(), g.finish.day());
-		found = date.operator >=(g.start) && date.operator <=(g.finish);
-
-		if (!found)
-		{
-			// trying the last year with the current year
-			g.start.setDate(year - 1, g.start.month(), g.start.day());
-			g.finish.setDate(year, g.finish.month(), g.finish.day());
-			found = date.operator >=(g.start) && date.operator <=(g.finish);
-		}
+		found = true;
 	}
-	else
-	{
-		g.start.setDate(year, g.start.month(), g.start.day());
-		g.finish.setDate(year, g.finish.month(), g.finish.day());
-		found = date.operator >=(g.start) && date.operator <=(g.finish);
-	}
-
-	if (found)
-	{
-		g.year = g.start.year();
-		g.peak.setDate(peakOnStart ? g.start.year() : g.finish.year(),
-			       g.peak.month(),
-			       g.peak.day());
-		return g;
-	}
-
-	return Activity();
+	return g;
 }
 
-MeteorShower::Activity MeteorShower::hasConfirmedShower(QDate date, bool& found) const
+MeteorShower::Activity MeteorShower::hasConfirmedShower(double currentSolLong, bool& found) const
 {
 	const int activitiesSize = m_activities.size();
+	StelCore* core = StelApp::getInstance().getCore();
+	const double currentJD = core->getJD();
+	int Year, Month, Day;
+	StelUtils::getDateFromJulianDay(currentJD, &Year, &Month, &Day);
+
 	for (int i = 1; i < activitiesSize; ++i)
 	{
 		const Activity& a = m_activities.at(i);
-		if (date.operator >=(a.start) && date.operator <=(a.finish))
+		double finishLong = a.finish;
+		if (a.start > finishLong) finishLong += 360.;
+		if (currentSolLong>=(a.start) && currentSolLong<=(finishLong))
 		{
-			found = true;
-			return a;
+			int beginMonth, endMonth, beginYear, endYear;
+			double JD = MeteorShower::JDfromSolarLongitude(a.start, Year);
+			StelUtils::getDateFromJulianDay(JD, &beginYear, &beginMonth, &Day);
+			JD = MeteorShower::JDfromSolarLongitude(a.finish, a.year);
+			StelUtils::getDateFromJulianDay(JD, &endYear, &endMonth, &Day);
+			if (endMonth < beginMonth) // For showers that start in December and end in January/February
+			{
+				if ((Year==(a.year-1)) && (Month>endMonth))
+				{
+					found = true;
+					return a;
+				}
+				if ((Year==a.year) && ((Month<endMonth) || (Month==endMonth)))
+				{
+					found = true;
+					return a;
+				}
+			}
+			else
+			{
+				if (Year==a.year)
+				{
+					found = true;
+					return a;
+				}
+			}
 		}
 	}
 	return Activity();
 }
 
-int MeteorShower::calculateZHR(const double& currentJD)
+int MeteorShower::calculateZHR(StelCore *core)
 {
-	double startJD = m_activity.start.toJulianDay();
-	double finishJD = m_activity.finish.toJulianDay();
-	double peakJD = m_activity.peak.toJulianDay();
+	static SolarSystem *ssystem=GETSTELMODULE(SolarSystem);
+	double ra_equ, dec_equ, currentlambda, beta;
+	StelUtils::rectToSphe(&ra_equ,&dec_equ, ssystem->getSun()->getJ2000EquatorialPos(core));
+	StelUtils::equToEcl(ra_equ, dec_equ, eclJ2000, &currentlambda, &beta);
+	currentlambda = StelUtils::fmodpos(currentlambda, 2.*M_PI);
 
-	float sd; //standard deviation
-	if (currentJD >= startJD && currentJD < peakJD) //left side of gaussian
+	// current geocentric ZHR
+	// B is the slope coefficient related to the full width at half maximum by FWHM = 2 log2/B
+	// Jenniskens P. (1994), "Meteor stream activity I. The annual streams", Astron. Astrophys., 287, 990-1013.
+
+	double diffLong = (currentlambda / M_PI_180) - m_activity.peak;
+	double b = 0.19; // mean slope for some showers that we don't have this value
+
+	if (m_activity.disttype == 0) // Gaussian distribution
 	{
-		sd = (peakJD - startJD) / 2.f;
+		if (diffLong<0.)
+			b = m_activity.b1; // slope before peak
+		else
+			b = m_activity.b2; // slope after peak
 	}
 	else
 	{
-		sd = (finishJD - peakJD) / 2.f;
+		b = m_activity.b1; // slope for Lorentz distribution
 	}
 
-	float maxZHR = m_activity.zhr == -1 ? m_activity.variable.at(1) : m_activity.zhr;
-	float minZHR = m_activity.zhr == -1 ? m_activity.variable.at(0) : 0;
-
-	float gaussian = maxZHR * qExp( - qPow(currentJD - peakJD, 2) / (2 * sd * sd) ) + minZHR;
-
-	return qRound(gaussian);
-}
-
-QString MeteorShower::getSolarLongitude(QDate date)
-{
-	//The number of days (positive or negative) since Greenwich noon,
-	//Terrestrial Time, on 1 January 2000 (J2000.0)
-	double n = date.toJulianDay() - 2451545.0;
-
-	//The mean longitude of the Sun, corrected for the aberration of light
-	float l = 280.460 + 0.9856474 * n;
-
-	// put it in the range 0 to 360 degrees
-	l /= 360.f;
-	l = (l - (int) l) * 360.f - 1.f;
-
-	return QString::number(l, 'f', 2);
+	float currentZHR = 0.;
+	if (m_activity.zhr > 0)
+	{
+		if (m_activity.disttype == 0)
+		{
+			// Gaussian ZHR-profile for normal meteor showers
+			currentZHR = m_activity.zhr * pow(10.,-(b * abs(diffLong)));
+		}
+		else
+		{
+			// Lorentz ZHR-profile (better for meteor outbursts with very high ZHR)
+			currentZHR = m_activity.zhr*(b*b/4.) / ((diffLong*diffLong)+(b*b/4.));
+		}
+	}
+	else
+	{
+		currentZHR = m_activity.variable.at(0) * pow(10.,-(b * abs(diffLong)));
+	}
+	return qRound(currentZHR);
 }
 
 QString MeteorShower::getDesignation() const
 {
 	if (m_showerID.toInt()) // if showerID is a number
-	{
-		return "";
-	}
+		return QString();
 	return m_showerID;
-}
-
-Vec3f MeteorShower::getInfoColor(void) const
-{
-	return StelApp::getInstance().getVisionModeNight() ? Vec3f(0.6, 0.0, 0.0) : Vec3f(1.0, 1.0, 1.0);
 }
 
 QString MeteorShower::getInfoString(const StelCore* core, const InfoStringGroup& flags) const
 {
-	if (!enabled())
-	{
-		GETSTELMODULE(StelObjectMgr)->unSelect();
-		return "";
-	}
-
-	QString str;
+	QString str, designation = getDesignation();
 	QTextStream oss(&str);
-	bool withDecimalDegree = StelApp::getInstance().getFlagShowDecimalDegrees();
+	bool withDecimalDegree = StelApp::getInstance().getFlagUseDecDegreesCoords();
 
-	QString mstdata;
-	if (m_status == ACTIVE_GENERIC)
-	{
-		mstdata = q_("generic data");
-	}
-	else if (m_status == ACTIVE_CONFIRMED)
-	{
-		mstdata = q_("confirmed data");
-	}
-	else if (m_status == INACTIVE)
-	{
-		mstdata = q_("inactive");
-	}
+	const QMap<MeteorShower::Status, QString>mstMap={
+		{ ACTIVE_GENERIC, q_("generic data")},
+		{ ACTIVE_CONFIRMED, q_("confirmed data")},
+		{ INACTIVE, q_("inactive")}};
+	QString mstdata = mstMap.value(m_status, "");
 
 	if (flags&Name)
 	{
 		oss << "<h2>" << getNameI18n();
-		if (!m_showerID.toInt())
-		{
-			oss << " (" << m_showerID  <<")</h2>";
-		}
-		else
-		{
-			oss << "</h2>";
-		}
+		if (!designation.isEmpty())
+			oss << " (" << designation  <<")";
+		oss << "</h2>";
 	}
 
-	if (flags&Extra)
-	{
-		oss << q_("Type: <b>%1</b> (%2)").arg(q_("meteor shower"), mstdata) << "<br />";
-	}
+	if (flags&ObjectType)
+		oss << QString("%1: <b>%2</b> (%3)").arg(q_("Type"), getObjectTypeI18n(), mstdata) << "<br />";
+	
 
 	// Ra/Dec etc.
-	oss << getPositionInfoString(core, flags);
+	oss << getCommonInfoString(core, flags);
 
 	if (flags&Extra)
 	{
-		QString sDriftRA = StelUtils::radToHmsStr(m_driftAlpha);
-		QString sDriftDE = StelUtils::radToDmsStr(m_driftDelta);
+		QString sDriftRA;
+		if (m_driftAlpha >= 0.)
+			sDriftRA = StelUtils::radToHmsStr(static_cast<double>(m_driftAlpha));
+		else
+			sDriftRA = '-'+StelUtils::radToHmsStr(static_cast<double>(abs(m_driftAlpha)));
+		QString sDriftDE = StelUtils::radToDmsStr(static_cast<double>(m_driftDelta));
 		if (withDecimalDegree)
 		{
-			sDriftRA = StelUtils::radToDecDegStr(m_driftAlpha,4,false,true);
-			sDriftDE = StelUtils::radToDecDegStr(m_driftDelta,4,false,true);
+			sDriftRA = StelUtils::radToDecDegStr(static_cast<double>(m_driftAlpha),4,false,true);
+			sDriftDE = StelUtils::radToDecDegStr(static_cast<double>(m_driftDelta),4,false,true);
 		}
-
-		oss << QString("%1: %2/%3")
-			.arg(q_("Radiant drift (per day)"))
-			.arg(sDriftRA)
-			.arg(sDriftDE);
-		oss << "<br />";
+		if (m_showerID != "ANT")
+		{
+			oss << QString("%1: %2").arg(q_("IAU shower number"), m_IAUNumber) << "<br />";
+			oss << QString("%1: %2/%3").arg(q_("Radiant drift (per solar longitude)"), sDriftRA, sDriftDE) << "<br />";
+		}
 
 		if (m_speed > 0)
 		{
-			oss << q_("Geocentric meteoric velocity: %1 km/s").arg(m_speed) << "<br />";
+			oss << QString("%1: %2 %3")
+			       .arg(q_("Geocentric meteoric velocity"))
+			       .arg(m_speed)
+			       // TRANSLATORS: Unit of measure for speed - kilometers per second
+			       .arg(qc_("km/s", "speed"));
+			oss << "<br />";
 		}
 
 		if (m_pidx > 0)
-		{
-			oss << q_("The population index: %1").arg(m_pidx) << "<br />";
-		}
+			oss << QString("%1: %2").arg(q_("The population index")).arg(m_pidx) << "<br />";
 
 		if (!m_parentObj.isEmpty())
-		{
-			oss << q_("Parent body: %1").arg(q_(m_parentObj)) << "<br />";
-		}
+			oss << QString("%1: %2").arg(q_("Parent body"), q_(m_parentObj)) << "<br />";
 
-		// activity info
-		if (m_status != INACTIVE)
+		QString actStr = q_("Activity");
+		static SolarSystem *ssystem=GETSTELMODULE(SolarSystem);
+		double ra_equ, dec_equ, currentLambda, beta, az, alt;
+		const double currentJD = core->getJD(); // save current JD
+		
+		if (m_showerID != "ANT")
 		{
-			if(m_activity.start.month() == m_activity.finish.month())
+			const double utcShift = core->getUTCOffset(core->getJD()) / 24.;
+			int Year, startMonth, startDay, finishMonth, finishDay;
+			double activityJD, peakJD;
+
+			StelUtils::getDateFromJulianDay(currentJD+utcShift, &Year, &startMonth, &startDay);
+			// peak JD from solar longitude
+			peakJD = MeteorShower::JDfromSolarLongitude(m_activity.peak, Year);
+			StelUtils::getDateFromJulianDay(peakJD+utcShift, &Year, &startMonth, &startDay);
+
+			// Find approximate period of activity from ranges of solar longitude
+			// WB: IAU MDC have noticeable differences when compared with IMO, but peak dates are around the same
+			// We will use data from IMO calendars by converting date to solar longtitude
+			// This will allow them to be usable with more realistic activity period in the ancient and far future years
+			// Example : Activity duration of Perseids in recent years ~ July 17 - August 24
+			// They can converted to solar longitude 114-151.
+
+			// Start JD
+			activityJD = MeteorShower::JDfromSolarLongitude(m_activity.start, Year);
+			StelUtils::getDateFromJulianDay(activityJD+utcShift, &Year, &startMonth, &startDay);
+			// Finish JD
+			activityJD = MeteorShower::JDfromSolarLongitude(m_activity.finish, Year);
+			StelUtils::getDateFromJulianDay(activityJD+utcShift, &Year, &finishMonth, &finishDay);
+
+			if(startMonth == finishMonth)
 			{
 				oss << QString("%1: %2 - %3 %4")
-				       .arg(q_("Activity"))
-				       .arg(m_activity.start.day())
-				       .arg(m_activity.finish.day())
-				       .arg(m_activity.start.toString("MMMM"));
+				       .arg(actStr)
+				       .arg(startDay)
+				       .arg(finishDay)
+				       .arg(StelLocaleMgr::longGenitiveMonthName(startMonth));
 			}
 			else
 			{
-				oss << QString("%1: %2 - %3")
-				       .arg(q_("Activity"))
-				       .arg(m_activity.start.toString("d MMMM"))
-				       .arg(m_activity.finish.toString("d MMMM"));
+				oss << QString("%1: %2 %3 - %4 %5")
+				       .arg(actStr)
+				       .arg(startDay)
+				       .arg(StelLocaleMgr::longGenitiveMonthName(startMonth))
+				       .arg(finishDay)
+				       .arg(StelLocaleMgr::longGenitiveMonthName(finishMonth));
 			}
+			oss << QString(" (%1 %2&deg; - %3&deg;)")
+			       .arg(q_("Solar longitude "))
+			       .arg(m_activity.start)
+			       .arg(m_activity.finish);
 			oss << "<br />";
-			oss << q_("Maximum: %1").arg(m_activity.peak.toString("d MMMM"));
 
+			// Peak date/time for current year
+			int peakMonth, peakDay;
+			StelUtils::getDateFromJulianDay(peakJD+utcShift, &Year, &peakMonth, &peakDay);
+			oss << QString("%1: %2 %3").arg(qc_("Maximum","meteor shower activity")).arg(peakDay)
+			       .arg(StelLocaleMgr::longGenitiveMonthName(peakMonth));
+			
+			// Time of predicted peak
+			// Meteor shower can not be predicted to this precision
+			// but IMO provides this information in their annual calendars,
+			// Stellarium should be able to do it too.
+			// It helps users to identify the best night for observation which varies from year to year.
+			// However, we use approximate formula to calculate JD from solar longitude (to avoid heavy calculations).
+			// It's accurate to within a few minutes for present day but inaccurate in thousands of years from now (many hours of error).
+			// So, it may be better to not show the time for now.
+			//float peakHour = StelUtils::getHoursFromJulianDay(peakJD+utcShift);
+			//oss << QString(" (%1) ").arg(StelUtils::hoursToHmsStr(peakHour, true));
+
+			// Solar longitude at peak, a precise measure of the Earth's position on its orbit which is not dependent on the vagaries of the calendar.
+			// This is the correct way and more realistic than earlier implementation.
 			oss << QString(" (%1 %2&deg;)")
-			       .arg(q_("Solar longitude"))
-			       .arg(getSolarLongitude(m_activity.peak));
+			       .arg(q_("Solar longitude "))
+			       .arg(m_activity.peak);
+			oss << QString("<br />");
+		}
+		StelUtils::rectToSphe(&ra_equ,&dec_equ, ssystem->getSun()->getJ2000EquatorialPos(core));
+		StelUtils::equToEcl(ra_equ, dec_equ, eclJ2000, &currentLambda, &beta);
+		currentLambda = StelUtils::fmodpos(currentLambda, 2.*M_PI);
+		
+		// current geocentric ZHR
+		// B is the slope coefficient related to the full width at half maximum by FWHM = 2 log2/B
+		// Jenniskens P. (1994), "Meteor stream activity I. The annual streams", Astron. Astrophys., 287, 990-1013.
+
+		double diffLong = (currentLambda / M_PI_180) - m_activity.peak;
+		double b;
+		if (m_activity.disttype == 0) // Gaussian distribution
+		{
+			if (diffLong<0.)
+				b = m_activity.b1; // slope before peak
+			else
+				b = m_activity.b2; // slope after peak
+		}
+		else
+		{
+			b = m_activity.b1; // slope for Lorentz distribution
+		}
+
+		// Altitude of radiant
+		StelUtils::rectToSphe(&az,&alt,getAltAzPosGeometric(core));
+		// Naked-eye Limiting Magnitude
+		float nelm = StelCore::luminanceToNELM(core->getSkyDrawer()->getLightPollutionLuminance());
+		// float mlimit = core->getSkyDrawer()->getLimitMagnitude();
+		if (nelm>6.5) nelm = 6.5;
+		// Limiting magnitude could be higher than 6.5 but we can't see very faint meteors
+		// and we should set the limit to prevent unrealistic super-high meteor rate.
+		// Hourly rate that goes higher than ZHRmax may also confuse users if we allow it.
+		// Sunlight and moonlight are not taken into account. We should include them in the future version.
+		
+		if (m_activity.zhr > 0)
+		{
+			oss << QString("ZHR<sub>max</sub>: %1").arg(m_activity.zhr) << "<br />";
+			if (m_status != INACTIVE)
+			{
+				int currentZHR=0, localHR=0;
+				if (m_activity.disttype == 0)
+				{
+					// Gaussian ZHR-profile for normal meteor showers
+					currentZHR = qRound(m_activity.zhr * pow(10.,-(b * abs(diffLong))));
+				}
+				else
+				{
+					// Lorentz ZHR-profile (better for meteor outbursts with very high ZHR)
+					currentZHR = qRound(m_activity.zhr*(b*b/4.) / ((diffLong*diffLong)+(b*b/4.)));
+				} 
+				if (m_showerID == "ANT") currentZHR = 4;
+
+				// Local hourly rate - radiant altitude and limiting magnitude are taken into account
+				// Jenniskens P. (1994), "Meteor stream activity I. The annual streams", Astron. Astrophys., 287, 990-1013.
+				localHR = qRound(currentZHR*sin(alt) / pow(m_pidx,6.5-nelm));
+				if (localHR<0) localHR = 0;
+				oss << QString("%1: %2<br />")
+						.arg(q_("Current ZHR"))
+						.arg(currentZHR);
+				oss << QString("%1: %2 (%3: %4)<br />")
+						.arg(q_("Local Hourly Rate"))
+						.arg(localHR)
+						.arg(q_("Limiting magnitude"))
+						.arg(nelm);
+			}
+		}
+		else
+		{
+			oss << QString("ZHR<sub>max</sub>: %1").arg(q_("variable"));
+			if(m_activity.variable.size() == 2)
+				oss << QString("; %1-%2").arg(m_activity.variable.at(0)).arg(m_activity.variable.at(1));
 			oss << "<br />";
 
-			if(m_activity.zhr > 0)
+			if (m_status != INACTIVE)
 			{
-				oss << QString("ZHR<sub>max</sub>: %1").arg(m_activity.zhr) << "<br />";
-			}
-			else
-			{
-				oss << QString("ZHR<sub>max</sub>: %1").arg(q_("variable"));
-				if(m_activity.variable.size() == 2)
+				int minvarZHR = qRound(m_activity.variable.at(0) * pow(10.,-(b * abs(diffLong))));
+				int maxvarZHR = qRound(m_activity.variable.at(1) * pow(10.,-(b * abs(diffLong))));
+				if (maxvarZHR > 0)
 				{
-					oss << QString("; %1-%2")
-					       .arg(m_activity.variable.at(0))
-					       .arg(m_activity.variable.at(1));
+					oss << QString("%1: %2-%3<br />")
+						.arg(q_("Current ZHR"))
+						.arg(minvarZHR)
+						.arg(maxvarZHR);
+
+					int localminvarHR = qRound(minvarZHR*sin(alt) / pow(m_pidx,6.5-nelm));
+					int localmaxvarHR = qRound(maxvarZHR*sin(alt) / pow(m_pidx,6.5-nelm));
+
+					if (localmaxvarHR > 0)
+					{
+						oss << QString("%1: %2-%3 (%4: %5)<br />")
+						.arg(q_("Local Hourly Rate"))
+						.arg(localminvarHR)
+						.arg(localmaxvarHR)
+						.arg(q_("Limiting magnitude"))
+						.arg(nelm);
+					}
 				}
-				oss << "<br />";
 			}
 		}
 	}
 
+	oss << getSolarLunarInfoString(core, flags);
 	postProcessInfoString(str, flags);
-
 	return str;
 }
 
@@ -641,38 +774,20 @@ QVariantMap MeteorShower::getInfoMap(const StelCore *core) const
 
 	if (enabled())
 	{
-		QString mstdata;
-		if (m_status == ACTIVE_GENERIC)
-		{
-			mstdata = "generic-data";
-		}
-		else if (m_status == ACTIVE_CONFIRMED)
-		{
-			mstdata = "confirmed-data";
-		}
-		else if (m_status == INACTIVE)
-		{
-			mstdata = "inactive";
-		}
-		map.insert("status", mstdata);
+		const QMap<MeteorShower::Status, QString>mstMap={
+			{ ACTIVE_GENERIC, "generic-data"},
+			{ ACTIVE_CONFIRMED, "confirmed-data"},
+			{ INACTIVE, "inactive"}};
+		map.insert("status", mstMap.value(m_status, ""));
 
-		if (!m_showerID.toInt())
-		{
-			map.insert("id", m_showerID);
-		}
-		else
-		{
-			map.insert("id", "?");
-		}
-
+		QString designation = getDesignation();
+		map.insert("id", designation.isEmpty() ? "?" : designation);
 		map.insert("velocity", m_speed);
 		map.insert("population-index", m_pidx);
 		map.insert("parent", m_parentObj);
 
 		if(m_activity.zhr > 0)
-		{
 			map.insert("zhr-max", m_activity.zhr);
-		}
 		else
 		{
 			QString varStr="variable";
@@ -685,7 +800,36 @@ QVariantMap MeteorShower::getInfoMap(const StelCore *core) const
 			}
 			map.insert("zhr-max", varStr);
 		}
+
+		static const double eclJ2000=GETSTELMODULE(SolarSystem)->getEarth()->getRotObliquity(2451545.0);
+
+		PlanetP sun = GETSTELMODULE(SolarSystem)->getSun();
+		double ra_equ, dec_equ, lambda, beta;
+		StelUtils::rectToSphe(&ra_equ,&dec_equ,sun->getJ2000EquatorialPos(core));
+		StelUtils::equToEcl(ra_equ, dec_equ, eclJ2000, &lambda, &beta);
+		if (lambda<0) lambda+=2.0*M_PI;
+		map.insert("solar_long_J2000", lambda*M_180_PI);
 	}
 
 	return map;
+}
+
+// Approximate Julian day from solar longitude
+// The formula is very good for the years 1900-2100 (accurate to within a few minutes)
+// but we can use it for thousands of years outside this range because we don't need very accurate result in that years
+// However, to prevent greater than a day of errors, we will limit the calculation in search dialog between the years -1000 to 5000
+// or around +/- 3,000 years from present day.
+// Ofek, E. O. (2000), "Low-Precision Formulae for Calculating Julian Day from Solar Longitude",
+// WGN, Journal of the International Meteor Organization, vol. 28, no. 5, p. 176-178
+
+double MeteorShower::JDfromSolarLongitude(double solarLong, int year)
+{
+	double approxJD;
+	StelUtils::getJDFromDate(&approxJD, year, 1, 1, 0, 0, 1);
+	double diffJD = approxJD-2451545.0;
+	solarLong = solarLong * M_PI_180;
+	double dt = 1.94330*sin(solarLong - 1.798135) + 0.01305272*sin(2.*solarLong + 2.634232) + 78.195268 + 58.13165*solarLong - 0.0000089408*diffJD;
+	double jd = 2451182.24736 + 365.25963575*(year-2000) + dt;
+	if (jd<approxJD) jd += 365.25963575;
+	return jd;
 }

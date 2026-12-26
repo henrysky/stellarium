@@ -16,28 +16,28 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef HELLOSTELMODULE_HPP_
-#define HELLOSTELMODULE_HPP_
+#ifndef HELLOSTELMODULE_HPP
+#define HELLOSTELMODULE_HPP
 
 #include "StelModule.hpp"
-#include <QFont>
 
 //! This is an example of a plug-in which can be dynamically loaded into stellarium
 class HelloStelModule : public StelModule
 {
 public:
 	HelloStelModule();
-	virtual ~HelloStelModule();
+	~HelloStelModule() override;
 
 	///////////////////////////////////////////////////////////////////////////
 	// Methods defined in the StelModule class
-	virtual void init();
-	virtual void update(double) {;}
-	virtual void draw(StelCore* core);
-	virtual double getCallOrder(StelModuleActionName actionName) const;
+	void init() override;
+	// Activate only if update() does something.
+	//void update(double deltaTime) override {}
+	void draw(StelCore* core) override;
+	double getCallOrder(StelModuleActionName actionName) const override;
 private:
-	// Font used for displaying our text
-	QFont font;
+	// Fontsize used for displaying our text
+	int fontSize;
 };
 
 
@@ -51,9 +51,9 @@ class HelloStelModuleStelPluginInterface : public QObject, public StelPluginInte
 	Q_PLUGIN_METADATA(IID StelPluginInterface_iid)
 	Q_INTERFACES(StelPluginInterface)
 public:
-	virtual StelModule* getStelModule() const;
-	virtual StelPluginInfo getPluginInfo() const;
-	virtual QObjectList getExtensionList() const { return QObjectList(); }
+	StelModule* getStelModule() const override;
+	StelPluginInfo getPluginInfo() const override;
+	QObjectList getExtensionList() const override { return QObjectList(); }
 };
 
-#endif /*HELLOSTELMODULE_HPP_*/
+#endif /* HELLOSTELMODULE_HPP */

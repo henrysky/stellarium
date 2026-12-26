@@ -17,9 +17,10 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef METEORSHOWERS_HPP_
-#define METEORSHOWERS_HPP_
+#ifndef METEORSHOWERS_HPP
+#define METEORSHOWERS_HPP
 
+#include "StelObjectModule.hpp"
 #include "MeteorShower.hpp"
 #include "MeteorShowersMgr.hpp"
 
@@ -36,28 +37,31 @@ class MeteorShowers : public StelObjectModule
 	Q_OBJECT
 public:
 	//! @struct SearchResult
-	typedef struct
+	struct SearchResult
 	{
+		QString code;
 		QString name;
-		QString zhr;
 		QString type;
-		QDate peak;
-	} SearchResult;
+		double peak;
+		int peakyear;
+		int zhrMax;
+		int zhrMin;
+	};
 
 	//! Constructor
 	MeteorShowers(MeteorShowersMgr *mgr);
 
-	virtual void init(void) {}
+	void init(void) override {}
 
 	//! Destructor
-	virtual ~MeteorShowers();
+	~MeteorShowers() override;
 
 	//! Update
 	//! @param deltaTime the time increment in seconds since the last call.
-	virtual void update(double deltaTime);
+	void update(double deltaTime) override;
 
 	//! Draw
-	virtual void draw(StelCore* core);
+	void draw(StelCore* core) override;
 
 	//! Loads all meteor showers contained in a QVariantMap.
 	//! @param map
@@ -67,19 +71,19 @@ public:
 	//! @param dateFrom
 	//! @param dateTo
 	//! @return list
-	QList<SearchResult> searchEvents(QDate dateFrom, QDate dateTo) const;
+	QList<SearchResult> searchEvents(int year) const;
 
 	//
 	// Methods defined in StelObjectModule class
 	//
-	virtual QList<StelObjectP> searchAround(const Vec3d& v, double limitFov, const StelCore* core) const;
-	virtual StelObjectP searchByNameI18n(const QString& nameI18n) const;
-	virtual StelObjectP searchByName(const QString& name) const;
-	virtual StelObjectP searchByID(const QString &id) const;
-	virtual QStringList listMatchingObjects(const QString& objPrefix, int maxNbItem=5, bool useStartOfWords=false, bool inEnglish=true) const;
-	virtual QStringList listAllObjects(bool inEnglish) const;
-	virtual QString getName() const { return "Meteor Showers"; }
-	virtual QString getStelObjectType() const { return MeteorShower::METEORSHOWER_TYPE; }
+	QList<StelObjectP> searchAround(const Vec3d& v, double limitFov, const StelCore* core) const override;
+	StelObjectP searchByNameI18n(const QString& nameI18n) const override;
+	StelObjectP searchByName(const QString& name) const override;
+	StelObjectP searchByID(const QString &id) const override;
+
+	QVector<QPair<QString,StelObjectP>> listAllObjects(bool inEnglish) const override;
+	QString getName() const  override{ return "Meteor Showers"; }
+	QString getStelObjectType() const override { return MeteorShower::METEORSHOWER_TYPE; }
 
 private:
 	MeteorShowersMgr* m_mgr;
@@ -89,4 +93,4 @@ private:
 	void drawPointer(StelCore* core);
 };
 
-#endif /*METEORSHOWERS_HPP_*/
+#endif /*METEORSHOWERS_HPP*/

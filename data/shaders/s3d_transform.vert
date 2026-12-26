@@ -15,7 +15,7 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
  
  
@@ -28,10 +28,10 @@ This is a shader for MVP transformation only. Used to fill depth maps.
 //matrices
 uniform mat4 u_mMVP;
 
-attribute vec4 a_vertex;
+ATTRIBUTE vec4 a_vertex;
 #if ALPHATEST
-attribute vec2 a_texcoord;
-varying mediump vec2 v_texcoord;
+ATTRIBUTE vec2 a_texcoord;
+VARYING mediump vec2 v_texcoord;
 #endif
 
 void main(void)

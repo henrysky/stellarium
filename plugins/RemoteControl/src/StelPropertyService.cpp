@@ -20,31 +20,27 @@
 #include "StelPropertyService.hpp"
 
 #include "StelApp.hpp"
-#include "StelCore.hpp"
-#include "StelModuleMgr.hpp"
-#include "StelLocationMgr.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
 StelPropertyService::StelPropertyService(QObject *parent)
-	: AbstractAPIService(parent)
+	: AbstractAPIService(parent),
+	  propMgr(StelApp::getInstance().getStelPropertyManager())
 {
-	propMgr = StelApp::getInstance().getStelPropertyManager();
 }
 
 void StelPropertyService::get(const QByteArray& operation, const APIParameters &parameters, APIServiceResponse &response)
 {
-	Q_UNUSED(parameters);
+	Q_UNUSED(parameters)
 
 	if(operation=="list")
 	{
 		QJsonObject rootObj;
 
-		const StelPropertyMgr::StelPropertyMap& map = propMgr->getPropertyMap();
-		for(StelPropertyMgr::StelPropertyMap::const_iterator it = map.constBegin();
-		    it!=map.constEnd();++it)
+		const auto& map = propMgr->getPropertyMap();
+		for (auto it = map.constBegin(); it != map.constEnd(); ++it)
 		{
 			QJsonObject item;
 			const StelProperty* prop = *it;
@@ -72,7 +68,7 @@ void StelPropertyService::get(const QByteArray& operation, const APIParameters &
 
 void StelPropertyService::post(const QByteArray &operation, const APIParameters &parameters, const QByteArray &data, APIServiceResponse &response)
 {
-	Q_UNUSED(data);
+	Q_UNUSED(data)
 
 	if(operation=="set")
 	{

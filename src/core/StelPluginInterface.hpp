@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELPLUGININTERFACE_HPP_
-#define _STELPLUGININTERFACE_HPP_
+#ifndef STELPLUGININTERFACE_HPP
+#define STELPLUGININTERFACE_HPP
 
 #include <QtPlugin>
 #include <QImage>
@@ -27,7 +27,7 @@
 //! Contains information about a Stellarium plugin.
 struct StelPluginInfo
 {
-	StelPluginInfo() : startByDefault(false) {;}
+	StelPluginInfo() : startByDefault(false) { }
 	//! The plugin ID. It MUST match the lib file name (case sensitive), e.g. "HelloStelModule".
 	QString id;
 	//! The displayed name, e.g. "Artificial Satellites".
@@ -35,11 +35,15 @@ struct StelPluginInfo
 	//! The comma separated list of authors, e.g. "Fabien Chereau, Matthew Gates".
 	QString authors;
 	//! The contact email or URL.
-	QString	contact;
+	QString contact;
 	//! The HTML description of the plugin.
-	QString description;	
+	QString description;		
 	//! The version of the plugin, e.g. "1.0.0"
 	QString version;
+	//! The license of the plugin, e.g. "GPLv2 or later"
+	QString license;
+	//! Acknowledgements for project sponsors. (optional)
+	QString acknowledgements;
 	//! Logo or preview image to display in the information dialog or an invalid image if not applicable.
 	//! The image size should be x by x pixels.
 	QImage image;
@@ -62,17 +66,17 @@ public:
 	//! Get information about the plugin.
 	virtual StelPluginInfo getPluginInfo() const = 0;
 
-	//! A mechanism to provide abitrary QObjects to the StelModuleMgr.
+	//! A mechanism to provide arbitrary QObjects to the StelModuleMgr.
 	//! Introduced to provide some limited form of inter-plugin communication.
 	//! If you do not need this, return an empty list.
 	//!
 	//! The StelModuleMgr remembers all loaded extensions and provides
 	//! methods to access them. You should use qobject_cast to try to
 	//! cast each object to a specific interface in which you are interested in.
-	virtual QObjectList getExtensionList() const = 0;
+	virtual QObjectList getExtensionList() const { return QObjectList(); };
 };
 
 #define StelPluginInterface_iid "org.stellarium.StelPluginInterface/2.0"
 Q_DECLARE_INTERFACE(StelPluginInterface, StelPluginInterface_iid)
 
-#endif // _STELPLUGININTERFACE_HPP_
+#endif // STELPLUGININTERFACE_HPP

@@ -38,8 +38,8 @@ Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 #include <cmath>
 #include <cstdlib>
 
-static const float icosahedron_G = 0.5*(1.0+std::sqrt(5.0));
-static const float icosahedron_b = 1.0/std::sqrt(1.0+icosahedron_G*icosahedron_G);
+static const float icosahedron_G = 0.5f*(1.0f+std::sqrt(5.0f));
+static const float icosahedron_b = 1.0f/std::sqrt(1.0f+icosahedron_G*icosahedron_G);
 static const float icosahedron_a = icosahedron_b*icosahedron_G;
 
 static const Vec3f icosahedron_corners[12] =
@@ -92,8 +92,8 @@ StelGeodesicGrid::StelGeodesicGrid(const int lev) : maxLevel(lev<0?0:lev), lastM
 {
 	if (maxLevel > 0)
 	{
-		triangles = new Triangle*[maxLevel+1];
-		int nr_of_triangles = 20;
+		triangles = new Triangle*[static_cast<size_t>(maxLevel)+1];
+		uint nr_of_triangles = 20;
 		for (int i=0;i<maxLevel;i++)
 		{
 			triangles[i] = new Triangle[nr_of_triangles];
@@ -110,7 +110,7 @@ StelGeodesicGrid::StelGeodesicGrid(const int lev) : maxLevel(lev<0?0:lev), lastM
 	}
 	else
 	{
-		triangles = 0;
+		triangles = Q_NULLPTR;
 	}
 	cacheSearchResult = new GeodesicSearchResult(*this);
 }
@@ -127,9 +127,9 @@ StelGeodesicGrid::~StelGeodesicGrid(void)
 }
 
 void StelGeodesicGrid::getTriangleCorners(int lev,int index,
-									  Vec3f &h0,
-									  Vec3f &h1,
-									  Vec3f &h2) const
+                                          Vec3f &h0,
+                                          Vec3f &h1,
+                                          Vec3f &h2) const
 {
 	if (lev <= 0)
 	{
@@ -203,11 +203,11 @@ int StelGeodesicGrid::getPartnerTriangle(int lev, int index) const
 }
 
 void StelGeodesicGrid::initTriangle(int lev,int index,
-								const Vec3f &c0,
-								const Vec3f &c1,
-								const Vec3f &c2)
+                                    const Vec3f &c0,
+                                    const Vec3f &c1,
+                                    const Vec3f &c2)
 {
-	Q_ASSERT((c0^c1)*c2 >= 0.0);
+	Q_ASSERT((c0^c1)*c2 >= 0.0f);
 	Triangle &t(triangles[lev][index]);
 	t.e0 = c1+c2;
 	t.e0.normalize();
@@ -247,23 +247,23 @@ void StelGeodesicGrid::visitTriangles(int maxVisitLevel,
 }
 
 void StelGeodesicGrid::visitTriangles(int lev,int index,
-								  const Vec3f &c0,
-								  const Vec3f &c1,
-								  const Vec3f &c2,
-                                  int maxVisitLevel,
-                                  VisitFunc *func,
-                                  void *context) const
+                                      const Vec3f &c0,
+                                      const Vec3f &c1,
+                                      const Vec3f &c2,
+                                      int maxVisitLevel,
+                                      VisitFunc *func,
+                                      void *context) const
 {
 	(*func)(lev,index,c0,c1,c2,context);
-	Triangle &t(triangles[lev][index]);
+	Triangle* t = &triangles[lev][index];
 	lev++;
 	if (lev <= maxVisitLevel)
 	{
 		index *= 4;
-		visitTriangles(lev,index+0,c0,t.e2,t.e1,maxVisitLevel,func,context);
-		visitTriangles(lev,index+1,t.e2,c1,t.e0,maxVisitLevel,func,context);
-		visitTriangles(lev,index+2,t.e1,t.e0,c2,maxVisitLevel,func,context);
-		visitTriangles(lev,index+3,t.e0,t.e1,t.e2,maxVisitLevel,func,context);
+		visitTriangles(lev,index+0,c0,t->e2,t->e1,maxVisitLevel,func,context);
+		visitTriangles(lev,index+1,t->e2,c1,t->e0,maxVisitLevel,func,context);
+		visitTriangles(lev,index+2,t->e1,t->e0,c2,maxVisitLevel,func,context);
+		visitTriangles(lev,index+3,t->e0,t->e1,t->e2,maxVisitLevel,func,context);
 	}
 }
 
@@ -276,22 +276,22 @@ int StelGeodesicGrid::getZoneNumberForPoint(const Vec3f &v,int searchLevel) cons
 		const Vec3f &c0(icosahedron_corners[corners[0]]);
 		const Vec3f &c1(icosahedron_corners[corners[1]]);
 		const Vec3f &c2(icosahedron_corners[corners[2]]);
-		if (((c0^c1)*v >= 0.0) && ((c1^c2)*v >= 0.0) && ((c2^c0)*v >= 0.0))
+		if (((c0^c1)*v >= 0.0f) && ((c1^c2)*v >= 0.0f) && ((c2^c0)*v >= 0.0f))
 		{
 			// v lies inside this icosahedron triangle
 			for (int lev=0;lev<searchLevel;lev++)
 			{
 				Triangle &t(triangles[lev][i]);
 				i <<= 2;
-				if ((t.e1^t.e2)*v <= 0.0)
+				if ((t.e1^t.e2)*v <= 0.0f)
 				{
 					// i += 0;
 				}
-				else if ((t.e2^t.e0)*v <= 0.0)
+				else if ((t.e2^t.e0)*v <= 0.0f)
 				{
 					i += 1;
 				}
-				else if ((t.e0^t.e1)*v <= 0.0)
+				else if ((t.e0^t.e1)*v <= 0.0f)
 				{
 					i += 2;
 				}
@@ -318,16 +318,16 @@ void StelGeodesicGrid::searchZones(const QVector<SphericalCap>& convex,
 	if (maxSearchLevel < 0) maxSearchLevel = 0;
 	else if (maxSearchLevel > maxLevel) maxSearchLevel = maxLevel;
 #if defined __STRICT_ANSI__ || !defined __GNUC__
-	int *halfs_used = new int[convex.size()];
+	int *halfs_used = new int[static_cast<size_t>(convex.size())];
 #else
-	int halfs_used[convex.size()];
+	int halfs_used[static_cast<size_t>(convex.size())];
 #endif
-	for (int h=0;h<(int)convex.size();h++) {halfs_used[h] = h;}
+	for (int h=0;h<static_cast<int>(convex.size());h++) {halfs_used[h] = h;}
 #if defined __STRICT_ANSI__ || !defined __GNUC__
 	bool *corner_inside[12];
-	for(int ci=0; ci < 12; ci++) corner_inside[ci]= new bool[convex.size()];
+	for(int ci=0; ci < 12; ci++) corner_inside[ci]= new bool[static_cast<size_t>(convex.size())];
 #else
-	bool corner_inside[12][convex.size()];
+	bool corner_inside[12][static_cast<size_t>(convex.size())];
 #endif
 	for (int h=0;h<convex.size();h++)
 	{
@@ -353,19 +353,19 @@ void StelGeodesicGrid::searchZones(const QVector<SphericalCap>& convex,
 }
 
 void StelGeodesicGrid::searchZones(int lev,int index,
-								   const QVector<SphericalCap>&convex,
-                               const int *indexOfUsedSphericalCaps,
-                               const int halfSpacesUsed,
-                               const bool *corner0_inside,
-                               const bool *corner1_inside,
-                               const bool *corner2_inside,
-                               int **inside_list,int **border_list,
-                               const int maxSearchLevel) const
+                                   const QVector<SphericalCap>&convex,
+                                   const int *indexOfUsedSphericalCaps,
+                                   const int halfSpacesUsed,
+                                   const bool *corner0_inside,
+                                   const bool *corner1_inside,
+                                   const bool *corner2_inside,
+                                   int **inside_list,int **border_list,
+                                   const int maxSearchLevel) const
 {
 #if defined __STRICT_ANSI__ || !defined __GNUC__
-	int *halfs_used = new int[halfSpacesUsed];
+	int *halfs_used = new int[static_cast<size_t>(halfSpacesUsed)];
 #else
-	int halfs_used[halfSpacesUsed];
+	int halfs_used[static_cast<size_t>(halfSpacesUsed)];
 #endif
 	int halfs_used_count = 0;
 	for (int h=0;h<halfSpacesUsed;h++)
@@ -404,13 +404,13 @@ void StelGeodesicGrid::searchZones(int lev,int index,
 			inside_list++;
 			border_list++;
 #if defined __STRICT_ANSI__ || !defined __GNUC__
-			bool *edge0_inside = new bool[convex.size()];
-			bool *edge1_inside = new bool[convex.size()];
-			bool *edge2_inside = new bool[convex.size()];
+			bool *edge0_inside = new bool[static_cast<size_t>(convex.size())];
+			bool *edge1_inside = new bool[static_cast<size_t>(convex.size())];
+			bool *edge2_inside = new bool[static_cast<size_t>(convex.size())];
 #else
-			bool edge0_inside[convex.size()];
-			bool edge1_inside[convex.size()];
-			bool edge2_inside[convex.size()];
+			bool edge0_inside[static_cast<size_t>(convex.size())];
+			bool edge1_inside[static_cast<size_t>(convex.size())];
+			bool edge2_inside[static_cast<size_t>(convex.size())];
 #endif
 			for (int h=0;h<halfs_used_count;h++)
 			{
@@ -470,13 +470,13 @@ const GeodesicSearchResult* StelGeodesicGrid::search(const QVector<SphericalCap>
 
 GeodesicSearchResult::GeodesicSearchResult(const StelGeodesicGrid &grid)
 		:grid(grid),
-		zones(new int*[grid.getMaxLevel()+1]),
-		inside(new int*[grid.getMaxLevel()+1]),
-		border(new int*[grid.getMaxLevel()+1])
+		zones( new int*[static_cast<size_t>(grid.getMaxLevel())+1]),
+		inside(new int*[static_cast<size_t>(grid.getMaxLevel())+1]),
+		border(new int*[static_cast<size_t>(grid.getMaxLevel())+1])
 {
 	for (int i=0;i<=grid.getMaxLevel();i++)
 	{
-		zones[i] = new int[StelGeodesicGrid::nrOfZones(i)];
+		zones[i] = new int[static_cast<size_t>(StelGeodesicGrid::nrOfZones(i))];
 	}
 }
 
@@ -489,6 +489,16 @@ GeodesicSearchResult::~GeodesicSearchResult(void)
 	delete[] border;
 	delete[] inside;
 	delete[] zones;
+}
+
+void GeodesicSearchResult::print() const
+{
+	qDebug() << "GeodesicSearchResult: Grid max level:" << grid.getMaxLevel() << "Grid nr of zones:" << grid.getNrOfZones() <<
+		    "zones have " << grid.getMaxLevel()+1 << "entries";
+	for (int i=0;i<=grid.getMaxLevel();i++)
+	{
+		qDebug() << "     Zone " << i << ": " << static_cast<size_t>(StelGeodesicGrid::nrOfZones(i)) << "entries";
+	}
 }
 
 void GeodesicSearchResult::search(const QVector<SphericalCap>& convex, int maxSearchLevel)

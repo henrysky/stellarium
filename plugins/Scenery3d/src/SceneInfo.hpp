@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _SCENEINFO_HPP_
-#define _SCENEINFO_HPP_
+#ifndef SCENEINFO_HPP
+#define SCENEINFO_HPP
 
 #include "StelLocation.hpp"
 #include "VecMath.hpp"
@@ -37,8 +37,9 @@ class QSettings;
 struct SceneInfo
 {
 	SceneInfo() : isValid(false),id(),fullPath(),name(),author(),description(),copyright(),landscapeName(),modelScenery(),modelGround(),vertexOrder(),vertexOrderEnum(StelOBJ::XYZ),
-		camNearZ(0.1f),camFarZ(1000.0f),shadowFarZ(1000.0f),shadowSplitWeight(0.5f),location(),lookAt_fov(0.0f,0.0f,25.0f),eyeLevel(0.0),
-		altitudeFromModel(false),startPositionFromModel(false),groundNullHeightFromModel(false),groundNullHeight(0.0),
+		camNearZ(0.1f),camFarZ(1000.0f),shadowFarZ(1000.0f),shadowSplitWeight(0.5f),location(),lookAt_fov(0.0f,0.0f,25.0f),eyeLevel(0.0),modelWorldOffset(0.),startWorldOffset(0.),
+		relativeStartPosition(0.),altitudeFromModel(false),startPositionFromModel(false),groundNullHeightFromModel(false),
+		obj2gridMatrix(Mat4d::identity()),zRotateMatrix(Mat4d::identity()),groundNullHeight(0.0),
 		transparencyThreshold(0.0f),sceneryGenerateNormals(false),groundGenerateNormals(false)
 	{}
 	//! If this is a valid sceneInfo object loaded from file
@@ -62,7 +63,7 @@ struct SceneInfo
 	QString landscapeName;
 	//! The file name of the scenery .obj model
 	QString modelScenery;
-	//! The file name of the optional seperate ground model (used as a heightmap for walking)
+	//! The file name of the optional separate ground model (used as a heightmap for walking)
 	QString modelGround;
 	//! Optional string depicting vertex order of models (XYZ, ZXY, ...)
 	QString vertexOrder;
@@ -88,7 +89,7 @@ struct SceneInfo
 
 	//! The height at which the observer's eyes are placed. Default 1.65.
 	double eyeLevel;
-	//! The name of the grid space for displaying the world positon
+	//! The name of the grid space for displaying the world position
 	QString gridName;
 	//! Offset of the center of the model in a given grid space
 	Vec3d modelWorldOffset;

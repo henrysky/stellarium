@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef VIEWSERVICE_HPP_
-#define VIEWSERVICE_HPP_
+#ifndef VIEWSERVICE_HPP
+#define VIEWSERVICE_HPP
 
 #include "AbstractAPIService.hpp"
 
@@ -34,12 +34,12 @@ class ViewService : public AbstractAPIService
 {
 	Q_OBJECT
 public:
-	ViewService(QObject* parent = Q_NULLPTR);
+	ViewService(QObject* parent = nullptr);
 
-	virtual QLatin1String getPath() const Q_DECL_OVERRIDE { return QLatin1String("view"); }
+	QLatin1String getPath() const override { return QLatin1String("view"); }
 	//! @brief Implements the HTTP GET operations
 	//! @see \ref rcViewServiceGET
-	virtual void get(const QByteArray& operation,const APIParameters& parameters, APIServiceResponse& response) Q_DECL_OVERRIDE;
+	void get(const QByteArray& operation,const APIParameters& parameters, APIServiceResponse& response) override;
 private:
 	StelCore* core;
 	LandscapeMgr* lsMgr;

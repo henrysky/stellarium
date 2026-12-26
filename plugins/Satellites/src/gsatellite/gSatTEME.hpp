@@ -10,13 +10,13 @@
  *              Vallado, David A., Paul Crawford, Richard Hujsak, and T.S.
  *              Kelso, "Revisiting Spacetrack Report #3,"
  *              presented at the AIAA/AAS Astrodynamics Specialist
- *              Conference, Keystone, CO, 2006 August 21–24.
- *              http://celestrak.com/publications/AIAA/2006-6753/
+ *              Conference, Keystone, CO, 2006 August 21-24.
+ *              https://celestrak.org/publications/AIAA/2006-6753/
  ***************************************************************************/
 
 /***************************************************************************
  *   Copyright (C) 2006 by J.L. Canales                                    *
- *   jlcanales.gasco@gmail.com                                  *
+ *   jlcanales.gasco@gmail.com                                             *
  *                                                                         *
  *   This program is free software; you can redistribute it and/or modify  *
  *   it under the terms of the GNU General Public License as published by  *
@@ -31,30 +31,29 @@
  *   You should have received a copy of the GNU General Public License     *
  *   along with this program; if not, write to the                         *
  *   Free Software Foundation, Inc.,                                       *
- *   51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.             *
+ *   51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.           *
  ***************************************************************************/
 
-#ifndef _GSATTEME_HPP_
-#define _GSATTEME_HPP_ 1
+#ifndef GSATTEME_HPP
+#define GSATTEME_HPP
 
 #include "gTime.hpp"
-#include "gVector.hpp"
+#include "VecMath.hpp"
+#include "StelUtils.hpp"
 
 #include "sgp4unit.h"
-#include "sgp4ext.h"
-
+#include "stdsat.h"
 
 //! @class gSatTEME
 //! @brief Sat position and velocity predictions over TEME reference system.
 //! @details
 //! Class to abstract all the SGP4 complexity.
-//! It implementation wrap whit an object oriented class the revised David. A. Vallado
+//! It implementation wrap with an object oriented class the revised David. A. Vallado
 //! code for SGP4 Calculation. (Spacetrack report #6 revised AIAA-2006-6753-rev1)
 //! @ingroup satellites
 class gSatTEME
 {
 public:
-
 	// Operation: gSatTEME(const char *pstrName, char *pstrTleLine1, char *pstrTleLine2)
 	//! @brief Default class gSatTEME constructor
 	//! @param[in] 	pstrName Pointer to a null end string with the Sat. Name
@@ -86,47 +85,66 @@ public:
 
 	// Operation: getPos()
 	//! @brief Get the TEME satellite position Vector
-	//! @return gVector
-	//!   Satellite position vector meassured in Km.
+	//! @return Vec3d
+	//!   Satellite position vector measured in Km.
 	//!    x: position[0]
 	//!    y: position[1]
 	//!    z: position[2]
-	gVector getPos()
+	const Vec3d& getPos() const
 	{
 		return m_Position;
 	}
 
 	// Operation: getVel()
 	//! @brief Get the TEME satellite Velocity Vector
-	//! @return gVector Satellite Velocity Vector measured in Km/s
+	//! @return Vec3d Satellite Velocity Vector measured in Km/s
 	//!    x: Vel[0]\n
 	//!    y: Vel[1]\n
 	//!    z: Vel[2]\n
-	gVector getVel()
+	const Vec3d& getVel() const
 	{
 		return m_Vel;
 	}
-
-
-
 
 	// Operation:  getSubPoint
 	//! @brief Get the Geographic satellite subpoint Vector calculated by the method compute SubPoint
 	//! @details To implement this operation, next references has been used:
 	//!	   Orbital Coordinate Systems, Part III  By Dr. T.S. Kelso
-	//!	   http://www.celestrak.com/columns/v02n03/
-	//! @return gVector Geographical coordinates\n
+	//!	   https://celestrak.org/columns/v02n03/
+	//! @return Vec3d Geographical coordinates\n
 	//!    Latitude:  Coord[0]  measured in degrees\n
 	//!    Longitude: Coord[1]  measured in degrees\n
-	//!	   Altitude:  Coord[2]  measured in Km.\n
-	gVector getSubPoint()
+	//!    Altitude:  Coord[2]  measured in Km.\n
+	const Vec3d& getSubPoint() const
 	{
 		return m_SubPoint;
 	}
 
-	int getErrorCode()
+	int getErrorCode() const
 	{
 		return satrec.error;
+	}
+
+	double getPeriod() const
+	{
+		// Get orbital period from mean motion (rad/min)
+		double mm = satrec.no;
+		if (mm > 0.0)
+			return 2*M_PI/mm;
+
+		return 0.0;
+	}
+
+	// Get orbital inclination in degrees
+	double getInclination() const
+	{
+		return satrec.inclo*180./M_PI;
+	}
+
+	Vec2d getPerigeeApogee() const
+	{
+		double semiMajorAxis = std::cbrt((xke/satrec.no)*(xke/satrec.no));
+		return Vec2d((semiMajorAxis*(1.0 - satrec.ecco) - 1.0)*EARTH_RADIUS, (semiMajorAxis*(1.0 + satrec.ecco) - 1.0)*EARTH_RADIUS);
 	}
 
 private:
@@ -134,24 +152,23 @@ private:
 	//! @brief Compute the Geographic satellite subpoint Vector
 	//! @details To implement this operation, next references has been used:
 	//!	   Orbital Coordinate Systems, Part III  By Dr. T.S. Kelso
-	//!	   http://www.celestrak.com/columns/v02n03/
+	//!	   https://celestrak.org/columns/v02n03/
 	//! @param[in] ai_Time Epoch time for subpoint calculation. (of course, this must be
 	//!    refactorized to be computed in the setEpoch function)
-	//! @return gVector Geographical coordinates\n
+	//! @return Vec3d Geographical coordinates\n
 	//!    Latitude:  Coord[0]  measured in degrees\n
 	//!    Longitude: Coord[1]  measured in degrees\n
 	//!	   Altitude:  Coord[2]  measured in Km.\n
-	gVector computeSubPoint( gTime ai_time);
+	Vec3d computeSubPoint(gTime ai_time);
 
-
-	// sgp4 proceses variables
+	// sgp4 processes variables
 	double tumin, mu, radiusearthkm, xke, j2, j3, j4, j3oj2;
 	elsetrec satrec;
 
 	std::string  m_SatName;
-	gVector 	 m_Position;
-	gVector 	 m_Vel;
-	gVector		 m_SubPoint;
+	Vec3d m_Position;
+	Vec3d m_Vel;
+	Vec3d m_SubPoint;
 };
 
-#endif // _GSATTEME_HPP_
+#endif // GSATTEME_HPP

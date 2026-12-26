@@ -23,11 +23,9 @@
 
 #include "StelApp.hpp"
 #include "StelGui.hpp"
-#include "StelFileMgr.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelMainView.hpp"
 #include "StelTranslator.hpp"
-#include "StelActionMgr.hpp"
 
 #include <QAbstractItemModel>
 #include <QDataWidgetMapper>
@@ -36,13 +34,15 @@
 #include <QModelIndex>
 #include <QSettings>
 #include <QStandardItemModel>
+#include <QMessageBox>
 #include <limits>
+#include <QRegularExpression>
 
 OcularDialog::OcularDialog(Oculars* pluginPtr,
 			   QList<CCD *>* ccds,
 			   QList<Ocular *>* oculars,
 			   QList<Telescope *>* telescopes,
-			   QList<Lens *> *lense)
+			   QList<Lens *> *lenses)
 	: StelDialog("Oculars")
 	, plugin(pluginPtr)
 	, ccdMapper(Q_NULLPTR)
@@ -54,82 +54,90 @@ OcularDialog::OcularDialog(Oculars* pluginPtr,
 	this->ccds = ccds;
 	ccdTableModel = new PropertyBasedTableModel(this);
 	CCD* ccdModel = CCD::ccdModel();
-	ccdTableModel->init(reinterpret_cast<QList<QObject *>* >(ccds),
-			    ccdModel,
-			    ccdModel->propertyMap());
+	ccdTableModel->init(reinterpret_cast<QList<QObject *>* >(ccds), ccdModel, ccdModel->propertyMap());
 	this->oculars = oculars;
 	ocularTableModel = new PropertyBasedTableModel(this);
 	Ocular* ocularModel = Ocular::ocularModel();
-	ocularTableModel->init(reinterpret_cast<QList<QObject *>* >(oculars),
-			       ocularModel,
-			       ocularModel->propertyMap());
+	ocularTableModel->init(reinterpret_cast<QList<QObject *>* >(oculars), ocularModel, ocularModel->propertyMap());
 	this->telescopes = telescopes;
 	telescopeTableModel = new PropertyBasedTableModel(this);
 	Telescope* telescopeModel = Telescope::telescopeModel();
-	telescopeTableModel->init(reinterpret_cast<QList<QObject *>* >(telescopes),
-				  telescopeModel,
-				  telescopeModel->propertyMap());
+	telescopeTableModel->init(reinterpret_cast<QList<QObject *>* >(telescopes), telescopeModel, telescopeModel->propertyMap());
 	
-	this->lense = lense;
+	this->lenses = lenses;
 	lensTableModel = new PropertyBasedTableModel(this);
 	Lens* lensModel = Lens::lensModel();
-	lensTableModel->init(reinterpret_cast<QList<QObject *>* >(lense),
+	lensTableModel->init(reinterpret_cast<QList<QObject *>* >(lenses),
 			     lensModel,
 			     lensModel->propertyMap());
 
-	QRegExp nameExp("^\\S.*");
-	validatorName = new QRegExpValidator(nameExp, this);
+	static const QRegularExpression nameExp("^\\S.*");
+	validatorName = new QRegularExpressionValidator(nameExp, this);
 }
 
 OcularDialog::~OcularDialog()
 {
-	ocularTableModel->disconnect();
-	telescopeTableModel->disconnect();
-	ccdTableModel->disconnect();
-	lensTableModel->disconnect();
+	if (dialog)
+	{
+		ui->telescopeListView->clearSelection();
+		ui->ocularListView->clearSelection();
+		ui->ccdListView->clearSelection();
+		ui->lensListView->clearSelection();
+	}
+
+	ocularTableModel->disconnect(ocularMapper);
+	telescopeTableModel->disconnect(telescopeMapper);
+	ccdTableModel->disconnect(ccdMapper);
+	lensTableModel->disconnect(lensMapper);
 
 	delete ui;
 	ui = Q_NULLPTR;
 }
 
-/* ********************************************************************* */
-#if 0
-#pragma mark -
-#pragma mark StelModule Methods
-#endif
-/* ********************************************************************* */
 void OcularDialog::retranslate()
 {
-	if (dialog) {
+	if (dialog)
+	{
 		ui->retranslateUi(dialog);
 		initAboutText();
+		updateSuffixes();
 	}
 }
 
-/* ********************************************************************* */
-#if 0
-#pragma mark -
-#pragma mark Slot Methods
-#endif
-/* ********************************************************************* */
 void OcularDialog::closeWindow()
 {
 	setVisible(false);
-	StelMainView::getInstance().scene()->setActiveWindow(0);
+	StelMainView::getInstance().scene()->setActiveWindow(Q_NULLPTR);
 }
 
 void OcularDialog::deleteSelectedCCD()
 {
-	ccdTableModel->removeRows(ui->ccdListView->currentIndex().row(), 1);
-	ui->ccdListView->setCurrentIndex(ccdTableModel->index(0, 1));
-	plugin->updateLists();
+	if (ccdTableModel->rowCount() == 1)
+	{
+		qDebug() << "Cannot delete the last entry.";
+		QMessageBox::warning(&StelMainView::getInstance(), q_("Warning!"), q_("Cannot delete the last sensor."), QMessageBox::Ok);
+		return;
+	}
+
+	if (askConfirmation())
+	{
+		ccdTableModel->removeRows(ui->ccdListView->currentIndex().row(), 1);
+		ui->ccdListView->setCurrentIndex(ccdTableModel->index(0, 1));
+		plugin->updateLists();
+	}
 }
 
 void OcularDialog::deleteSelectedOcular()
 {
-	if (ocularTableModel->rowCount() == 1) {
+	if (ocularTableModel->rowCount() == 1)
+	{
 		qDebug() << "Cannot delete the last entry.";
-	} else {
+		QMessageBox::warning(&StelMainView::getInstance(), q_("Warning!"), q_("Cannot delete the last ocular."), QMessageBox::Ok);
+		return;
+	}
+
+	if (askConfirmation())
+	{
 		ocularTableModel->removeRows(ui->ocularListView->currentIndex().row(), 1);
 		ui->ocularListView->setCurrentIndex(ocularTableModel->index(0, 1));
 		plugin->updateLists();
@@ -138,9 +146,15 @@ void OcularDialog::deleteSelectedOcular()
 
 void OcularDialog::deleteSelectedTelescope()
 {
-	if (telescopeTableModel->rowCount() == 1) {
+	if (telescopeTableModel->rowCount() == 1)
+	{
 		qDebug() << "Cannot delete the last entry.";
-	} else {
+		QMessageBox::warning(&StelMainView::getInstance(), q_("Warning!"), q_("Cannot delete the last telescope."), QMessageBox::Ok);
+		return;
+	}
+
+	if (askConfirmation())
+	{
 		telescopeTableModel->removeRows(ui->telescopeListView->currentIndex().row(), 1);
 		ui->telescopeListView->setCurrentIndex(telescopeTableModel->index(0, 1));
 		plugin->updateLists();
@@ -149,37 +163,45 @@ void OcularDialog::deleteSelectedTelescope()
 
 void OcularDialog::deleteSelectedLens()
 {
-    if (lensTableModel->rowCount() > 0) {
-	lensTableModel->removeRows(ui->lensListView->currentIndex().row(), 1);
-	if (lensTableModel->rowCount() > 0) {
-	    ui->lensListView->setCurrentIndex(lensTableModel->index(0, 1));
-        }
-        plugin->updateLists();
-    }
+	if (askConfirmation())
+	{
+		if (lensTableModel->rowCount() > 0)
+		{
+			lensTableModel->removeRows(ui->lensListView->currentIndex().row(), 1);
+			if (lensTableModel->rowCount() > 0)
+				ui->lensListView->setCurrentIndex(lensTableModel->index(0, 1));
+
+			plugin->updateLists();
+		}
+	}
 }
 
 void OcularDialog::insertNewCCD()
 {
-	ccdTableModel->insertRows(ccdTableModel->rowCount(), 1);
-	ui->ccdListView->setCurrentIndex(ccdTableModel->index(ccdTableModel->rowCount() - 1, 1));
+	int count = ccdTableModel->rowCount();
+	ccdTableModel->insertRows(count, 1);
+	ui->ccdListView->setCurrentIndex(ccdTableModel->index(count, 1));
 }
 
 void OcularDialog::insertNewOcular()
 {
-	ocularTableModel->insertRows(ocularTableModel->rowCount(), 1);
-	ui->ocularListView->setCurrentIndex(ocularTableModel->index(ocularTableModel->rowCount() - 1, 1));
+	int count = ocularTableModel->rowCount();
+	ocularTableModel->insertRows(count, 1);
+	ui->ocularListView->setCurrentIndex(ocularTableModel->index(count, 1));
 }
 
 void OcularDialog::insertNewTelescope()
 {
-	telescopeTableModel->insertRows(telescopeTableModel->rowCount(), 1);
-	ui->telescopeListView->setCurrentIndex(telescopeTableModel->index(telescopeTableModel->rowCount() - 1, 1));
+	int count = telescopeTableModel->rowCount();
+	telescopeTableModel->insertRows(count, 1);
+	ui->telescopeListView->setCurrentIndex(telescopeTableModel->index(count, 1));
 }
 
 void OcularDialog::insertNewLens()
 {
-	lensTableModel->insertRows(lensTableModel->rowCount(), 1);
-	ui->lensListView->setCurrentIndex(lensTableModel->index(lensTableModel->rowCount() - 1, 1));
+	int count = lensTableModel->rowCount();
+	lensTableModel->insertRows(count, 1);
+	ui->lensListView->setCurrentIndex(lensTableModel->index(count, 1));
 }
 
 void OcularDialog::moveUpSelectedSensor()
@@ -262,82 +284,82 @@ void OcularDialog::moveDownSelectedLens()
 	}
 }
 
-/* ********************************************************************* */
-#if 0
-#pragma mark -
-#pragma mark Private Slot Methods
-#endif
-/* ********************************************************************* */
-void OcularDialog::requireSelectionStateChanged(int state)
-{
-	bool requireSelection = (state == Qt::Checked);
-	bool requireSelectionToZoom = Oculars::appSettings()->value("require_selection_to_zoom", true).toBool();
-	if (requireSelection != requireSelectionToZoom)
-	{
-		Oculars::appSettings()->setValue("require_selection_to_zoom", requireSelection);
-		Oculars::appSettings()->sync();
-		emit(requireSelectionChanged(requireSelection));
-	}
-}
-
-void OcularDialog::scaleImageCircleStateChanged(int state)
-{
-	bool shouldScale = (state == Qt::Checked);
-	bool useMaxImageCircle = Oculars::appSettings()->value("use_max_exit_circle", false).toBool();
-	if (shouldScale != useMaxImageCircle)
-	{
-		Oculars::appSettings()->setValue("use_max_exit_circle", shouldScale);
-		Oculars::appSettings()->sync();
-		emit(scaleImageCircleChanged(shouldScale));
-	}
-}
-
-/* ********************************************************************* */
-#if 0
-#pragma mark -
-#pragma mark Protected Methods
-#endif
-/* ********************************************************************* */
 void OcularDialog::createDialogContent()
 {
 	ui->setupUi(dialog);
-	connect(&StelApp::getInstance(), SIGNAL(languageChanged()),
-					this, SLOT(retranslate()));
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &OcularDialog::retranslate);
 	ui->ccdListView->setModel(ccdTableModel);
 	ui->ocularListView->setModel(ocularTableModel);
 	ui->telescopeListView->setModel(telescopeTableModel);
 	ui->lensListView->setModel(lensTableModel);
 
-#ifdef Q_OS_WIN
-	//Kinetic scrolling for tablet pc and pc
-	QList<QWidget *> addscroll;
-	addscroll << ui->textBrowser << ui->telescopeListView << ui->ccdListView << ui->ocularListView << ui->lensListView;
-	installKineticScrolling(addscroll);
-#endif
+	// Kinetic scrolling
+	kineticScrollingList << ui->textBrowser << ui->telescopeListView << ui->ccdListView << ui->ocularListView << ui->lensListView;
+	StelGui* gui= dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
+	if (gui)
+	{
+		enableKineticScrolling(gui->getFlagUseKineticScrolling());
+		connect(gui, &StelGui::flagUseKineticScrollingChanged, this, &OcularDialog::enableKineticScrolling);
+	}
 	
 	//Now the rest of the actions.
-	connect(ui->closeStelWindow, SIGNAL(clicked()), this, SLOT(close()));
-	connect(ui->TitleBar, SIGNAL(movedTo(QPoint)), this, SLOT(handleMovedTo(QPoint)));
-	connect(ui->scaleImageCircleCheckBox, SIGNAL(stateChanged(int)), this, SLOT(scaleImageCircleStateChanged(int)));
-	connect(ui->requireSelectionCheckBox, SIGNAL(stateChanged(int)), this, SLOT(requireSelectionStateChanged(int)));
-	connect(ui->limitStellarMagnitudeCheckBox, SIGNAL(clicked(bool)), plugin, SLOT(setFlagLimitMagnitude(bool)));	
-	connect(ui->semiTransparencyCheckBox, SIGNAL(clicked(bool)), plugin, SLOT(setFlagUseSemiTransparency(bool)));
-	connect(ui->hideGridsLinesCheckBox, SIGNAL(clicked(bool)), plugin, SLOT(setFlagHideGridsLines(bool)));
-	connect(ui->checkBoxControlPanel, SIGNAL(clicked(bool)), plugin, SLOT(enableGuiPanel(bool)));
-	connect(ui->checkBoxDecimalDegrees, SIGNAL(clicked(bool)), plugin, SLOT(setFlagDecimalDegrees(bool)));
-	connect(ui->checkBoxInitialFOV, SIGNAL(clicked(bool)), plugin, SLOT(setFlagInitFovUsage(bool)));
-	connect(ui->checkBoxInitialDirection, SIGNAL(clicked(bool)), plugin, SLOT(setFlagInitDirectionUsage(bool)));
-	connect(ui->checkBoxTypeOfMount, SIGNAL(clicked(bool)), plugin, SLOT(setFlagAutosetMountForCCD(bool)));
-	
+	connect(ui->titleBar, &TitleBar::closeClicked, this, &StelDialog::close);
+	connect(ui->titleBar, &TitleBar::movedTo, this, &StelDialog::handleMovedTo);
+
+	connectBoolProperty(ui->checkBoxControlPanel,		"Oculars.flagGuiPanelEnabled");
+	connectIntProperty(ui->guiFontSizeSpinBox,			"Oculars.guiPanelFontSize");
+	connectBoolProperty(ui->checkBoxInitialFOV,			"Oculars.flagInitFOVUsage");
+	connectBoolProperty(ui->checkBoxInitialDirection,		"Oculars.flagInitDirectionUsage");
+	connectBoolProperty(ui->checkBoxResolutionCriterion,		"Oculars.flagShowResolutionCriteria");
+	connectBoolProperty(ui->requireSelectionCheckBox,		"Oculars.flagRequireSelection");
+	connectBoolProperty(ui->limitStellarMagnitudeCheckBox,	"Oculars.flagAutoLimitMagnitude");
+	connectBoolProperty(ui->hideGridsLinesCheckBox,		"Oculars.flagHideGridsLines");
+	connectBoolProperty(ui->scaleImageCircleCheckBox,		"Oculars.flagScaleImageCircle");
+	connectBoolProperty(ui->semiTransparencyCheckBox,		"Oculars.flagSemiTransparency");
+	connectIntProperty(ui->transparencySpinBox,			"Oculars.transparencyMask");
+	connectBoolProperty(ui->checkBoxDMSDegrees,		"Oculars.flagDMSDegrees");
+	connectBoolProperty(ui->checkBoxHorizontalCoordinates,	"Oculars.flagHorizontalCoordinates");
+	connectBoolProperty(ui->checkBoxCCDCenter,			"Oculars.flagShowCCDCenter");
+	connectBoolProperty(ui->checkBoxTypeOfMount,		"Oculars.flagAutosetMountForCCD");
+	connectBoolProperty(ui->checkBoxTelradFOVScaling,		"Oculars.flagScalingFOVForTelrad");
+	connectBoolProperty(ui->checkBoxCCDFOVScaling,		"Oculars.flagScalingFOVForCCD");
+	connectBoolProperty(ui->checkBoxCCDMaxExposureTime,	"Oculars.flagMaxExposureTimeForCCD");
+	connectBoolProperty(ui->checkBoxToolbarButton,		"Oculars.flagShowOcularsButton");
+	connectIntProperty(ui->arrowButtonScaleSpinBox,		"Oculars.arrowButtonScale");
+	connectBoolProperty(ui->checkBoxShowCcdCropOverlay,	"Oculars.flagShowCcdCropOverlay");
+	connectBoolProperty(ui->checkBoxShowCcdCropOverlayPixelGrid, "Oculars.flagShowCcdCropOverlayPixelGrid");
+	connectIntProperty(ui->guiCcdCropOverlayHSizeSpinBox,	"Oculars.ccdCropOverlayHSize");
+	connectIntProperty(ui->guiCcdCropOverlayVSizeSpinBox,	"Oculars.ccdCropOverlayVSize");
+	connectBoolProperty(ui->contourCheckBox,			"Oculars.flagShowContour");
+	connectBoolProperty(ui->cardinalsCheckBox,			"Oculars.flagShowCardinals");
+	connectBoolProperty(ui->alignCrosshairCheckBox,		"Oculars.flagAlignCrosshair");
+	connectBoolProperty(ui->checkBoxShowFocuserOverlay,	"Oculars.flagShowFocuserOverlay");
+	connectBoolProperty(ui->checkBoxUseSmallFocuser,		"Oculars.flagUseSmallFocuserOverlay");
+	connectBoolProperty(ui->checkBoxUseMediumFocuser,		"Oculars.flagUseMediumFocuserOverlay");
+	connectBoolProperty(ui->checkBoxUseLargeFocuser,		"Oculars.flagUseLargeFocuserOverlay");
+	connectBoolProperty(ui->checkBoxShowOAGLimits,		"Oculars.flagShowOAGLimits");
+	ui->textColorToolButton->setup("Oculars.textColor", "text_color", "Oculars");
+	ui->lineColorToolButton->setup("Oculars.lineColor", "line_color", "Oculars");
+	ui->reticleColorToolButton->setup("Oculars.reticleColor", "reticle_color", "Oculars");
+	ui->focuserColorToolButton->setup("Oculars.focuserColor", "focuser_color", "Oculars");
+
+	setupTelradFOVspins(plugin->getTelradFOV());
+	connect(plugin, &Oculars::telradFOVChanged, this, &OcularDialog::setupTelradFOVspins);
+	connect(ui->doubleSpinBoxTelradFOV1, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &OcularDialog::updateTelradCustomFOV);
+	connect(ui->doubleSpinBoxTelradFOV2, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &OcularDialog::updateTelradCustomFOV);
+	connect(ui->doubleSpinBoxTelradFOV3, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &OcularDialog::updateTelradCustomFOV);
+	connect(ui->doubleSpinBoxTelradFOV4, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &OcularDialog::updateTelradCustomFOV);
+	connect(ui->pushButtonRestoreTelradFOV, &QPushButton::clicked, this, [=] () { plugin->setTelradFOV(Vec4f(0.5f, 2.0f, 4.0f, 0.0f));} );
+
 	// The add & delete buttons
-	connect(ui->addCCD, SIGNAL(clicked()), this, SLOT(insertNewCCD()));
-	connect(ui->deleteCCD, SIGNAL(clicked()), this, SLOT(deleteSelectedCCD()));
-	connect(ui->addOcular, SIGNAL(clicked()), this, SLOT(insertNewOcular()));
-	connect(ui->deleteOcular, SIGNAL(clicked()), this, SLOT(deleteSelectedOcular()));
-	connect(ui->addLens, SIGNAL(clicked()), this, SLOT(insertNewLens()));
-	connect(ui->deleteLens, SIGNAL(clicked()), this, SLOT(deleteSelectedLens()));
-	connect(ui->addTelescope, SIGNAL(clicked()), this, SLOT(insertNewTelescope()));
-	connect(ui->deleteTelescope, SIGNAL(clicked()), this, SLOT(deleteSelectedTelescope()));
+	connect(ui->addCCD,          &QPushButton::clicked, this, &OcularDialog::insertNewCCD);
+	connect(ui->deleteCCD,       &QPushButton::clicked, this, &OcularDialog::deleteSelectedCCD);
+	connect(ui->addOcular,       &QPushButton::clicked, this, &OcularDialog::insertNewOcular);
+	connect(ui->deleteOcular,    &QPushButton::clicked, this, &OcularDialog::deleteSelectedOcular);
+	connect(ui->addLens,         &QPushButton::clicked, this, &OcularDialog::insertNewLens);
+	connect(ui->deleteLens,      &QPushButton::clicked, this, &OcularDialog::deleteSelectedLens);
+	connect(ui->addTelescope,    &QPushButton::clicked, this, &OcularDialog::insertNewTelescope);
+	connect(ui->deleteTelescope, &QPushButton::clicked, this, &OcularDialog::deleteSelectedTelescope);
 
 	// Validators
 	ui->ccdName->setValidator(validatorName);
@@ -346,140 +368,208 @@ void OcularDialog::createDialogContent()
 	ui->lensName->setValidator(validatorName);
 
 	initAboutText();
+	updateSuffixes();
 
-	connect(ui->pushButtonMoveOcularUp, SIGNAL(pressed()),
-		this, SLOT(moveUpSelectedOcular()));
-	connect(ui->pushButtonMoveOcularDown, SIGNAL(pressed()),
-		this, SLOT(moveDownSelectedOcular()));
-	connect(ui->pushButtonMoveSensorUp, SIGNAL(pressed()),
-		this, SLOT(moveUpSelectedSensor()));
-	connect(ui->pushButtonMoveSensorDown, SIGNAL(pressed()),
-		this, SLOT(moveDownSelectedSensor()));
-	connect(ui->pushButtonMoveTelescopeUp, SIGNAL(pressed()),
-		this, SLOT(moveUpSelectedTelescope()));
-	connect(ui->pushButtonMoveTelescopeDown, SIGNAL(pressed()),
-		this, SLOT(moveDownSelectedTelescope()));
-	connect(ui->pushButtonMoveLensUp, SIGNAL(pressed()),
-		this, SLOT(moveUpSelectedLens()));
-	connect(ui->pushButtonMoveLensDown, SIGNAL(pressed()),
-		this, SLOT(moveDownSelectedLens()));
+	connect(ui->pushButtonMoveOcularUp,      &QPushButton::pressed, this, &OcularDialog::moveUpSelectedOcular);
+	connect(ui->pushButtonMoveOcularDown,    &QPushButton::pressed, this, &OcularDialog::moveDownSelectedOcular);
+	connect(ui->pushButtonMoveSensorUp,      &QPushButton::pressed, this, &OcularDialog::moveUpSelectedSensor);
+	connect(ui->pushButtonMoveSensorDown,    &QPushButton::pressed, this, &OcularDialog::moveDownSelectedSensor);
+	connect(ui->pushButtonMoveTelescopeUp,   &QPushButton::pressed, this, &OcularDialog::moveUpSelectedTelescope);
+	connect(ui->pushButtonMoveTelescopeDown, &QPushButton::pressed, this, &OcularDialog::moveDownSelectedTelescope);
+	connect(ui->pushButtonMoveLensUp,        &QPushButton::pressed, this, &OcularDialog::moveUpSelectedLens);
+	connect(ui->pushButtonMoveLensDown,      &QPushButton::pressed, this, &OcularDialog::moveDownSelectedLens);
 
 	// The CCD mapper
 	ccdMapper = new QDataWidgetMapper();
 	ccdMapper->setModel(ccdTableModel);
 	ccdMapper->setSubmitPolicy(QDataWidgetMapper::AutoSubmit);
-	ccdMapper->addMapping(ui->ccdName, 0);
-	ccdMapper->addMapping(ui->ccdChipY, 1);
-	ccdMapper->addMapping(ui->ccdChipX, 2);
-	ccdMapper->addMapping(ui->ccdPixelY, 3);
-	ccdMapper->addMapping(ui->ccdPixelX, 4);
-	ccdMapper->addMapping(ui->ccdResX, 5);
-	ccdMapper->addMapping(ui->ccdResY, 6);
-	ccdMapper->addMapping(ui->ccdRotAngle, 7);
-	ccdMapper->addMapping(ui->ccdBinningX, 8);
-	ccdMapper->addMapping(ui->ccdBinningY, 9);
-	ccdMapper->addMapping(ui->OAG_checkBox, 10);
-	ccdMapper->addMapping(ui->OAGPrismH, 11);
-	ccdMapper->addMapping(ui->OAGPrismW, 12);
-	ccdMapper->addMapping(ui->OAGDist, 13);
-	ccdMapper->addMapping(ui->OAGPrismPA, 14);
+	ccdMapper->addMapping(ui->ccdName,       0);
+	ccdMapper->addMapping(ui->ccdChipY,      1);
+	ccdMapper->addMapping(ui->ccdChipX,      2);
+	ccdMapper->addMapping(ui->ccdResX,       3);
+	ccdMapper->addMapping(ui->ccdResY,       4);
+	ccdMapper->addMapping(ui->ccdRotAngle,   5);
+	ccdMapper->addMapping(ui->ccdBinningX,   6);
+	ccdMapper->addMapping(ui->ccdBinningY,   7);
+	ccdMapper->addMapping(ui->OAG_checkBox, 8);
+	ccdMapper->addMapping(ui->OAGPrismH,    9);
+	ccdMapper->addMapping(ui->OAGPrismW,    10);
+	ccdMapper->addMapping(ui->OAGDist,      11);
+	ccdMapper->addMapping(ui->OAGPrismPA,   12);
 	ccdMapper->toFirst();
-	connect(ui->ccdListView->selectionModel() , SIGNAL(currentRowChanged(QModelIndex, QModelIndex)),
-		ccdMapper, SLOT(setCurrentModelIndex(QModelIndex)));
-	connect(ui->ccdRotAngle, SIGNAL(editingFinished()), this, SLOT(selectedCCDRotationAngleChanged()));
-	ui->ccdListView->setSelectionBehavior(QAbstractItemView::SelectRows);
-	ui->ccdListView->setCurrentIndex(ccdTableModel->index(0, 1));
+	connect(ui->ccdListView->selectionModel(), &QItemSelectionModel::currentRowChanged,
+	        ccdMapper, &QDataWidgetMapper::setCurrentModelIndex);
+	connect(ui->ccdListView, &QListView::doubleClicked, this, &OcularDialog::selectCCD);
+	ui->ccdListView->setSelectionBehavior(QAbstractItemView::SelectRows);	
+	int index = plugin->getSelectedCCDIndex();
+	ui->ccdListView->setCurrentIndex(ccdTableModel->index(index>0 ? index : 0, 1));
+
+	connect(ui->ccdChipY,    &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(ui->ccdChipX,    &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(ui->ccdResX,     &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(ui->ccdResY,     &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(ui->ccdRotAngle, &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(ui->ccdBinningX, &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(ui->ccdBinningY, &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(ui->OAG_checkBox,&QCheckBox::stateChanged, this, &OcularDialog::updateCCD);
+	connect(ui->OAGPrismH,   &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(ui->OAGPrismW,   &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(ui->OAGDist,     &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(ui->OAGPrismPA,  &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateCCD);
+	connect(plugin, &Oculars::selectedCCDRotationAngleChanged, this, &OcularDialog::updateCCDRotationAngles);
+	connect(plugin, &Oculars::selectedCCDPrismPositionAngleChanged, this, &OcularDialog::updateCCDRotationAngles);
 
 	// The ocular mapper
 	ocularMapper = new QDataWidgetMapper();
 	ocularMapper->setModel(ocularTableModel);
 	ocularMapper->setSubmitPolicy(QDataWidgetMapper::AutoSubmit);
-	ocularMapper->addMapping(ui->ocularName, 0);
-	ocularMapper->addMapping(ui->ocularAFov, 1);
-	ocularMapper->addMapping(ui->ocularFL, 2);
-	ocularMapper->addMapping(ui->ocularFieldStop, 3);
-	ocularMapper->addMapping(ui->binocularsCheckBox, 4, "checked");
+	ocularMapper->addMapping(ui->ocularName,                 0);
+	ocularMapper->addMapping(ui->ocularAFov,                 1);
+	ocularMapper->addMapping(ui->ocularFL,                   2);
+	ocularMapper->addMapping(ui->ocularFieldStop,            3);
+	ocularMapper->addMapping(ui->binocularsCheckBox,         4, "checked");
 	ocularMapper->addMapping(ui->permanentCrosshairCheckBox, 5, "checked");	
 	ocularMapper->toFirst();
-	connect(ui->ocularListView->selectionModel() , SIGNAL(currentRowChanged(QModelIndex, QModelIndex)),
-		ocularMapper, SLOT(setCurrentModelIndex(QModelIndex)));
+	connect(ui->ocularListView->selectionModel(), &QItemSelectionModel::currentRowChanged,
+	        ocularMapper, &QDataWidgetMapper::setCurrentModelIndex);
+	connect(ui->ocularListView, &QListView::doubleClicked, this, &OcularDialog::selectOcular);
 	ui->ocularListView->setSelectionBehavior(QAbstractItemView::SelectRows);
-	ui->ocularListView->setCurrentIndex(ocularTableModel->index(0, 1));
+	index = plugin->getSelectedOcularIndex();
+	ui->ocularListView->setCurrentIndex(ocularTableModel->index(index>0 ? index : 0, 1));
+
+	// We need particular refresh methods to see immediate feedback.
+	connect(ui->ocularAFov,                 &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateOcular);
+	connect(ui->ocularFL,                   &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateOcular);
+	connect(ui->ocularFieldStop,            &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateOcular);
+	connect(ui->binocularsCheckBox,         &QCheckBox::stateChanged, this, &OcularDialog::updateOcular);
+	connect(ui->permanentCrosshairCheckBox, &QCheckBox::stateChanged, this, &OcularDialog::updateOcular);
 
 	// The lens mapper
 	lensMapper = new QDataWidgetMapper();
 	lensMapper->setModel(lensTableModel);
 	lensMapper->setSubmitPolicy(QDataWidgetMapper::AutoSubmit);
-	lensMapper->addMapping(ui->lensName, 0);
-	lensMapper->addMapping(ui->lensMultipler, 1);
+	lensMapper->addMapping(ui->lensName,       0);
+	lensMapper->addMapping(ui->lensMultiplier, 1);
 	lensMapper->toFirst();
-	connect(ui->lensListView->selectionModel(), SIGNAL(currentRowChanged(QModelIndex, QModelIndex)),
-		lensMapper, SLOT(setCurrentModelIndex(QModelIndex)));
+	connect(ui->lensListView->selectionModel(), &QItemSelectionModel::currentRowChanged,
+	        lensMapper, &QDataWidgetMapper::setCurrentModelIndex);
+	connect(ui->lensListView, &QListView::doubleClicked, this, &OcularDialog::selectLens);
 	ui->lensListView->setSelectionBehavior(QAbstractItemView::SelectRows);
-	ui->lensListView->setCurrentIndex(lensTableModel->index(0, 1));
+	index = plugin->getSelectedLensIndex();
+	ui->lensListView->setCurrentIndex(lensTableModel->index(index>0 ? index : 0, 1));
+
+	connect(ui->lensMultiplier, &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateLens);
 
 	// The telescope mapper
 	telescopeMapper = new QDataWidgetMapper();
 	telescopeMapper->setModel(telescopeTableModel);
 	telescopeMapper->setSubmitPolicy(QDataWidgetMapper::AutoSubmit);
-	telescopeMapper->addMapping(ui->telescopeName, 0);
+	telescopeMapper->addMapping(ui->telescopeName,     0);
 	telescopeMapper->addMapping(ui->telescopeDiameter, 1);
-	telescopeMapper->addMapping(ui->telescopeFL, 2);
-	telescopeMapper->addMapping(ui->telescopeHFlip, 3, "checked");
-	telescopeMapper->addMapping(ui->telescopeVFlip, 4, "checked");
-	telescopeMapper->addMapping(ui->telescopeEQ, 5, "checked");
-	ocularMapper->toFirst();
-	connect(ui->telescopeListView->selectionModel() , SIGNAL(currentRowChanged(QModelIndex, QModelIndex)),
-		telescopeMapper, SLOT(setCurrentModelIndex(QModelIndex)));
+	telescopeMapper->addMapping(ui->telescopeFL,       2);
+	telescopeMapper->addMapping(ui->telescopeHFlip,    3, "checked");
+	telescopeMapper->addMapping(ui->telescopeVFlip,    4, "checked");
+	telescopeMapper->addMapping(ui->telescopeEQ,       5, "checked");
+	telescopeMapper->toFirst();
+	connect(ui->telescopeListView->selectionModel(), &QItemSelectionModel::currentRowChanged,
+	        telescopeMapper, &QDataWidgetMapper::setCurrentModelIndex);
+	connect(ui->telescopeListView, &QListView::doubleClicked, this, &OcularDialog::selectTelescope);
 	ui->telescopeListView->setSelectionBehavior(QAbstractItemView::SelectRows);
-	ui->telescopeListView->setCurrentIndex(telescopeTableModel->index(0, 1));
+	index = plugin->getSelectedTelescopeIndex();
+	ui->telescopeListView->setCurrentIndex(telescopeTableModel->index(index>0 ? index : 0, 1));
 
-	connect(ui->binocularsCheckBox, SIGNAL(toggled(bool)), this, SLOT(setLabelsDescriptionText(bool)));
+	connect(ui->telescopeDiameter, &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateTelescope);
+	connect(ui->telescopeFL,       &QDoubleSpinBox::editingFinished, this, &OcularDialog::updateTelescope);
+	connect(ui->telescopeHFlip,    &QCheckBox::stateChanged, this, &OcularDialog::updateTelescope);
+	connect(ui->telescopeVFlip,    &QCheckBox::stateChanged, this, &OcularDialog::updateTelescope);
+	connect(ui->telescopeEQ,       &QCheckBox::stateChanged, this, &OcularDialog::updateTelescope);
 
-	// set the initial state
-	QSettings *settings = Oculars::appSettings();
-	if (settings->value("require_selection_to_zoom", true).toBool())
+	connect(ui->binocularsCheckBox, &QCheckBox::toggled, this, &OcularDialog::setLabelsDescriptionText);
+	connect(ui->checkBoxControlPanel, &QCheckBox::toggled, this, &OcularDialog::updateGuiOptions);
+	connect(ui->semiTransparencyCheckBox, &QCheckBox::toggled, this, &OcularDialog::updateGuiOptions);
+	connect(ui->checkBoxShowFocuserOverlay, &QCheckBox::toggled, this, &OcularDialog::updateGuiOptions);
+	connect(ui->checkBoxShowCcdCropOverlay, &QCheckBox::toggled, this, &OcularDialog::updateGuiOptions);
+	connect(ui->limitStellarMagnitudeCheckBox, &QCheckBox::toggled, this, &OcularDialog::updateTelescope);
+	setLabelsDescriptionText(ui->binocularsCheckBox->isChecked());
+	updateGuiOptions();
+}
+
+void OcularDialog::setupTelradFOVspins(Vec4f fov)
+{
+	ui->doubleSpinBoxTelradFOV1->setValue(static_cast<double>(fov[0]));
+	ui->doubleSpinBoxTelradFOV2->setValue(static_cast<double>(fov[1]));
+	ui->doubleSpinBoxTelradFOV3->setValue(static_cast<double>(fov[2]));
+	ui->doubleSpinBoxTelradFOV4->setValue(static_cast<double>(fov[3]));
+}
+
+void OcularDialog::updateCCDRotationAngles()
+{
+	if (dialog->isVisible())
 	{
-		ui->requireSelectionCheckBox->setCheckState(Qt::Checked);
-	}
-	if (settings->value("use_max_exit_circle", false).toBool())
-	{
-		ui->scaleImageCircleCheckBox->setCheckState(Qt::Checked);
-	}
-	if (settings->value("limit_stellar_magnitude", true).toBool())
-	{
-		ui->limitStellarMagnitudeCheckBox->setCheckState(Qt::Checked);
-	}
-	if (settings->value("enable_control_panel", false).toBool())
-	{
-		ui->checkBoxControlPanel->setChecked(true);
-	}
-	if (settings->value("use_decimal_degrees", false).toBool())
-	{
-		ui->checkBoxDecimalDegrees->setChecked(true);
-	}
-	if (settings->value("use_initial_fov", false).toBool())
-	{
-		ui->checkBoxInitialFOV->setChecked(true);
-	}
-	if (settings->value("use_initial_direction", false).toBool())
-	{
-		ui->checkBoxInitialDirection->setChecked(true);
-	}
-	if (settings->value("use_semi_transparency", true).toBool())
-	{
-		ui->semiTransparencyCheckBox->setChecked(true);
-	}
-	if (settings->value("hide_grids_and_lines", true).toBool())
-	{
-		ui->hideGridsLinesCheckBox->setChecked(true);
+		if (plugin->getSelectedCCDIndex()==ccdMapper->currentIndex())
+		{
+			ui->ccdRotAngle->setValue(plugin->getSelectedCCDRotationAngle());
+			ui->OAGPrismPA->setValue(plugin->getSelectedCCDPrismPositionAngle());
+		}
 	}
 }
 
-void OcularDialog::selectedCCDRotationAngleChanged()
+void OcularDialog::updateTelradCustomFOV()
 {
-	if (plugin->getEnableCCD())
-		emit(plugin->selectedCCDChanged());
+	Vec4f fov(static_cast<float>(ui->doubleSpinBoxTelradFOV1->value()),
+		  static_cast<float>(ui->doubleSpinBoxTelradFOV2->value()),
+		  static_cast<float>(ui->doubleSpinBoxTelradFOV3->value()),
+		  static_cast<float>(ui->doubleSpinBoxTelradFOV4->value()));
+	plugin->setTelradFOV(fov);
+}
+
+// We need particular refresh methods to see immediate feedback.
+void OcularDialog::updateOcular()
+{
+	ocularMapper->submit();
+	plugin->selectOcularAtIndex(plugin->getSelectedOcularIndex());
+}
+
+void OcularDialog::selectOcular(const QModelIndex)
+{
+	plugin->selectOcularAtIndex(ocularMapper->currentIndex());
+	plugin->updateLists();
+}
+
+void OcularDialog::updateLens()
+{
+	lensMapper->submit();
+	plugin->selectLensAtIndex(plugin->getSelectedLensIndex());
+}
+
+void OcularDialog::selectLens(const QModelIndex)
+{
+	plugin->selectLensAtIndex(lensMapper->currentIndex());
+	plugin->updateLists();
+}
+
+void OcularDialog::updateCCD()
+{
+	ccdMapper->submit();
+	plugin->selectCCDAtIndex(plugin->getSelectedCCDIndex());
+}
+
+void OcularDialog::selectCCD(const QModelIndex)
+{
+	plugin->selectCCDAtIndex(ccdMapper->currentIndex());
+	plugin->updateLists();
+}
+
+void OcularDialog::updateTelescope()
+{
+	telescopeMapper->submit();
+	plugin->selectTelescopeAtIndex(plugin->getSelectedTelescopeIndex());
+}
+
+void OcularDialog::selectTelescope(const QModelIndex)
+{
+	plugin->selectTelescopeAtIndex(telescopeMapper->currentIndex());
+	plugin->updateLists();
 }
 
 void OcularDialog::setLabelsDescriptionText(bool state)
@@ -491,13 +581,39 @@ void OcularDialog::setLabelsDescriptionText(bool state)
 		// TRANSLATORS: Magnification factor for binoculars
 		ui->labelFL->setText(q_("Magnification factor:"));
 		ui->labelFS->setText(q_("Diameter:"));
+		ui->ocularFL->setSuffix("x");
 	}
 	else
 	{
 		ui->labelFOV->setText(q_("aFOV:"));
 		ui->labelFL->setText(q_("Focal length:"));
 		ui->labelFS->setText(q_("Field stop:"));
+		ui->ocularFL->setSuffix(QString(" %1").arg(qc_("mm","millimeters")));
 	}
+}
+
+void OcularDialog::updateSuffixes()
+{
+	const QString qMM = QString(" %1").arg(qc_("mm","millimeters"));
+	const QString qPX = QString(" %1").arg(qc_("px", "pixels"));
+	const QString qDG = QChar(0x00B0);
+	ui->telescopeFL->setSuffix(qMM);
+	ui->telescopeDiameter->setSuffix(qMM);
+	ui->ccdChipX->setSuffix(qMM);
+	ui->ccdChipY->setSuffix(qMM);
+	ui->OAGDist->setSuffix(qMM);
+	ui->OAGPrismH->setSuffix(qMM);
+	ui->OAGPrismW->setSuffix(qMM);
+	ui->ocularFieldStop->setSuffix(qMM);
+
+	ui->ccdResX->setSuffix(qPX);
+	ui->ccdResY->setSuffix(qPX);
+
+	ui->ccdRotAngle->setSuffix(qDG);
+	ui->OAGPrismPA->setSuffix(qDG);
+	ui->ocularAFov->setSuffix(qDG);
+
+	ui->lensMultiplier->setSuffix("x");
 }
 
 void OcularDialog::initAboutText()
@@ -505,70 +621,72 @@ void OcularDialog::initAboutText()
 	//BM: Most of the text for now is the original contents of the About widget.
 	QString html = "<html><head><title></title></head><body>";
 
-	html += "<h2>" + q_("Oculars Plug-in") + "</h2><table width=\"90%\">";
+	html += "<h2>" + q_("Oculars Plug-in") + "</h2><table class='layout' width=\"90%\">";
 	html += "<tr width=\"30%\"><td><strong>" + q_("Version") + ":</strong></td><td>" + OCULARS_PLUGIN_VERSION + "</td></tr>";
+	html += "<tr><td><strong>" + q_("License") + ":</strong></td><td>" + OCULARS_PLUGIN_LICENSE + "</td></tr>";
 	html += "<tr><td><strong>" + q_("Author") + ":</strong></td><td>Timothy Reaves &lt;treaves@silverfieldstech.com&gt;</td></tr>";
-	html += "<tr><td><strong>" + q_("Contributors") + ":</strong></td><td>Bogdan Marinov<br />Pawel Stolowski (" + q_("Barlow lens feature") + ")<br />Alexander Wolf<br />Rumen G. Bogdanovski &lt;rumen@skyarchive.org&gt;</td></tr>";
+	html += "<tr><td rowspan=\"7\"><strong>" + q_("Contributors") + ":</strong></td><td>Bogdan Marinov</td></tr>";
+	html += "<tr><td>Alexander Wolf</td></tr>";
+	html += "<tr><td>Georg Zotti</td></tr>";
+	html += "<tr><td>Rumen G. Bogdanovski &lt;rumen@skyarchive.org&gt;</td></tr>";
+	html += "<tr><td>Pawel Stolowski (" + q_("Barlow lens feature") + ")</td></tr>";		
+	html += "<tr><td>Matt Hughes (" + q_("Sensor crop overlay feature") + ")</td></tr>";
+	html += "<tr><td>Dhia Moakhar (" + q_("Pixel grid feature") + ")</td></tr>";
 	html += "</table>";
 
-	//Overview
-	html += "<h2>" + q_("Overview") + "</h2>";
+	// Overview
+	html += "<h3>" + q_("Overview") + "</h3>";
 
-	html += "<p>" + q_("This plugin is intended to simulate what you would see through an eyepiece.  This configuration dialog can be used to add, modify, or delete eyepieces and telescopes, as well as CCD Sensors.  Your first time running the app will populate some samples to get your started.") + "</p>";
+	html += "<p>" + q_("This plugin is intended to simulate what you would see through an eyepiece.  This configuration dialog can be used to add, modify, or delete eyepieces and telescopes, as well as CCD Sensors.  Your first time running the app will populate some samples to get you started.") + "</p>";
 	html += "<p>" + q_("You can choose to scale the image you see on the screen.") + " ";
 	html +=         q_("This is intended to show you a better comparison of what one eyepiece/telescope combination will be like when compared to another.") + " ";
 	html +=         q_("The same eyepiece in two different telescopes of differing focal length will produce two different exit pupils, changing the view somewhat.") + " ";
 	html +=         q_("The trade-off of this is that, with the image scaled, a large part of the screen can be wasted.") + " ";
-	html +=         q_("Therefore I recommend that you leave it off, unless you feel you have a need of it.") + "</p>";
-	html += "<p>" + q_("You can toggle a crosshair in the view.  Ideally, I wanted this to be aligned to North.  I've been unable to do so.  So currently it aligns to the top of the screen.") + "</p>";
-	html += "<p>" + QString(q_("You can toggle a Telrad finder; this can only be done when you have not turned on the Ocular view.  This feature draws three concentric circles of 0.5%1, 2.0%1, and 4.0%1, helping you see what you would expect to see with the naked eye through the Telrad (or similar) finder.")).arg(QChar(0x00B0)) + "</p>";
-	html += "<p>" + q_("If you find any issues, please let me know.  Enjoy!") + "</p>";
+	html +=         q_("Therefore we recommend that you leave it off, unless you feel you have a need for it.") + "</p>";
+	html += "<p>" + q_("You can toggle a crosshair in the view.") + "</p>";
+	html += "<p>" + QString(q_("You can toggle a Telrad finder. This feature draws three concentric circles of 0.5%1, 2.0%1, and 4.0%1, helping you see what you would expect to see with the naked eye through the Telrad (or similar) finder.")).arg(QChar(0x00B0));
+	html +=         q_("You can adjust the diameters or even add a fourth circle if you have a different finder, or revert to the Telrad standard sizes.") + "</p>";
+	html += "<p>" + q_("If you find any issues, please let me know. Enjoy!") + "</p>";
 
-	//Keys
-	html += "<h2>" + q_("Hot Keys") + "</h2>";
+	// Keys
+	html += "<h3>" + q_("Hot Keys") + "</h3>";
 	html += "<p>" + q_("The plug-in's key bindings can be edited in the Keyboard shortcuts editor (F7).") + "</p>";
 
-	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
-	Q_ASSERT(gui);
-	StelActionMgr* actionMgr = StelApp::getInstance().getStelActionManager();
-	Q_ASSERT(actionMgr);
-	StelAction* actionOcular = actionMgr->findAction("actionShow_Ocular");
-	Q_ASSERT(actionOcular);
-	StelAction* actionMenu = actionMgr->findAction("actionShow_Ocular_Menu");
-	Q_ASSERT(actionMenu);
-	QKeySequence ocularShortcut = actionOcular->getShortcut();
-	QString ocularString = ocularShortcut.toString(QKeySequence::NativeText);
-	ocularString = ocularString.toHtmlEscaped();
-	if (ocularString.isEmpty())
-		ocularString = q_("[no key defined]");
-	QKeySequence menuShortcut = actionMenu->getShortcut();
-	QString menuString = menuShortcut.toString(QKeySequence::NativeText);
-	menuString = menuString.toHtmlEscaped();
-	if (menuString.isEmpty())
-		menuString = q_("[no key defined]");
+	// Notes
+	html += "<h3>" + q_("Notes") + "</h3>";
+	html += "<p>" +  q_("The sensor view has a feature to show a sensor crop overlay with information about the crop size. The size of this rectangle may be adjusted when binning is active (e.g. crop size of 100px will be adjusted to 99px by binning 3).") + " ";
+	html +=          q_("In this case, information about crop size overlay will be marked by %1.").arg("[*]") + " ";
+	html +=          q_("This mark is also displayed if the crop size is larger than the sensor size.") + "</p>";
+	html += "<p>" + q_("The sensor view has also a feature to show a max time of exposure for selected solar system objects (the mount has sidereal speed enabled) to avoid a movement of more than 1 pixel width.") + "</p>";
 
-	html += "<ul>";
-	html += "<li>";
-	html += QString("<strong>%1:</strong> %2").arg(ocularString).arg(q_("Switches on/off the ocular overlay."));
-	html += "</li>";
-	
-	html += "<li>";
-	html += QString("<strong>%1:</strong> %2").arg(menuString).arg(q_("Opens the pop-up navigation menu."));
-	html += "</li>";
-
-	html += "<li>";
-	html += QString("<strong>%1:</strong> %2").arg("Alt+M").arg(q_("Rotate reticle pattern of the eyepiece clockwise."));
-	html += "</li>";
-
-	html += "<li>";
-	html += QString("<strong>%1:</strong> %2").arg("Shift+Alt+M").arg(q_("Rotate reticle pattern of the eyepiece сounterclockwise."));
-	html += "</li>";
-
-	html += "</ul>";
+	html += StelApp::getInstance().getModuleMgr().getStandardSupportLinksInfo("Oculars plugin");
 	html += "</body></html>";
 
-	QString htmlStyleSheet(gui->getStelStyle().htmlStyleSheet);
-	ui->textBrowser->document()->setDefaultStyleSheet(htmlStyleSheet);
+	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
+	if (gui)
+		ui->textBrowser->document()->setDefaultStyleSheet(QString(gui->getStelStyle().htmlStyleSheet));
 
 	ui->textBrowser->setHtml(html);
 }
+
+void OcularDialog::updateGuiOptions()
+{
+	bool flag = ui->checkBoxControlPanel->isChecked();
+	ui->guiFontSizeLabel->setEnabled(flag);
+	ui->guiFontSizeSpinBox->setEnabled(flag);
+
+	ui->transparencySpinBox->setEnabled(ui->semiTransparencyCheckBox->isChecked());
+
+	flag = ui->checkBoxShowFocuserOverlay->isChecked();
+	ui->labelFocuserOverlay->setEnabled(flag);
+	ui->checkBoxUseSmallFocuser->setEnabled(flag);
+	ui->checkBoxUseMediumFocuser->setEnabled(flag);
+	ui->checkBoxUseLargeFocuser->setEnabled(flag);
+
+	flag = ui->checkBoxShowCcdCropOverlay->isChecked();
+	ui->guiCcdCropOverlaySizeLabel->setEnabled(flag);
+	ui->guiCcdCropOverlayHSizeSpinBox->setEnabled(flag);
+	ui->guiCcdCropOverlayVSizeSpinBox->setEnabled(flag);
+	ui->checkBoxShowCcdCropOverlayPixelGrid->setEnabled(flag);
+}
+

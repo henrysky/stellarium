@@ -17,17 +17,17 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _OCULARDIALOG_HPP_
-#define _OCULARDIALOG_HPP_
+#ifndef OCULARDIALOG_HPP
+#define OCULARDIALOG_HPP
 
 #include <QObject>
 #include "CCD.hpp"
 #include "Ocular.hpp"
 #include "PropertyBasedTableModel.hpp"
 #include "StelDialog.hpp"
-#include "StelStyle.hpp"
 #include "Telescope.hpp"
 #include "Lens.hpp"
+#include "VecMath.hpp"
 
 class Ui_ocularDialogForm;
 
@@ -35,7 +35,7 @@ QT_BEGIN_NAMESPACE
 class QDataWidgetMapper;
 class QDoubleValidator;
 class QIntValidator;
-class QRegExpValidator;
+class QRegularExpressionValidator;
 class QModelIndex;
 class QStandardItemModel;
 QT_END_NAMESPACE
@@ -48,8 +48,8 @@ class OcularDialog : public StelDialog
 	Q_OBJECT
 
 public:
-	OcularDialog(Oculars* plugin, QList<CCD *>* ccds, QList<Ocular *>* oculars, QList<Telescope *>* telescopes, QList<Lens *>* lense);
-	virtual ~OcularDialog();
+	OcularDialog(Oculars* plugin, QList<CCD *>* ccds, QList<Ocular *>* oculars, QList<Telescope *>* telescopes, QList<Lens *>* lenses);
+	~OcularDialog() override;
 
 public slots:
 	void closeWindow();
@@ -69,23 +69,31 @@ public slots:
 	void moveDownSelectedOcular();
 	void moveDownSelectedTelescope();
 	void moveDownSelectedLens();
-	void retranslate();
+	void retranslate() override;
 
-signals:
-	void requireSelectionChanged(bool state);
-	void scaleImageCircleChanged(bool state);
+	// Mini-methods required to immediately update display
+	void updateOcular();
+	void selectOcular(const QModelIndex);
+	void updateLens();
+	void selectLens(const QModelIndex);
+	void updateCCD();	
+	void selectCCD(const QModelIndex);
+	void updateTelescope();
+	void selectTelescope(const QModelIndex);
 
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots
-	virtual void createDialogContent();
+	void createDialogContent() override;
 	Ui_ocularDialogForm* ui;
 
 private slots:
 	void initAboutText();
-	void requireSelectionStateChanged(int state);
-	void scaleImageCircleStateChanged(int state);
 	void setLabelsDescriptionText(bool state);
-	void selectedCCDRotationAngleChanged();
+	void updateTelradCustomFOV();	
+	void setupTelradFOVspins(Vec4f fov);
+	void updateGuiOptions();
+	void updateCCDRotationAngles();
+	void updateSuffixes();
 
 private:
 	Oculars* plugin;
@@ -100,9 +108,9 @@ private:
 	QList<Telescope *>*		telescopes;
 	PropertyBasedTableModel*	telescopeTableModel;
 	QDataWidgetMapper*		lensMapper;
-	QList<Lens *>*			lense;
+	QList<Lens *>*			lenses;
 	PropertyBasedTableModel*	lensTableModel;
-	QRegExpValidator*		validatorName;
+	QRegularExpressionValidator*	validatorName;
 };
 
-#endif // _OCULARDIALOG_HPP_
+#endif // OCULARDIALOG_HPP

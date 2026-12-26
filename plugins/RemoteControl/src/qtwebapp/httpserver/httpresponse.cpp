@@ -57,17 +57,21 @@ void HttpResponse::writeHeaders()
     buffer.append(' ');
     buffer.append(statusText);
     buffer.append("\r\n");
-    foreach(QByteArray name, headers.uniqueKeys())
+    QMapIterator<QByteArray,QByteArray> it(headers);
+    while (it.hasNext())
     {
-        buffer.append(name);
+        it.next();
+        buffer.append(it.key());
         buffer.append(": ");
-        buffer.append(headers.value(name));
+        buffer.append(it.value());
         buffer.append("\r\n");
     }
-    foreach(HttpCookie cookie,cookies.values())
+    QMapIterator<QByteArray,HttpCookie> cit(cookies);
+    while (cit.hasNext())
     {
+        cit.next();
         buffer.append("Set-Cookie: ");
-        buffer.append(cookie.toByteArray());
+        buffer.append(cit.value().toByteArray());
         buffer.append("\r\n");
     }
     buffer.append("\r\n");
@@ -128,11 +132,11 @@ void HttpResponse::write(QByteArray data, bool lastPart)
     }
 
     // Send data
-    if (data.size()>0)
+    if (!data.isEmpty())
     {
         if (chunkedMode)
         {
-            if (data.size()>0)
+	    if (!data.isEmpty())
             {
                 QByteArray size=QByteArray::number(data.size(),16);
                 writeToSocket(size);

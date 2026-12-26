@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _SPORADICMETEORMGR_HPP_
-#define _SPORADICMETEORMGR_HPP_
+#ifndef SPORADICMETEORMGR_HPP
+#define SPORADICMETEORMGR_HPP
 
 #include "SporadicMeteor.hpp"
 #include "StelModule.hpp"
@@ -35,18 +35,18 @@ public:
 	//! @param zhr Zenith Hourly Rate
 	//! @param maxv Maximum meteor velocity
 	SporadicMeteorMgr(int zhr, int maxv);
-	virtual ~SporadicMeteorMgr();
+	~SporadicMeteorMgr() override;
 
 	// Methods defined in the StelModule class
-	virtual void init();
-	virtual void draw(StelCore* core);
-	virtual void update(double deltaTime);
-	virtual double getCallOrder(StelModuleActionName actionName) const;
+	void init() override;
+	void draw(StelCore* core) override;
+	void update(double deltaTime) override;
+	double getCallOrder(StelModuleActionName actionName) const override;
 
 public slots:
 	// Methods callable from script and GUI
 	//! Get the current zenith hourly rate.
-	int getZHR() { return m_zhr; }
+	int getZHR() const { return m_zhr; }
 	//! Set the zenith hourly rate.
 	void setZHR(int zhr);
 
@@ -77,4 +77,4 @@ private:
 	bool m_flagForcedShow;
 };
 
-#endif // _SPORADICMETEORMGR_HPP_
+#endif // SPORADICMETEORMGR_HPP

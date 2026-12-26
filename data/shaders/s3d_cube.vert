@@ -15,7 +15,7 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
  
  
@@ -27,10 +27,10 @@ This is a shader that applies cubemapping to pre-transformed geometry
 uniform mat4 u_mProjection;
 
 //Note: they are both vec3 here!
-attribute vec3 a_vertex;
-attribute vec3 a_texcoord;
+ATTRIBUTE vec3 a_vertex;
+ATTRIBUTE vec3 a_texcoord;
 
-varying highp vec3 v_texcoord;
+VARYING highp vec3 v_texcoord;
 
 void main(void)
 {

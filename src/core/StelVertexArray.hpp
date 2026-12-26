@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef __STELVERTEXARRAY_HPP__
-#define __STELVERTEXARRAY_HPP__
+#ifndef STELVERTEXARRAY_HPP
+#define STELVERTEXARRAY_HPP
 
 #include "VecMath.hpp"
 
@@ -40,8 +40,8 @@ struct StelVertexArray
 	};
 
 	StelVertexArray(StelPrimitiveType pType=StelVertexArray::Triangles) : primitiveType(pType) {;}
-	StelVertexArray(const QVector<Vec3d>& v, StelPrimitiveType pType=StelVertexArray::Triangles,const QVector<Vec2f>& t=QVector<Vec2f>(), const QVector<unsigned short> i=QVector<unsigned short>()) :
-		vertex(v), texCoords(t), indices(i), primitiveType(pType) {;}
+	StelVertexArray(const QVector<Vec3d>& v, StelPrimitiveType pType=StelVertexArray::Triangles,const QVector<Vec2f>& t=QVector<Vec2f>(), const QVector<unsigned short> i=QVector<unsigned short>(),const QVector<Vec3f>& col=QVector<Vec3f>()) :
+		vertex(v), texCoords(t), colors(col), indices(i), primitiveType(pType) {;}
 
 	//! OpenGL compatible array of 3D vertex to be displayed using vertex arrays.
 	//! TODO, move to float? Most of the vectors are normalized, thus the precision is around 1E-45 using float
@@ -49,7 +49,7 @@ struct StelVertexArray
 	QVector<Vec3d> vertex;
 	//! OpenGL compatible array of edge flags to be displayed using vertex arrays.
 	QVector<Vec2f> texCoords;
-	//! OpenGL compatible array of vertex colors to be displayed using arrays. (GZ/NEW)
+	//! OpenGL compatible array of vertex colors to be displayed using arrays.
 	//! The color (if exists) shall be multiplied with texture to modulate e.g. for extinction of Milky Way or other large items.
 	QVector<Vec3f> colors;
 	//! OpenGL compatible array of indices for the vertex and the textures
@@ -65,7 +65,7 @@ struct StelVertexArray
 
 
 	//! call a function for each triangle of the array.
-	//! func should define the following method : // GZ NEW: colors
+	//! func should define the following method :
 	//!     void operator() (const Vec3d* vertex[3], const Vec2f* tex[3], const Vec3f* colors[3], unsigned int indices[3])
 	//! The method takes arrays of *pointers* as arguments because we can't assume the values are contiguous
 	template<class Func>
@@ -101,7 +101,6 @@ private:
 
 	template<bool T, bool I, bool C, class Func>
 	inline Func specForeachTriangle(Func func) const;
-
 };
 
 // Serialization routines
@@ -206,4 +205,4 @@ Func StelVertexArray::specForeachTriangle(Func func) const
 }
 
 
-#endif // __STELVERTEXARRAY_HPP__
+#endif // STELVERTEXARRAY_HPP

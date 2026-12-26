@@ -19,11 +19,14 @@
 
 
 #include "StelDialog.hpp"
+#include "StelCore.hpp"
 #include "StelDialog_p.hpp"
 #include "StelMainView.hpp"
 #include "StelGui.hpp"
 #include "StelActionMgr.hpp"
 #include "StelPropertyMgr.hpp"
+#include "StelTranslator.hpp"
+#include "StelModuleMgr.hpp"
 
 #include <QDebug>
 #include <QAbstractButton>
@@ -35,18 +38,25 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QDoubleSpinBox>
-#ifdef Q_OS_WIN
-	#include <QScroller>
-#endif
+#include <QLineEdit>
+#include <QScroller>
+#include <QToolButton>
+#include <QColorDialog>
+#include <QMessageBox>
 
-StelDialog::StelDialog(QString dialogName, QObject* parent)
+StelDialog::StelDialog(const QString &dialogName, QObject* parent)
 	: QObject(parent)
-	, dialog(Q_NULLPTR)
-	, proxy(Q_NULLPTR)
-	, dialogName(dialogName)
+	, dialog(nullptr)
+	, proxy(nullptr)
+	, dialogName(dialogName)	
 {
-	if (parent == Q_NULLPTR)
+	if (parent == nullptr)
 		setParent(StelMainView::getInstance().getGuiWidget());
+
+	connect(&StelApp::getInstance(), &StelApp::fontChanged, this, &StelDialog::handleFontChanged);
+	connect(&StelApp::getInstance(), &StelApp::guiFontSizeChanged, this, &StelDialog::handleFontChanged);
+	connect(&StelApp::getInstance(), &StelApp::colorSchemeChanged, this, &StelDialog::handleColorSchemeChanged);
+	connect((dynamic_cast<StelGui*>(StelApp::getInstance().getGui())), &StelGui::guiStyleChanged, this, &StelDialog::styleChanged);
 }
 
 StelDialog::~StelDialog()
@@ -58,20 +68,31 @@ void StelDialog::close()
 	setVisible(false);
 }
 
+void StelDialog::styleChanged(const QString &style)
+{
+	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
+	if (gui && dialog)
+		dialog->setStyleSheet(style);
+}
+
 bool StelDialog::visible() const
 {
-	return dialog!=Q_NULLPTR && dialog->isVisible();
+	return dialog!=nullptr && dialog->isVisible();
 }
 
 void StelDialog::setVisible(bool v)
 {
-	if(v == visible())
-		return;
 	if (v)
 	{
+		StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());		
 		QSize screenSize = StelMainView::getInstance().size();
+		// If dialog size is very large and we move to a computer with much smaller screen, this should create the dialog with reasonable better size.
+		QSize maxSize = 0.95*screenSize;
 		if (dialog)
 		{
+			// reload stylesheet, in case size changed!
+			if (gui)
+				dialog->setStyleSheet(gui->getStelStyle().qtStyleSheet);
 			dialog->show();
 			StelMainView::getInstance().scene()->setActiveWindow(proxy);
 			// If the main window has been resized, it is possible the dialog
@@ -88,27 +109,24 @@ void StelDialog::setVisible(bool v)
 		else
 		{
 			QGraphicsWidget* parent = qobject_cast<QGraphicsWidget*>(this->parent());
-			dialog = new QDialog(Q_NULLPTR);
+			dialog = new QDialog(nullptr);
 			// dialog->setParent(parent);
-			StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
-			Q_ASSERT(gui);
 			//dialog->setAttribute(Qt::WA_OpaquePaintEvent, true);
-			connect(dialog, SIGNAL(rejected()), this, SLOT(close()));
+			connect(static_cast<QDialog*>(dialog), &QDialog::rejected, this, &StelDialog::close);
 			createDialogContent();
-			dialog->setStyleSheet(gui->getStelStyle().qtStyleSheet);
-
+			if (gui)
+				dialog->setStyleSheet(gui->getStelStyle().qtStyleSheet);
 			// Ensure that tooltip get rendered in red in night mode.
-			connect(&StelApp::getInstance(), SIGNAL(visionNightModeChanged(bool)), this, SLOT(updateNightModeProperty()));
-			updateNightModeProperty();
+			connect(&StelApp::getInstance(), &StelApp::visionNightModeChanged, this, &StelDialog::updateNightModeProperty);
+			updateNightModeProperty(StelApp::getInstance().getVisionModeNight());
 
 			proxy = new CustomProxy(parent, Qt::Tool);
 			proxy->setWidget(dialog);
 			QSizeF size = proxy->size();
 
-			connect(proxy, SIGNAL(sizeChanged(QSizeF)), this, SLOT(handleDialogSizeChanged(QSizeF)));
+			connect(proxy, &CustomProxy::sizeChanged, this, &StelDialog::handleDialogSizeChanged);
 
 			int newX, newY;
-
 			// Retrieve panel locations from config.ini, but shift if required to a visible position.
 			// else centre dialog according to current window size.
 			QSettings *conf=StelApp::getInstance().getSettings();
@@ -116,8 +134,8 @@ void StelDialog::setVisible(bool v)
 			QString confNamePt="DialogPositions/" + dialogName;
 			QString storedPosString=conf->value(confNamePt,
 							    QString("%1,%2")
-							    .arg((int)((screenSize.width()  - size.width() )/2))
-							    .arg((int)((screenSize.height() - size.height())/2)))
+							    .arg(static_cast<int>((screenSize.width()  - size.width() )/2))
+							    .arg(static_cast<int>((screenSize.height() - size.height())/2)))
 					.toString();
 			QStringList posList=storedPosString.split(",");
 			if (posList.length()==2)
@@ -127,8 +145,8 @@ void StelDialog::setVisible(bool v)
 			}
 			else	// in case there is an invalid string?
 			{
-				newX=(int)((screenSize.width()  - size.width() )/2);
-				newY=(int)((screenSize.height() - size.height())/2);
+				newX=static_cast<int>((screenSize.width()  - size.width() )/2);
+				newY=static_cast<int>((screenSize.height() - size.height())/2);
 			}
 
 			if (newX>=screenSize.width())
@@ -137,11 +155,15 @@ void StelDialog::setVisible(bool v)
 				newY= (screenSize.height() - dialog->size().height());
 
 			// Make sure that the window's title bar is accessible
-			if (newY <-0)
+			if (newY < 0)
 				newY = 0;
+			// Make sure that the window is not moved to the left border
+			if (newX < -(static_cast<int>(dialog->size().width()*.75)))
+				newX = -(static_cast<int>(dialog->size().width()*.75)); // 25% of window is visible
 			proxy->setPos(newX, newY);
-			proxy->setWindowFrameMargins(2,0,2,2);
+			// Invisible frame around the window to make resizing easier
 			// (this also changes the bounding rectangle size)
+			proxy->setWindowFrameMargins(7,0,7,7);
 
 			// Retrieve stored panel sizes, scale panel up if it was stored larger than default.
 			QString confNameSize="DialogSizes/" + dialogName;
@@ -160,13 +182,14 @@ void StelDialog::setVisible(bool v)
 			// resize only if number was valid and larger than default loaded size.
 			if ( (newX>=proxy->size().width()) || (newY>=proxy->size().height()) )
 			{
-				//qDebug() << confNameSize << ": resize to " << storedSizeString;
-				proxy->resize(qMax((qreal)newX, proxy->size().width()), qMax((qreal)newY, proxy->size().height()));
+				//qDebug() << confNameSize << ": resize from" << proxy->size().width() << "x" << proxy->size().height() << "to " << storedSizeString;
+				proxy->resize(qMax(static_cast<qreal>(newX), proxy->size().width()), qMax(static_cast<qreal>(newY), proxy->size().height()));
+			}
+			if(proxy->size().width() > maxSize.width() || proxy->size().height() > maxSize.height())
+			{
+				proxy->resize(qMin(static_cast<qreal>(maxSize.width()), proxy->size().width()), qMin(static_cast<qreal>(maxSize.height()), proxy->size().height()));
 			}
 			handleDialogSizeChanged(proxy->size()); // This may trigger internal updates in subclasses. E.g. LocationPanel location arrow.
-
-			// The caching is buggy on all platforms with Qt 4.5.2
-			proxy->setCacheMode(QGraphicsItem::ItemCoordinateCache);
 
 			proxy->setZValue(100);
 			StelMainView::getInstance().scene()->setActiveWindow(proxy);
@@ -178,8 +201,25 @@ void StelDialog::setVisible(bool v)
 		dialog->hide();
 		//proxy->clearFocus();
 		StelMainView::getInstance().focusSky();
+		StelApp::getInstance().getCore()->setClearSkyOnce();
 	}
 	emit visibleChanged(v);
+}
+
+void StelDialog::handleFontChanged()
+{
+	if (dialog && dialog->isVisible())
+	{
+		// reload stylesheet, in case size or font changed!
+		StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
+		if (gui)
+			dialog->setStyleSheet(gui->getStelStyle().qtStyleSheet);
+	}
+}
+
+void StelDialog::handleColorSchemeChanged()
+{
+	handleFontChanged();
 }
 
 void StelDialog::connectCheckBox(QAbstractButton *checkBox, const QString &actionName)
@@ -192,8 +232,17 @@ void StelDialog::connectCheckBox(QAbstractButton *checkBox, StelAction *action)
 {
 	Q_ASSERT(action);
 	checkBox->setChecked(action->isChecked());
-	connect(action, SIGNAL(toggled(bool)), checkBox, SLOT(setChecked(bool)));
-	connect(checkBox, SIGNAL(toggled(bool)), action, SLOT(setChecked(bool)));
+	connect(action,   &StelAction::toggled,      checkBox, &QAbstractButton::setChecked);
+	connect(checkBox, &QAbstractButton::toggled, action,   &StelAction::setChecked);
+}
+
+void StelDialog::connectIntProperty(QLineEdit* lineEdit, const QString& propName)
+{
+	StelProperty* prop = StelApp::getInstance().getStelPropertyManager()->getProperty(propName);
+	Q_ASSERT_X(prop,"StelDialog", "StelProperty does not exist");
+
+	//use a proxy for the connection
+	new QLineEditStelPropertyConnectionHelper(prop,lineEdit);
 }
 
 void StelDialog::connectIntProperty(QSpinBox *spinBox, const QString &propName)
@@ -232,6 +281,15 @@ void StelDialog::connectDoubleProperty(QDoubleSpinBox *spinBox, const QString &p
 	new QDoubleSpinBoxStelPropertyConnectionHelper(prop,spinBox);
 }
 
+void StelDialog::connectDoubleProperty(AngleSpinBox *spinBox, const QString &propName)
+{
+	StelProperty* prop = StelApp::getInstance().getStelPropertyManager()->getProperty(propName);
+	Q_ASSERT_X(prop,"StelDialog", "StelProperty does not exist");
+
+	//use a proxy for the connection
+	new AngleSpinBoxStelPropertyConnectionHelper(prop,spinBox);
+}
+
 void StelDialog::connectDoubleProperty(QSlider *slider, const QString &propName,double minValue, double maxValue)
 {
 	StelProperty* prop = StelApp::getInstance().getStelPropertyManager()->getProperty(propName);
@@ -239,6 +297,24 @@ void StelDialog::connectDoubleProperty(QSlider *slider, const QString &propName,
 
 	//The connection is handled by a helper class. It is automatically destroyed when the slider is destroyed.
 	new QSliderStelPropertyConnectionHelper(prop,minValue,maxValue,slider);
+}
+
+void StelDialog::connectStringProperty(QComboBox *comboBox, const QString &propName)
+{
+	StelProperty* prop = StelApp::getInstance().getStelPropertyManager()->getProperty(propName);
+	Q_ASSERT_X(prop,"StelDialog", "StelProperty does not exist");
+
+	//use a proxy for the connection
+	new QComboBoxStelStringPropertyConnectionHelper(prop,comboBox);
+}
+
+void StelDialog::connectStringProperty(QLineEdit *lineEdit, const QString &propName)
+{
+	StelProperty* prop = StelApp::getInstance().getStelPropertyManager()->getProperty(propName);
+	Q_ASSERT_X(prop,"StelDialog", "StelProperty does not exist");
+
+	//use a proxy for the connection
+	new QLineEditStelPropertyConnectionHelper(prop,lineEdit);
 }
 
 void StelDialog::connectBoolProperty(QAbstractButton *checkBox, const QString &propName)
@@ -249,26 +325,48 @@ void StelDialog::connectBoolProperty(QAbstractButton *checkBox, const QString &p
 	new QAbstractButtonStelPropertyConnectionHelper(prop,checkBox);
 }
 
-#ifdef Q_OS_WIN
-void StelDialog::installKineticScrolling(QList<QWidget *> addscroll)
+void StelDialog::connectBoolProperty(QGroupBox *checkBox, const QString &propName)
 {
-	return; // Temporary disable feature, bug in Qt: https://bugreports.qt-project.org/browse/QTBUG-41299
+	StelProperty* prop = StelApp::getInstance().getStelPropertyManager()->getProperty(propName);
+	Q_ASSERT_X(prop,"StelDialog", "StelProperty does not exist");
 
-	if (StelApp::getInstance().getSettings()->value("gui/flag_enable_kinetic_scrolling", true).toBool() == false)
-		return;
+	new QGroupBoxStelPropertyConnectionHelper(prop,checkBox);
+}
 
-	foreach(QWidget * w, addscroll)
+bool StelDialog::askConfirmation(const QString &message)
+{
+	return (QMessageBox::warning(&StelMainView::getInstance(), q_("Attention!"), message, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes);
+}
+
+void StelDialog::messageBox(const QString &title, const QString &message)
+{
+	QMessageBox::information(&StelMainView::getInstance(), title, message);
+}
+
+void StelDialog::enableKineticScrolling(bool b)
+{
+	if (kineticScrollingList.length()==0) return;
+	if (b)
 	{
-		QScroller::grabGesture(w, QScroller::LeftMouseButtonGesture);
-		QScroller::scroller(w);
+		for (auto* w : std::as_const(kineticScrollingList))
+		{
+			QScroller::grabGesture(w, QScroller::LeftMouseButtonGesture);
+			QScroller::scroller(w); // WHAT DOES THIS DO? We don't use the return value.
+		}
+	}
+	else
+	{
+		for (auto* w : std::as_const(kineticScrollingList))
+		{
+			QScroller::ungrabGesture(w);
+			// QScroller::scroller(w);
+		}
 	}
 }
-#endif
 
-
-void StelDialog::updateNightModeProperty()
+void StelDialog::updateNightModeProperty(bool n)
 {
-	dialog->setProperty("nightMode", StelApp::getInstance().getVisionModeNight());
+	dialog->setProperty("nightMode", n);
 }
 
 void StelDialog::handleMovedTo(QPoint newPos)
@@ -282,20 +380,20 @@ void StelDialog::handleDialogSizeChanged(QSizeF size)
 {
 	QSettings *conf=StelApp::getInstance().getSettings();
 	Q_ASSERT(conf);
-	conf->setValue("DialogSizes/" + dialogName, QString("%1,%2").arg((int)size.width()).arg((int)size.height()));
+	conf->setValue("DialogSizes/" + dialogName, QString("%1,%2").arg(static_cast<int>(size.width())).arg(static_cast<int>(size.height())));
 }
 
 
 //// --- Implementation of StelDialog_p.hpp classes follow ---
 
-QAbstractButtonStelPropertyConnectionHelper::QAbstractButtonStelPropertyConnectionHelper(StelProperty *prop, QAbstractButton *button)
-	:StelPropertyProxy(prop,button), button(button)
+QAbstractButtonStelPropertyConnectionHelper::QAbstractButtonStelPropertyConnectionHelper(StelProperty *pr, QAbstractButton *button)
+	:StelPropertyProxy(pr,button), button(button)
 {
 	QVariant val = prop->getValue();
 	bool ok = val.canConvert<bool>();
 	Q_ASSERT_X(ok,"QAbstractButtonStelPropertyConnectionHelper","Can not convert to bool datatype");
-	Q_UNUSED(ok);
-	onPropertyChanged(val);
+	Q_UNUSED(ok)
+	QAbstractButtonStelPropertyConnectionHelper::onPropertyChanged(val);
 
 	//in this direction, we can directly connect because Qt supports QVariant slots with the new syntax
 	connect(button, &QAbstractButton::toggled, prop, &StelProperty::setValue);
@@ -309,14 +407,35 @@ void QAbstractButtonStelPropertyConnectionHelper::onPropertyChanged(const QVaria
 	button->blockSignals(b);
 }
 
-QComboBoxStelPropertyConnectionHelper::QComboBoxStelPropertyConnectionHelper(StelProperty *prop, QComboBox *combo)
-	:StelPropertyProxy(prop,combo), combo(combo)
+QGroupBoxStelPropertyConnectionHelper::QGroupBoxStelPropertyConnectionHelper(StelProperty *pr, QGroupBox *box)
+	:StelPropertyProxy(pr,box), box(box)
+{
+	QVariant val = prop->getValue();
+	bool ok = val.canConvert<bool>();
+	Q_ASSERT_X(ok,"QGroupBoxStelPropertyConnectionHelper","Can not convert to bool datatype");
+	Q_UNUSED(ok)
+	QGroupBoxStelPropertyConnectionHelper::onPropertyChanged(val);
+
+	//in this direction, we can directly connect because Qt supports QVariant slots with the new syntax
+	connect(box, &QGroupBox::toggled, prop, &StelProperty::setValue);
+}
+
+void QGroupBoxStelPropertyConnectionHelper::onPropertyChanged(const QVariant &value)
+{
+	//block signals to prevent sending the valueChanged signal, changing the property again
+	bool b = box->blockSignals(true);
+	box->setChecked(value.toBool());
+	box->blockSignals(b);
+}
+
+QComboBoxStelPropertyConnectionHelper::QComboBoxStelPropertyConnectionHelper(StelProperty *pr, QComboBox *combo)
+	:StelPropertyProxy(pr,combo), combo(combo)
 {
 	QVariant val = prop->getValue();
 	bool ok = val.canConvert<int>();
 	Q_ASSERT_X(ok,"QComboBoxStelPropertyConnectionHelper","Can not convert to int datatype");
-	Q_UNUSED(ok);
-	onPropertyChanged(val);
+	Q_UNUSED(ok)
+	QComboBoxStelPropertyConnectionHelper::onPropertyChanged(val);
 
 	//in this direction, we can directly connect because Qt supports QVariant slots with the new syntax
 	connect(combo, static_cast<void (QComboBox::*)(int)>(&QComboBox::activated),prop,&StelProperty::setValue);
@@ -329,16 +448,60 @@ void QComboBoxStelPropertyConnectionHelper::onPropertyChanged(const QVariant &va
 	combo->setCurrentIndex(value.toInt());
 	combo->blockSignals(b);
 }
+QComboBoxStelStringPropertyConnectionHelper::QComboBoxStelStringPropertyConnectionHelper(StelProperty *pr, QComboBox *combo)
+	:StelPropertyProxy(pr,combo), combo(combo)
+{
+	QVariant val = prop->getValue();
+	bool ok = val.canConvert<QString>();
+	Q_ASSERT_X(ok,"QComboBoxStelStringPropertyConnectionHelper","Can not convert to QString datatype");
+	Q_UNUSED(ok)
+	QComboBoxStelStringPropertyConnectionHelper::onPropertyChanged(val);
 
+	//in this direction, we can directly connect because Qt supports QVariant slots with the new syntax
+#if (QT_VERSION>=QT_VERSION_CHECK(5, 14, 0))
+	connect(combo, static_cast<void (QComboBox::*)(const QString &)>(&QComboBox::textActivated),prop,&StelProperty::setValue);
+#else
+	connect(combo, static_cast<void (QComboBox::*)(const QString &)>(&QComboBox::activated),prop,&StelProperty::setValue);
+#endif
+}
 
-QSpinBoxStelPropertyConnectionHelper::QSpinBoxStelPropertyConnectionHelper(StelProperty *prop, QSpinBox *spin)
-	:StelPropertyProxy(prop,spin), spin(spin)
+void QComboBoxStelStringPropertyConnectionHelper::onPropertyChanged(const QVariant &value)
+{
+	//block signals to prevent sending the valueChanged signal, changing the property again
+	bool b = combo->blockSignals(true);
+	combo->setCurrentText(value.toString());
+	combo->blockSignals(b);
+}
+
+QLineEditStelPropertyConnectionHelper::QLineEditStelPropertyConnectionHelper(StelProperty *pr, QLineEdit *edit)
+	:StelPropertyProxy(pr,edit), edit(edit)
+{
+	QVariant val = prop->getValue();
+	bool ok = val.canConvert<int>();
+	Q_ASSERT_X(ok,"QLineEditStelPropertyConnectionHelper","Can not convert to int datatype");
+	Q_UNUSED(ok)
+	QLineEditStelPropertyConnectionHelper::onPropertyChanged(val);
+
+	//in this direction, we can directly connect because Qt supports QVariant slots with the new syntax
+	connect(edit, static_cast<void (QLineEdit::*)(const QString&)>(&QLineEdit::textEdited),prop,&StelProperty::setValue);
+}
+
+void QLineEditStelPropertyConnectionHelper::onPropertyChanged(const QVariant &value)
+{
+	//block signals to prevent sending the valueChanged signal, changing the property again
+	bool b = edit->blockSignals(true);
+	edit->setText(value.toString());
+	edit->blockSignals(b);
+}
+
+QSpinBoxStelPropertyConnectionHelper::QSpinBoxStelPropertyConnectionHelper(StelProperty *pr, QSpinBox *spin)
+	:StelPropertyProxy(pr,spin), spin(spin)
 {
 	QVariant val = prop->getValue();
 	bool ok = val.canConvert<int>();
 	Q_ASSERT_X(ok,"QSpinBoxStelPropertyConnectionHelper","Can not convert to int datatype");
-	Q_UNUSED(ok);
-	onPropertyChanged(val);
+	Q_UNUSED(ok)
+	QSpinBoxStelPropertyConnectionHelper::onPropertyChanged(val);
 
 	//in this direction, we can directly connect because Qt supports QVariant slots with the new syntax
 	connect(spin, static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),prop,&StelProperty::setValue);
@@ -352,14 +515,14 @@ void QSpinBoxStelPropertyConnectionHelper::onPropertyChanged(const QVariant &val
 	spin->blockSignals(b);
 }
 
-QDoubleSpinBoxStelPropertyConnectionHelper::QDoubleSpinBoxStelPropertyConnectionHelper(StelProperty *prop, QDoubleSpinBox *spin)
-	:StelPropertyProxy(prop,spin), spin(spin)
+QDoubleSpinBoxStelPropertyConnectionHelper::QDoubleSpinBoxStelPropertyConnectionHelper(StelProperty *pr, QDoubleSpinBox *spin)
+	:StelPropertyProxy(pr,spin), spin(spin)
 {
 	QVariant val = prop->getValue();
 	bool ok = val.canConvert<double>();
 	Q_ASSERT_X(ok,"QDoubleSpinBoxStelPropertyConnectionHelper","Can not convert to double datatype");
-	Q_UNUSED(ok);
-	onPropertyChanged(val);
+	Q_UNUSED(ok)
+	QDoubleSpinBoxStelPropertyConnectionHelper::onPropertyChanged(val);
 
 	//in this direction, we can directly connect because Qt supports QVariant slots with the new syntax
 	connect(spin, static_cast<void (QDoubleSpinBox::*)(double)>(&QDoubleSpinBox::valueChanged),prop,&StelProperty::setValue);
@@ -373,36 +536,58 @@ void QDoubleSpinBoxStelPropertyConnectionHelper::onPropertyChanged(const QVarian
 	spin->blockSignals(b);
 }
 
-QSliderStelPropertyConnectionHelper::QSliderStelPropertyConnectionHelper(StelProperty *prop, double minValue, double maxValue, QSlider *slider)
-	: StelPropertyProxy(prop,slider),slider(slider),minValue(minValue),maxValue(maxValue)
+AngleSpinBoxStelPropertyConnectionHelper::AngleSpinBoxStelPropertyConnectionHelper(StelProperty *pr, AngleSpinBox *spin)
+	:StelPropertyProxy(pr,spin), spin(spin)
 {
 	QVariant val = prop->getValue();
 	bool ok = val.canConvert<double>();
-	Q_ASSERT_X(ok,"QSliderStelPropertyConnectionHelper","Can not convert to double datatype");
-	Q_UNUSED(ok);
+	Q_ASSERT_X(ok,"AngleSpinBoxStelPropertyConnectionHelper","Can not convert to double datatype");
+	Q_UNUSED(ok)
+	AngleSpinBoxStelPropertyConnectionHelper::onPropertyChanged(val);
 
-	dRange = maxValue - minValue;
-	onPropertyChanged(val);
-
-	connect(slider,SIGNAL(valueChanged(int)),this,SLOT(sliderIntValueChanged(int)));
+	//in this direction, we can directly connect because Qt supports QVariant slots with the new syntax
+	connect(spin, static_cast<void (AngleSpinBox::*)(double)>(&AngleSpinBox::valueChangedDeg),prop,&StelProperty::setValue);
 }
 
-QSliderStelPropertyConnectionHelper::QSliderStelPropertyConnectionHelper(StelProperty *prop, int minValue, int maxValue, QSlider *slider)
-	: StelPropertyProxy(prop,slider),slider(slider),minValue(minValue),maxValue(maxValue)
+void AngleSpinBoxStelPropertyConnectionHelper::onPropertyChanged(const QVariant &value)
+{
+	//block signals to prevent sending the valueChanged signal, changing the property again
+	bool b = spin->blockSignals(true);
+	spin->setDegrees(value.toDouble());
+	spin->blockSignals(b);
+}
+
+
+QSliderStelPropertyConnectionHelper::QSliderStelPropertyConnectionHelper(StelProperty *pr, double minValue, double maxValue, QSlider *slider)
+	: StelPropertyProxy(pr,slider),slider(slider),minValue(minValue),maxValue(maxValue)
 {
 	QVariant val = prop->getValue();
 	bool ok = val.canConvert<double>();
 	Q_ASSERT_X(ok,"QSliderStelPropertyConnectionHelper","Can not convert to double datatype");
-	Q_UNUSED(ok);
+	Q_UNUSED(ok)
 
 	dRange = maxValue - minValue;
-	onPropertyChanged(val);
+	QSliderStelPropertyConnectionHelper::onPropertyChanged(val);
 
-	connect(slider,SIGNAL(valueChanged(int)),this,SLOT(sliderIntValueChanged(int)));
+	connect(slider,&QSlider::valueChanged,this,&QSliderStelPropertyConnectionHelper::sliderIntValueChanged);
+}
+
+QSliderStelPropertyConnectionHelper::QSliderStelPropertyConnectionHelper(StelProperty *pr, int minValue, int maxValue, QSlider *slider)
+	: StelPropertyProxy(pr,slider),slider(slider),minValue(minValue),maxValue(maxValue)
+{
+	QVariant val = prop->getValue();
+	bool ok = val.canConvert<double>();
+	Q_ASSERT_X(ok,"QSliderStelPropertyConnectionHelper","Can not convert to double datatype");
+	Q_UNUSED(ok)
+
+	dRange = maxValue - minValue;
+	QSliderStelPropertyConnectionHelper::onPropertyChanged(val);
+
+	connect(slider,&QSlider::valueChanged,this,&QSliderStelPropertyConnectionHelper::sliderIntValueChanged);
 }
 void QSliderStelPropertyConnectionHelper::sliderIntValueChanged(int val)
 {
-	double dVal = ((val - slider->minimum()) / (double)(slider->maximum() - slider->minimum())) * dRange + minValue;
+	double dVal = ((val - slider->minimum()) / static_cast<double>(slider->maximum() - slider->minimum())) * dRange + minValue;
 	prop->setValue(dVal);
 }
 

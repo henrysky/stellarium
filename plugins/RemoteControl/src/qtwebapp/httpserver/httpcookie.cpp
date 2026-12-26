@@ -30,9 +30,8 @@ HttpCookie::HttpCookie(const QByteArray source)
     maxAge=0;
     secure=false;
     QList<QByteArray> list=splitCSV(source);
-    foreach(QByteArray part, list)
+    for (auto part : list)
     {
-
         // Split the part into name and value
         QByteArray name;
         QByteArray value;

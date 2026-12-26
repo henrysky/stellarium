@@ -21,40 +21,50 @@
   This is the vertex shader for solar system object rendering
  */
 
-attribute highp vec4 vertex; // vertex projected by CPU
-attribute mediump vec2 texCoord;
-attribute highp vec4 unprojectedVertex; //original vertex coordinate (in km for OBJ models, in AU otherwise)
+ATTRIBUTE highp vec4 vertex; // vertex projected by CPU
+ATTRIBUTE mediump vec2 texCoord;
+#ifndef PROJECTOR_PRESENT
+ATTRIBUTE highp vec4 unprojectedVertex; //original vertex coordinate (in km for OBJ models, in AU otherwise)
+#endif
 #ifdef IS_OBJ
-    attribute mediump vec3 normalIn; // OBJs have pre-calculated normals
+    ATTRIBUTE mediump vec3 normalIn; // OBJs have pre-calculated normals
 #endif
 
 uniform highp mat4 projectionMatrix;
 #ifdef SHADOWMAP
 uniform highp mat4 shadowMatrix;
-varying highp vec4 shadowCoord;
+VARYING highp vec4 shadowCoord;
 #endif
 
-varying mediump vec2 texc; //texture coord
-varying highp vec3 P; //original unprojected position (in AU)
+VARYING mediump vec2 texc; //texture coord
+VARYING highp vec3 P; //original unprojected position (in AU)
 
 #ifdef IS_MOON
     //Luna uses normal mapping
-    varying highp vec3 normalX;
-    varying highp vec3 normalY;
-    varying highp vec3 normalZ;
+    VARYING highp vec3 normalX;
+    VARYING highp vec3 normalY;
+    VARYING highp vec3 normalZ;
 #else
-    varying mediump vec3 normalVS;
-    //normal objects use gourard shading
+    VARYING mediump vec3 normalVS;
+    //normal objects use gouraud shading
     //good enough for our spheres
     uniform highp vec3 lightDirection;
-    varying mediump float lambertIllum;
+#endif
+
+#ifdef PROJECTOR_PRESENT
+uniform float sphereScale;
 #endif
 
 void main()
 {
+#ifdef PROJECTOR_PRESENT
+	highp vec4 unprojectedVertex = vertex;
+	gl_Position = projectionMatrix*vec4(project(sphereScale*vertex.xyz), 1);
+#else
     gl_Position = projectionMatrix * vertex;
+#endif
     texc = texCoord;
-    
+
 #ifdef SHADOWMAP
     shadowCoord = shadowMatrix * unprojectedVertex; //uses the km data for better accuracy
 #endif
@@ -62,7 +72,7 @@ void main()
     //OBJ uses imported normals
     //assume it is pre-normalized by the importer
     normalVS = normalIn;
-    
+
     //The unprojectedVertex here is in km, so we have to scale to AU
     P = unprojectedVertex.xyz / 149597870.691;
 #else
@@ -71,14 +81,19 @@ void main()
     //other objects use the spherical normals
     highp vec3 normal = normalize(unprojectedVertex.xyz);
     #ifdef IS_MOON
-        normalX = normalize(cross(vec3(0,0,1), normal));
-        normalY = normalize(cross(normal, normalX));
+        if (abs(normal.z)==1.0) // avoid invalid pole anomaly
+        {
+            normalX=vec3(0);
+            normalY=vec3(0);
+        }
+        else
+        {
+            normalX = normalize(cross(vec3(0,0,1), normal));
+            normalY = normalize(cross(normal, normalX));
+        }
         normalZ = normal;
     #else
         normalVS = normal;
-        //simple Lambert illumination
-        mediump float c = dot(lightDirection, normal);
-        lambertIllum = clamp(c, 0.0, 1.0);
     #endif
 #endif
 }

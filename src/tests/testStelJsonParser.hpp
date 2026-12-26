@@ -17,11 +17,11 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _TESTSTELJSONPARSER_HPP_
-#define _TESTSTELJSONPARSER_HPP_
+#ifndef TESTSTELJSONPARSER_HPP
+#define TESTSTELJSONPARSER_HPP
 
 #include <QObject>
-#include <QTest>
+#include <QtTest>
 
 class TestStelJsonParser : public QObject
 {
@@ -31,9 +31,11 @@ private slots:
 	void testBase();
 	void benchmarkParse();
 	void testErrors();
+	void testWriteParse();
+
 private:
 	QByteArray largeJsonBuff;
 	QByteArray listJsonBuff;
 };
 
-#endif // _TESTSTELJSONPARSER_HPP_
+#endif // _TESTSTELJSONPARSER_HPP

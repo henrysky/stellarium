@@ -17,19 +17,17 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _METEORSHOWER_HPP_
-#define _METEORSHOWER_HPP_
+#ifndef METEORSHOWER_HPP
+#define METEORSHOWER_HPP
 
 #include "MeteorObj.hpp"
 #include "MeteorShowersMgr.hpp"
-#include "StelFader.hpp"
 #include "StelObject.hpp"
-#include "StelPainter.hpp"
-#include "StelTextureTypes.hpp"
 #include "StelTranslator.hpp"
 
 //! @class MeteorShower
-//! A MeteorShower object represents one meteor shower on the sky.
+//! @brief A MeteorShower object represents one meteor shower on the sky.
+//!
 //! Details about the meteor showers are passed using a QVariant which contains
 //! a map of data from the json file.
 //! @ingroup meteorShowers
@@ -39,7 +37,7 @@ class MeteorShower : public StelObject
 public:
 	static const QString METEORSHOWER_TYPE;
 
-	//! @enum Meteor Shower status.
+	//! @brief Meteor Shower status.
 	enum Status {
 		INVALID,          // not initialized properly
 		UNDEFINED,        // it's loaded but with 'activity' undefined
@@ -49,22 +47,25 @@ public:
 	};
 
 	//! @struct Activity
-	typedef struct
+	struct Activity
 	{
 		int year;                  //! The catalog year (0 for generic)
 		int zhr;                   //! The ZHR on peak
 		QList<int> variable;       //! The ZHR range when it's variable
-		QDate start;               //! Initial date of activity
-		QDate finish;              //! Last date of activity
-		QDate peak;                //! Peak activity
-	} Activity;
+		double start;              //! Initial solar longitude (J2000) of activity
+		double finish;             //! Last solar longitude (J2000) of activity
+		double peak;               //! Peak solar longitude (J2000) of activity
+		int disttype;              //! Distribution type (0 for Gauss, 1 for Lorentz)
+		float b1;                  //! B slope before peak
+		float b2;                  //! B slope after peak
+	};
 
 	//! Constructor
 	//! @param map QVariantMap containing all the data about a Meteor Shower.
 	MeteorShower(MeteorShowersMgr* mgr, const QVariantMap& map);
 
 	//! Destructor
-	~MeteorShower();
+	~MeteorShower() override;
 
 	//! Update
 	//! @param deltaTime the time increment in seconds since the last call.
@@ -74,14 +75,14 @@ public:
 	void draw(StelCore *core);
 
 	//! Checks if we have generic data for a given date
-	//! @param date QDate
+	//! @param solLong the Solar longitude (J2000)
 	//! @return Activity
-	Activity hasGenericShower(QDate date, bool &found) const;
+	Activity hasGenericShower(double solLong, bool &found) const;
 
 	//! Checks if we have confirmed data for a given date
-	//! @param date QDate
+	//! @param solLong the Solar longitude (J2000)
 	//! @return Activity
-	Activity hasConfirmedShower(QDate date, bool &found) const;
+	Activity hasConfirmedShower(double solLong, bool &found) const;
 
 	//! Checks if this meteor shower is being displayed or not
 	//! @return true if it's being displayed
@@ -95,10 +96,6 @@ public:
 	//! @return status
 	Status getStatus() { return m_status; }
 
-	//! Gets the peak
-	//! @return peak
-	QDate getPeak() { return m_activity.peak; }
-
 	//! Gets the current ZHR
 	//! @return ZHR
 	int getZHR() { return m_activity.zhr; }
@@ -106,26 +103,30 @@ public:
 	//
 	// Methods defined in StelObject class
 	//
-	virtual QString getInfoString(const StelCore* core, const InfoStringGroup& flags) const;
+	QString getInfoString(const StelCore* core, const InfoStringGroup& flags) const override;
 
 	//! Return a map like StelObject, but with a few extra tags:
 	// TODO: Describe the fields!
-	//! - status
+	//! - status (generic-data|confirmed-data|inactive)
 	//! - id
 	//! - type (translated string "meteor shower")
-	//! - speed (km/s)
-	//! - pop-idx (population index)
+	//! - velocity (km/s)
+	//! - population-index
 	//! - parent
-	//! - zhr-max (information string)
-	virtual QVariantMap getInfoMap(const StelCore *core) const;
-	virtual QString getType(void) const { return METEORSHOWER_TYPE; }
-	virtual QString getID(void) const { return m_showerID; }
-	virtual QString getEnglishName(void) const { return m_designation.trimmed(); }
-	virtual QString getNameI18n(void) const	{ return q_(m_designation.trimmed()); }
-	virtual Vec3d getJ2000EquatorialPos(const StelCore*) const { return m_position; }
-	virtual float getSelectPriority(const StelCore*) const { return -4.0; }
-	virtual Vec3f getInfoColor(void) const;
-	virtual double getAngularSize(const StelCore*) const { return 0.001; }
+	//! - zhr-max
+	//! - solar_long_J2000: Solar ecliptical longitude, J2000
+	QVariantMap getInfoMap(const StelCore *core) const override;
+	QString getType(void) const override { return METEORSHOWER_TYPE; }
+	QString getObjectType(void) const override { return N_("meteor shower"); }
+	QString getObjectTypeI18n(void) const override { return q_(getObjectType()); }
+	QString getID(void) const override { return m_showerID; }
+	QString getEnglishName(void) const override { return m_designation.trimmed(); }
+	QString getNameI18n(void) const override	{ return q_(m_designation.trimmed()); }
+	Vec3d getJ2000EquatorialPos(const StelCore*) const override { return m_position; }
+	float getSelectPriority(const StelCore*) const override { return -4.0; }
+
+	//! @return approximate Julian day calculated from solar longitude (J2000)
+	static double JDfromSolarLongitude(double solarLong, int year);
 
 private:
 	MeteorShowersMgr* m_mgr;           //! MeteorShowersMgr instance
@@ -134,12 +135,13 @@ private:
 	// data from catalog
 	QString m_showerID;                //! The ID of the meteor shower
 	QString m_designation;             //! The designation of the meteor shower
+	QString m_IAUNumber;               //! IAU Number of the meteor shower
 	QList<Activity> m_activities;      //! Activity list
 	int m_speed;                       //! Speed of meteors
 	float m_rAlphaPeak;                //! R.A. for radiant of meteor shower on the peak day
 	float m_rDeltaPeak;                //! Dec. for radiant of meteor shower on the peak day
-	float m_driftAlpha;                //! Drift of R.A. for each day from peak
-	float m_driftDelta;                //! Drift of Dec. for each day from peak
+	float m_driftAlpha;                //! Drift of R.A. for each degree of solar longitude from peak
+	float m_driftDelta;                //! Drift of Dec. for each degree of solar longitude from peak
 	QString m_parentObj;               //! Parent object for meteor shower
 	float m_pidx;                      //! The population index
 	QList<Meteor::ColorPair> m_colors; //! <colorName, 0-100>
@@ -152,20 +154,16 @@ private:
 
 	QList<MeteorObj*> m_activeMeteors; //! List with all the active meteors
 
+	double eclJ2000;                   //! Ecliptic on J2000.0 epoch
+
 	//! Draws the radiant
 	void drawRadiant(StelCore* core);
 
 	//! Draws all active meteors
 	void drawMeteors(StelCore* core);
 
-	//! Calculates the ZHR using normal distribution
-	//! @param current julian day
-	int calculateZHR(const double& currentJD);
-
-	//! Gets the mean solar longitude for a specified date (approximate formula)
-	//! @param date QDate
-	//! @return solar longitude in degree
-	static QString getSolarLongitude(QDate date);
+	//! Calculates the ZHR using two types of distribution function
+	int calculateZHR(StelCore* core);
 };
 
-#endif /*_METEORSHOWER_HPP_*/
+#endif /* METEORSHOWER_HPP */

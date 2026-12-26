@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef STELPROPERTYSERVICE_HPP_
-#define STELPROPERTYSERVICE_HPP_
+#ifndef STELPROPERTYSERVICE_HPP
+#define STELPROPERTYSERVICE_HPP
 
 #include "AbstractAPIService.hpp"
 #include "StelPropertyMgr.hpp"
@@ -33,15 +33,15 @@ class StelPropertyService : public AbstractAPIService
 {
 	Q_OBJECT
 public:
-	StelPropertyService(QObject* parent = Q_NULLPTR);
+	StelPropertyService(QObject* parent = nullptr);
 
-	virtual QLatin1String getPath() const Q_DECL_OVERRIDE { return QLatin1String("stelproperty"); }
+	QLatin1String getPath() const override { return QLatin1String("stelproperty"); }
 	//! @brief Implements the HTTP GET method
 	//! @see \ref rcStelPropertyServiceGET
-	virtual void get(const QByteArray& operation,const APIParameters& parameters, APIServiceResponse& response) Q_DECL_OVERRIDE;
+	void get(const QByteArray& operation,const APIParameters& parameters, APIServiceResponse& response) override;
 	//! @brief Implements the HTTP POST method
 	//! @see \ref rcStelPropertyServicePOST
-	virtual void post(const QByteArray &operation, const APIParameters &parameters, const QByteArray &data, APIServiceResponse &response) Q_DECL_OVERRIDE;
+	void post(const QByteArray &operation, const APIParameters &parameters, const QByteArray &data, APIServiceResponse &response) override;
 private:
 	StelPropertyMgr* propMgr;
 };

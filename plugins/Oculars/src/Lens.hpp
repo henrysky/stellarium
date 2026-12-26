@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef LENS_HPP_
-#define LENS_HPP_
+#ifndef LENS_HPP
+#define LENS_HPP
 
 #include <QObject>
 #include <QString>
@@ -31,13 +31,13 @@ class QSettings;
 class Lens : public QObject
 {
 	Q_OBJECT
-	Q_PROPERTY(QString name READ getName WRITE setName)
+	Q_PROPERTY(QString name     READ getName      WRITE setName)
 	Q_PROPERTY(double multipler READ getMultipler WRITE setMultipler)
 
 public:
 	Lens();
 	Q_INVOKABLE Lens(const QObject& other);
-	virtual ~Lens();
+	~Lens() override;
 	static Lens* lensFromSettings(QSettings* theSettings, int lensIndex);
 	void writeToSettings(QSettings * settings, const int index);
 	static Lens* lensModel();
@@ -51,6 +51,7 @@ public:
 private:
 	QString m_name;
 	double m_multipler;
+	static const QMap<int, QString> mapping;
 };
 
 #endif

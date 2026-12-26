@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELOPENGLARRAY_HPP_
-#define _STELOPENGLARRAY_HPP_
+#ifndef STELOPENGLARRAY_HPP
+#define STELOPENGLARRAY_HPP
 
 #include "VecMath.hpp"
 
@@ -29,6 +29,7 @@
 #include <QVector>
 
 class StelOBJ;
+struct StelVertexArray;
 class QOpenGLFunctions;
 
 Q_DECLARE_LOGGING_CATEGORY(stelOpenGLArray)
@@ -80,6 +81,7 @@ public:
 	//! @param useTangents Whether to also load tangent/bitangent data, or skip it to save GL memory
 	//! @note Requires a valid bound GL context
 	bool load(const StelOBJ* obj, bool useTangents = true);
+	bool load(const StelVertexArray& array);
 
 	//! Binds this array for drawing/manipulating with OpenGL
 	//! @note Requires a valid bound GL context
@@ -98,7 +100,7 @@ public:
 	//! Does not bind the array first.
 	inline void draw(int offset, int count) const
 	{
-		gl->glDrawElements(GL_TRIANGLES, count, m_indexBufferType, reinterpret_cast<const GLvoid*>(offset * m_indexBufferTypeSize));
+		gl->glDrawElements(GL_TRIANGLES, count, m_indexBufferType, reinterpret_cast<const GLvoid*>(static_cast<unsigned long long>(offset) * m_indexBufferTypeSize));
 	}
 
 	//! Returns the buffer used for the vertex data.
@@ -150,4 +152,4 @@ private:
 	static bool s_intElementBuffersSupported;
 };
 
-#endif // _STELOPENGLARRAY_HPP_
+#endif // STELOPENGLARRAY_HPP

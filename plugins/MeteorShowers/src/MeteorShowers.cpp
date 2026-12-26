@@ -23,12 +23,14 @@
 #include "StelApp.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelObjectMgr.hpp"
-#include "StelTextureMgr.hpp"
+#include "StelPainter.hpp"
 #include "StelUtils.hpp"
+#include "SolarSystem.hpp"
 
 MeteorShowers::MeteorShowers(MeteorShowersMgr* mgr)
 	: m_mgr(mgr)
 {
+	setObjectName("MeteorShowers");
 	GETSTELMODULE(StelObjectMgr)->registerStelObjectMgr(this);
 }
 
@@ -40,7 +42,7 @@ MeteorShowers::~MeteorShowers()
 void MeteorShowers::update(double deltaTime)
 {
 	StelCore* core = StelApp::getInstance().getCore();
-	foreach (const MeteorShowerP& ms, m_meteorShowers)
+	for (const auto& ms : std::as_const(m_meteorShowers))
 	{
 		ms->update(core, deltaTime);
 	}
@@ -48,7 +50,10 @@ void MeteorShowers::update(double deltaTime)
 
 void MeteorShowers::draw(StelCore* core)
 {
-	foreach (const MeteorShowerP& ms, m_meteorShowers)
+	if(!core->getFlagClearSky())
+		return;
+
+	for (const auto& ms : std::as_const(m_meteorShowers))
 	{
 		ms->draw(core);
 	}
@@ -78,26 +83,25 @@ void MeteorShowers::drawPointer(StelCore* core)
 		return;
 	}
 
-	const Vec3f& c(obj->getInfoColor());
-	painter.setColor(c[0],c[1],c[2]);
+	painter.setColor(obj->getInfoColor());
 	m_mgr->getPointerTexture()->bind();
 
 	painter.setBlending(true);
-
-	float size = obj->getAngularSize(core) * M_PI / 180. * painter.getProjector()->getPixelPerRadAtCenter();
-	size += 20.f + 10.f * qSin(2.f * StelApp::getInstance().getTotalRunTime());
-
-	painter.drawSprite2dMode(screenpos[0]-size/2, screenpos[1]-size/2, 10.f, 90);
-	painter.drawSprite2dMode(screenpos[0]-size/2, screenpos[1]+size/2, 10.f, 0);
-	painter.drawSprite2dMode(screenpos[0]+size/2, screenpos[1]+size/2, 10.f, -90);
-	painter.drawSprite2dMode(screenpos[0]+size/2, screenpos[1]-size/2, 10.f, -180);
+	const float scale = StelApp::getInstance().getScreenScale();
+	const float size = (20.f + 10.f * sinf(2.f * static_cast<float>(StelApp::getInstance().getTotalRunTime()))) * scale;
+	const float radius = 10 * scale;
+	const float x = screenpos[0], y = screenpos[1];
+	painter.drawSprite2dModeNoDeviceScale(x-size/2, y-size/2, radius, 90);
+	painter.drawSprite2dModeNoDeviceScale(x-size/2, y+size/2, radius, 0);
+	painter.drawSprite2dModeNoDeviceScale(x+size/2, y+size/2, radius, -90);
+	painter.drawSprite2dModeNoDeviceScale(x+size/2, y-size/2, radius, -180);
 	painter.setColor(1, 1, 1, 0);
 }
 
 void MeteorShowers::loadMeteorShowers(const QVariantMap& map)
 {
 	m_meteorShowers.clear();
-	foreach(QString msKey, map.keys())
+	for (auto &msKey : map.keys())
 	{
 		QVariantMap msData = map.value(msKey).toMap();
 		msData["showerID"] = msKey;
@@ -110,40 +114,65 @@ void MeteorShowers::loadMeteorShowers(const QVariantMap& map)
 	}
 }
 
-QList<MeteorShowers::SearchResult> MeteorShowers::searchEvents(QDate dateFrom, QDate dateTo) const
+QList<MeteorShowers::SearchResult> MeteorShowers::searchEvents(int year) const
 {
 	QList<SearchResult> result;
 	bool found;
-	QDate date;
 	MeteorShower::Activity a;
 	SearchResult r;
-	foreach(const MeteorShowerP& ms, m_meteorShowers)
+
+	StelCore* core = StelApp::getInstance().getCore();
+	static SolarSystem *ssystem=GETSTELMODULE(SolarSystem);
+	double eclJ2000 = ssystem->getEarth()->getRotObliquity(2451545.0);
+	double ra_equ, dec_equ, solLong, solLongstart, beta;
+	const double currentJD = core->getJD(); // save current JD
+
+	for (const auto& ms : m_meteorShowers)
 	{
-		date = dateFrom;
-		while(date.operator <=(dateTo))
+		double JDstart;
+		StelUtils::getJDFromDate(&JDstart, year, 1, 1, 0, 0, 1);
+		core->setJD(JDstart);
+		core->update(0);
+		StelUtils::rectToSphe(&ra_equ,&dec_equ, ssystem->getSun()->getJ2000EquatorialPos(core));
+		StelUtils::equToEcl(ra_equ, dec_equ, eclJ2000, &solLongstart, &beta);
+		solLongstart = StelUtils::fmodpos(solLongstart, 2.*M_PI) / M_PI_180;
+
+		solLong = 0.;
+		while(solLong < 360.)
 		{
 			found = false;
-			a = ms->hasConfirmedShower(date, found);
+			a = ms->hasConfirmedShower(StelUtils::fmodpos(solLongstart+solLong, 360.), found);
 			r.type = q_("Confirmed");
 			if (!found)
 			{
-				a = ms->hasGenericShower(date, found);
+				a = ms->hasGenericShower(StelUtils::fmodpos(solLongstart+solLong, 360.), found);
 				r.type = q_("Generic");
 			}
 
 			if (found)
 			{
-				r.name = ms->getNameI18n();
-				r.peak = a.peak;
-				r.zhr = a.zhr == -1
-				      ? QString("%1-%2").arg(a.variable.at(0)).arg(a.variable.at(1))
-				      : QString::number(a.zhr);
-				result.append(r);
+				r.code = ms->getID();
+				if (r.code!="ANT")
+				{
+					r.name = ms->getNameI18n();
+					r.peak = a.peak;
+					r.peakyear = year;
+					if (a.zhr == -1) {
+						r.zhrMin = a.variable.at(0);
+						r.zhrMax = a.variable.at(1);
+					} else {
+						r.zhrMin = a.zhr;
+						r.zhrMax = a.zhr;
+					}
+					result.append(r);
+				}
 				break;
 			}
-			date = date.addDays(1);
+			solLong += 1.;
 		}
 	}
+	core->setJD(currentJD);
+	core->update(0);
 	return result;
 }
 
@@ -159,7 +188,7 @@ QList<StelObjectP> MeteorShowers::searchAround(const Vec3d& av, double limitFov,
 	v.normalize();
 	double cosLimFov = qCos(limitFov * M_PI/180.);
 	Vec3d equPos;
-	foreach(const MeteorShowerP& ms, m_meteorShowers)
+	for (const auto& ms : m_meteorShowers)
 	{
 		if (ms->enabled())
 		{
@@ -181,17 +210,14 @@ StelObjectP MeteorShowers::searchByName(const QString& englishName) const
 		return Q_NULLPTR;
 	}
 
-	foreach(const MeteorShowerP& ms, m_meteorShowers)
+	for (const auto& ms : m_meteorShowers)
 	{
-		if (ms->enabled())
+		bool sameEngName = ms->getEnglishName().toUpper() == englishName.toUpper();
+		bool desigIsEngName = ms->getDesignation().toUpper() == englishName.toUpper();
+		bool emptyDesig = ms->getDesignation().isEmpty();
+		if (sameEngName || (desigIsEngName && !emptyDesig))
 		{
-			bool sameEngName = ms->getEnglishName().toUpper() == englishName.toUpper();
-			bool desigIsEngName = ms->getDesignation().toUpper() == englishName.toUpper();
-			bool emptyDesig = ms->getDesignation().isEmpty();
-			if (sameEngName || (desigIsEngName && !emptyDesig))
-			{
-				return qSharedPointerCast<StelObject>(ms);
-			}
+			return qSharedPointerCast<StelObject>(ms);
 		}
 	}
 	return Q_NULLPTR;
@@ -199,7 +225,7 @@ StelObjectP MeteorShowers::searchByName(const QString& englishName) const
 
 StelObjectP MeteorShowers::searchByID(const QString &id) const
 {
-	foreach(const MeteorShowerP& ms, m_meteorShowers)
+	for (const auto& ms : m_meteorShowers)
 	{
 		if (ms->getID() == id)
 			return qSharedPointerCast<StelObject>(ms);
@@ -214,66 +240,34 @@ StelObjectP MeteorShowers::searchByNameI18n(const QString& nameI18n) const
 		return Q_NULLPTR;
 	}
 
-	foreach(const MeteorShowerP& ms, m_meteorShowers)
+	for (const auto& ms : m_meteorShowers)
 	{
-		if (ms->enabled())
+		if (ms->getNameI18n().toUpper() == nameI18n.toUpper())
 		{
-			if (ms->getNameI18n().toUpper() == nameI18n.toUpper())
-			{
-				return qSharedPointerCast<StelObject>(ms);
-			}
+			return qSharedPointerCast<StelObject>(ms);
 		}
 	}
 	return Q_NULLPTR;
 }
 
-QStringList MeteorShowers::listMatchingObjects(const QString& objPrefix, int maxNbItem, bool useStartOfWords, bool inEnglish) const
+QVector<QPair<QString,StelObjectP>> MeteorShowers::listAllObjects(bool inEnglish) const
 {
-	QStringList result;
-	if (!m_mgr->getEnablePlugin() || maxNbItem <= 0)
-	{
-		return result;
-	}
-
-	foreach(const MeteorShowerP& ms, m_meteorShowers)
-	{
-		QString name = inEnglish ? ms->getEnglishName() : ms->getNameI18n();
-		if (!ms->enabled() || !matchObjectName(name, objPrefix, useStartOfWords))
-		{
-			continue;
-		}
-
-		result.append(name);
-		if (result.size() >= maxNbItem)
-		{
-			break;
-		}
-	}
-
-	result.sort();
-	return result;
-}
-
-QStringList MeteorShowers::listAllObjects(bool inEnglish) const
-{
-	QStringList result;
+	QVector<QPair<QString,StelObjectP>> result;
 	if (!m_mgr->getEnablePlugin())
-	{
 		return result;
-	}
 
 	if (inEnglish)
 	{
-		foreach(const MeteorShowerP& ms, m_meteorShowers)
+		for (const auto& ms : m_meteorShowers)
 		{
-			result.append(ms->getEnglishName());
+			result.append({ms->getEnglishName(), StelObjectP(ms)});
 		}
 	}
 	else
 	{
-		foreach(const MeteorShowerP& ms, m_meteorShowers)
+		for (const auto& ms : m_meteorShowers)
 		{
-			result.append(ms->getNameI18n());
+			result.append({ms->getNameI18n(), StelObjectP(ms)});
 		}
 	}
 	return result;

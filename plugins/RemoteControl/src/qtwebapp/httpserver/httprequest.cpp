@@ -233,7 +233,7 @@ void HttpRequest::decodeRequestParams()
 	}
 	// Split the parameters into pairs of value and name
 	QList<QByteArray> list=rawParameters.split('&');
-	foreach (QByteArray part, list)
+	for (auto part : list)
 	{
 		int equalsChar=part.indexOf('=');
 		if (equalsChar>=0)
@@ -255,10 +255,10 @@ void HttpRequest::extractCookies()
 #ifdef SUPERVERBOSE
 	qDebug("HttpRequest: extract cookies");
 #endif
-	foreach(QByteArray cookieStr, headers.values("Cookie"))
+	for (auto cookieStr : headers.values("Cookie"))
 	{
 		QList<QByteArray> list=HttpCookie::splitCSV(cookieStr);
-		foreach(QByteArray part, list)
+		for (auto part : list)
 		{
 #ifdef SUPERVERBOSE
 			qDebug("HttpRequest: found cookie %s",part.data());
@@ -404,7 +404,7 @@ void HttpRequest::parseMultiPartFile()
 	while (!tempFile.atEnd() && !finished && !tempFile.error())
 	{
 #ifdef SUPERVERBOSE
-		qDebug("HttpRequest: reading multpart headers");
+		qDebug("HttpRequest: reading multipart headers");
 #endif
 		QByteArray fieldName;
 		QByteArray fileName;
@@ -443,7 +443,7 @@ void HttpRequest::parseMultiPartFile()
 		}
 
 #ifdef SUPERVERBOSE
-		qDebug("HttpRequest: reading multpart data");
+		qDebug("HttpRequest: reading multipart data");
 #endif
 		QTemporaryFile* uploadedFile=Q_NULLPTR;
 		QByteArray fieldValue;
@@ -467,14 +467,22 @@ void HttpRequest::parseMultiPartFile()
 #ifdef SUPERVERBOSE
 					qDebug("HttpRequest: finishing writing to uploaded file");
 #endif
-					Q_ASSERT(uploadedFile);
-					uploadedFile->resize(uploadedFile->size()-2);
+					if (uploadedFile)
+					{
+						uploadedFile->resize(uploadedFile->size()-2);
+					}
+					else
+					{
+						// An empty file part has no data line and no temp file yet.
+						uploadedFile=new QTemporaryFile();
+						uploadedFile->open();
+					}
 					uploadedFile->flush();
 					uploadedFile->seek(0);
 					parameters.insert(fieldName,fileName);
 					qDebug("HttpRequest: set parameter %s=%s",fieldName.data(),fileName.data());
 					uploadedFiles.insert(fieldName,uploadedFile);
-					qDebug("HttpRequest: uploaded file size is %i",(int) uploadedFile->size());
+					qDebug("HttpRequest: uploaded file size is %i",static_cast<int>(uploadedFile->size()));
 				}
 				if (line.contains(boundary+"--"))
 				{
@@ -518,7 +526,7 @@ void HttpRequest::parseMultiPartFile()
 
 HttpRequest::~HttpRequest()
 {
-	foreach(QByteArray key, uploadedFiles.keys())
+	for (auto key : uploadedFiles.keys())
 	{
 		QTemporaryFile* file=uploadedFiles.value(key);
 		file->close();

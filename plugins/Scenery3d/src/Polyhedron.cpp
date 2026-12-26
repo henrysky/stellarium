@@ -27,17 +27,15 @@
 
 Polyhedron::Polyhedron()
 {
-
 }
 
 Polyhedron::~Polyhedron()
 {
-
 }
 
 void Polyhedron::clear()
 {
-	//TODO this frees the used memory, but about the same number of objects will get re-added soon after in a loop, leading to unnecssary reallocations. optimize?
+	//TODO this frees the used memory, but about the same number of objects will get re-added soon after in a loop, leading to unnecessary reallocations. optimize?
 	polygons.clear();
 	uniqueVerts.clear();
 }
@@ -102,9 +100,9 @@ void Polyhedron::intersect(const Plane &p)
 	QVector<Vec3f> intersectionPoints;
 
 	//Iterate over this polyhedron's polygons
-	for(QVector<SPolygon>::iterator it = polygons.begin(); it != polygons.end();)
+	for (auto it = polygons.begin(); it != polygons.end();)
 	{
-		//Retrive the polygon and intersect it with the specified plane, save the intersection points
+		//Retrieve the polygon and intersect it with the specified plane, save the intersection points
 		(*it).intersect(p, intersectionPoints);
 
 		//If all vertices were clipped, remove the polygon
@@ -155,7 +153,7 @@ void Polyhedron::intersect(const Line &l, const Vec3f &min, const Vec3f &max, QV
 	if(intersect) vertices.append(newPoint);
 }
 
-bool Polyhedron::clip(float p, float q, float &u1, float &u2) const
+bool Polyhedron::clip(float p, float q, float &u1, float &u2)
 {
 	if(p < 0.0f)
 	{
@@ -256,7 +254,7 @@ const QVector<Vec3f> &Polyhedron::getVerts() const
 
 void Polyhedron::render() const
 {
-#if !defined(QT_OPENGL_ES_2)
+#if !QT_CONFIG(opengles2)
 
 	//render each polygon
 	glExtFuncs->glColor3f(0.4f,0.4f,0.4f);

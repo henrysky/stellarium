@@ -1,34 +1,34 @@
-# Swedish translation for stellarium
-# Copyright (c) 2014 Rosetta Contributors and Canonical Ltd 2014
-# This file is distributed under the same license as the stellarium package.
-# FIRST AUTHOR <EMAIL@ADDRESS>, 2014.
-#
+# Translators:
+# cardinot <mcardinot@gmail.com>, 2022
+# Alexander V. Wolf <alex.v.wolf@gmail.com>, 2022
+# Karl Birgersson <birgerssonkarl@outlook.com>, 2024
+# Daniel Nylander <po@danielnylander.se>, 2026
+# 
 msgid ""
 msgstr ""
-"Project-Id-Version: stellarium\n"
-"Report-Msgid-Bugs-To: FULL NAME <EMAIL@ADDRESS>\n"
-"POT-Creation-Date: 2017-04-09 16:51+0700\n"
-"PO-Revision-Date: 2014-08-30 23:23+0000\n"
-"Last-Translator: Anders Jonsson <Unknown>\n"
-"Language-Team: Swedish <sv@li.org>\n"
+"Project-Id-Version: PACKAGE VERSION\n"
+"POT-Creation-Date: 2026-04-05 19:12+0700\n"
+"PO-Revision-Date: 2022-10-21 17:42+0000\n"
+"Last-Translator: Daniel Nylander <po@danielnylander.se>, 2026\n"
+"Language-Team: Swedish (https://app.transifex.com/stellarium/teams/80998/sv/)\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"X-Launchpad-Export-Date: 2017-06-19 06:08+0000\n"
-"X-Generator: Launchpad (build 18416)\n"
+"Language: sv\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #. (itstool) path: component/name
-#: stellarium.appdata.xml:6
+#: org.stellarium.Stellarium.appdata.xml:8
 msgid "Stellarium"
 msgstr "Stellarium"
 
 #. (itstool) path: component/summary
-#: stellarium.appdata.xml:7
+#: org.stellarium.Stellarium.appdata.xml:9
 msgid "Desktop Planetarium"
 msgstr "Skrivbordsplanetarium"
 
 #. (itstool) path: description/p
-#: stellarium.appdata.xml:9
+#: org.stellarium.Stellarium.appdata.xml:11
 msgid ""
 "Stellarium renders 3D photo-realistic skies in real time with OpenGL. It "
 "displays stars, constellations, planets and nebulae, and has many other "
@@ -41,33 +41,58 @@ msgstr ""
 "ljusförorening och en inbyggd skriptmotor."
 
 #. (itstool) path: description/p
-#: stellarium.appdata.xml:10
+#: org.stellarium.Stellarium.appdata.xml:12
 msgid ""
-"Stellarium comes with a star catalogue of about 600 thousand stars and it is "
-"possible to download extra catalogues with up to 210 million stars."
+"Stellarium comes with a star catalogue of about 600 thousand stars and it is"
+" possible to download extra catalogues with up to 220 million stars."
 msgstr ""
-"Stellarium kommer med en stjärnkatalog med ungefär 600000 stjärnor och det "
-"är möjligt att hämta hem extra kataloger med upp till 210 miljoner stjärnor."
+"Stellarium levereras med en katalog med cirka 600 000 stjärnor. Det går att "
+"hämta fler kataloger med sammanlagt upp till 220 miljoner stjärnor."
 
 #. (itstool) path: description/p
-#: stellarium.appdata.xml:11
+#: org.stellarium.Stellarium.appdata.xml:13
 msgid ""
 "Stellarium has multiple sky cultures - see the constellations from the "
-"traditions of Polynesian, Inuit, Navajo, Korean, Lakota, Egyptian and "
-"Chinese astronomers, as well as the traditional Western constellations."
+"traditions of Polynesian, Inuit, Navajo, Korean, Greek and Chinese "
+"astronomers, as well as the traditional Western or official modern "
+"constellations."
 msgstr ""
-"Stellarium har flera stjärnmytologier - se stjärnbilderna enligt "
-"traditionerna hos polynesiska, inuitiska, navajoiska, koreanska, lakotaiska, "
-"egyptiska och kinesiska astronomer, så väl som de traditionella "
-"västerländska stjärnbilderna."
+"Stellarium innehåller flera olika himmelskulturer. Du kan se stjärnbilder "
+"från polynesiska, inuitiska, navajoiska, koreanska, grekiska och kinesiska "
+"traditioner, liksom de traditionella västerländska och officiella moderna "
+"stjärnbilderna."
 
 #. (itstool) path: description/p
-#: stellarium.appdata.xml:12
+#: org.stellarium.Stellarium.appdata.xml:14
 msgid ""
 "It is also possible to visit other planets in the solar system - see what "
 "the sky looked like to the Apollo astronauts, or what the rings of Saturn "
 "looks like from Titan."
 msgstr ""
-"Det är också möjligt att besöka andra planeter i solsystemet - se hur himlen "
-"såg ut för astronauterna på Apollo, eller hur Saturnus ringar ser ut från "
-"Titan."
+"Det går också att besöka andra planeter i solsystemet – se hur himlen såg ut"
+" för Apollo-astronauterna eller hur Saturnus ringar ser ut från Titan."
+
+#. (itstool) path: keywords/keyword
+#: org.stellarium.Stellarium.appdata.xml:17
+msgid "astronomy"
+msgstr "astronomi"
+
+#. (itstool) path: keywords/keyword
+#: org.stellarium.Stellarium.appdata.xml:18
+msgid "planetarium"
+msgstr "planetarium"
+
+#. (itstool) path: keywords/keyword
+#: org.stellarium.Stellarium.appdata.xml:19
+msgid "sky"
+msgstr "himmel"
+
+#. (itstool) path: keywords/keyword
+#: org.stellarium.Stellarium.appdata.xml:20
+msgid "universe"
+msgstr "universum"
+
+#. (itstool) path: component/developer_name
+#: org.stellarium.Stellarium.appdata.xml:144
+msgid "Stellarium team"
+msgstr "Stellariumteamet"

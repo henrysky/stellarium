@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
  
-#ifndef _ADDREMOVELANDSCAPESDIALOG_HPP_
-#define _ADDREMOVELANDSCAPESDIALOG_HPP_
+#ifndef ADDREMOVELANDSCAPESDIALOG_HPP
+#define ADDREMOVELANDSCAPESDIALOG_HPP
 
 #include <QObject>
 #include <QStringList>
@@ -35,19 +35,19 @@ class AddRemoveLandscapesDialog : public StelDialog
 	Q_OBJECT
 public:
 	AddRemoveLandscapesDialog();
-	virtual ~AddRemoveLandscapesDialog();
+	~AddRemoveLandscapesDialog() override;
 
 public slots:
-	void retranslate();
-	//! This function overrides the non-virtual StelDialog::setVisible()
+	void retranslate() override;
+	//! This function overrides StelDialog::setVisible()
 	//! to allow the current landscape to be selected in the list of user
 	//! landscapes (if it is in the list) every time the dialog is displayed.
-	void setVisible(bool);
+	void setVisible(bool) override;
 	void populateLists();
 	
 protected:
 	//! Initialize the dialog widgets and connect the signals/slots.
-	virtual void createDialogContent();
+	void createDialogContent() override;
 	Ui_addRemoveLandscapesDialogForm* ui;
 
 private slots:
@@ -78,4 +78,4 @@ private:
 	void displayMessage(QString title, QString message);
 };
 
-#endif // _ADDREMOVELANDSCAPESDIALOG_
+#endif // ADDREMOVELANDSCAPESDIALOG_HPP

@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _STELFILEMGR_HPP_
-#define _STELFILEMGR_HPP_
+#ifndef STELFILEMGR_HPP
+#define STELFILEMGR_HPP
 
 #define CHECK_FILE "data/ssystem_major.ini"
 
@@ -31,7 +31,7 @@ class QFileInfo;
 
 //! Provides utilities for locating and handling files.
 //! StelFileMgr provides functions for locating files.  It maintains a list of
-//! directories in which to look for files called the search path. Typcially this
+//! directories in which to look for files called the search path. Typically this
 //! includes the Stellarium installation directory, and a per-user settings
 //! directory (on platforms which support it).
 //! The concept is that the StelFileMgr will be asked for a named path, and it
@@ -64,7 +64,7 @@ public:
 	//! of the specified path.  By specifying a flags parameter it is possible to constrain
 	//! the results to those matching various criteria.
 	//! If the path argument is a complete path (is a full path on single root OSes, or
-	//! unambigiously identifies one and only one file on multi-root OSes), it will
+	//! unambiguously identifies one and only one file on multi-root OSes), it will
 	//! be tested for compliance with other conditions - the regular search path will
 	//! not be tested.
 	//! If you wish to search for a non-existing file which is not in the search path
@@ -73,14 +73,14 @@ public:
 	//! @param path the name of the file to search for, for example "textures/fog.png".
 	//! @param flags options which constrain the result.
 	//! @return returns a full path of the file if found, else return an empty path.
-	static QString findFile(const QString& path, Flags flags=(Flags)0);
+	static QString findFile(const QString& path, Flags flags=static_cast<Flags>(0));
 
 	//! List all paths within the search paths that match the argument.
 	//! Similar to findFile(), but unlike it this function doesn't stop
 	//! at the first instance. Instead, it returns a list of paths to all
 	//! instances. The list is ordered, starting with the most external path
 	//! (the first one in fileLocations).
-	static QStringList findFileInAllPaths(const QString& path, const Flags& flags=(Flags)0);
+	static QStringList findFileInAllPaths(const QString& path, const Flags& flags=static_cast<Flags>(0));
 
 	//! Set a set of all possible files/directories in any Stellarium search directory
 	//! @param path the path to search inside, e.g. "landscapes"
@@ -89,7 +89,7 @@ public:
 	//! @return returns a QSet of file and/or directory names, which are available
 	//! in any of the search paths + path.  Returns empty set if none were found
 	//! or the path is invalid (not a directory / not existing).
-	static QSet<QString> listContents(const QString& path, const Flags& flags=(Flags)0, bool recursive=false);
+	static QSet<QString> listContents(const QString& path, const Flags& flags=static_cast<Flags>(0), bool recursive=false);
 
 	//! Get a vector of strings which describes the current search paths.
 	//! @return returns a vector of strings representing the current search paths.
@@ -190,21 +190,35 @@ public:
 	//! @param newDir the new value of the screenshot directory
 	static void setScreenshotDir(const QString& newDir);
 
+	//! This is the directory into which observing lists will be saved.
+	//! It is $HOME on Linux, BSD, Solaris etc.
+	//! It is the user's Desktop on MacOS X (??? - someone please verify this)
+	//! It is ??? on Windows
+	//! @return the path to the directory where observing lists are saved
+	static QString getObsListDir();
+
+	//! Sets the observing lists directory.
+	//! This is set to platform-specific values in the StelFileMgr constructor,
+	//! but it is settable using this function to make it possible to implement
+	//! the command-line option which specifies where observing lists go.
+	//! @param newDir the new value of the observing lists directory
+	static void setObsListDir(const QString& newDir);
+
+
 	//! get the directory for locate files (i18n)
 	//! @return the path to the locale directory or "" if the locale directory could not be found.
 	static QString getLocaleDir();
 
 private:
-
 	//! No one can create an instance.
-	StelFileMgr() {;}
+	StelFileMgr() {}
 
 	//! Check if a (complete) path matches a set of flags
 	//! @param path a complete path
 	//! @param flags a set of StelFileMgr::Flags to test against path
 	//! @return true if path passes all flag tests, else false
 	//! @exception misc
-	static bool fileFlagsCheck(const QFileInfo& thePath, const Flags& flags=(Flags)0);
+	static bool fileFlagsCheck(const QFileInfo& thePath, const Flags& flags=static_cast<Flags>(0));
 
 	static QStringList fileLocations;
 
@@ -214,15 +228,17 @@ private:
 	//! Used to store the screenshot directory
 	static QString screenshotDir;
 
+	//! Used to store the observing list directory
+	static QString obsListDir;
+
 	//! Used to store the application data directory
 	static QString installDir;
 	
 #ifdef Q_OS_WIN
-	//! For internal use - retreives windows special named directories.
-	//! @param csidlId identifier for directoy, e.g. CSIDL_APPDATA
+	//! For internal use - retrieves windows special named directories.
+	//! @param csidlId identifier for directory, e.g. CSIDL_APPDATA
 	static QString getWin32SpecialDirPath(int csidlId);
 #endif
-
 };
 
-#endif // _STELFILEMGR_HPP_
+#endif // STELFILEMGR_HPP

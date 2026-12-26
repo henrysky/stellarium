@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _SCENERY3DDIALOG_P_HPP_
-#define _SCENERY3DDIALOG_P_HPP_
+#ifndef SCENERY3DDIALOG_P_HPP
+#define SCENERY3DDIALOG_P_HPP
 
 #include "S3DEnum.hpp"
 #include "Scenery3d.hpp"
@@ -33,20 +33,20 @@
 class CubemapModeListModel : public QAbstractListModel
 {
 	Q_OBJECT
+
 private:
 	Scenery3d* mgr;
+
 public:
-
-
-	CubemapModeListModel(QObject* parent = Q_NULLPTR) : QAbstractListModel(parent)
+	CubemapModeListModel(QObject* parent = nullptr) : QAbstractListModel(parent)
 	{
 		mgr = GETSTELMODULE(Scenery3d);
 		Q_ASSERT(mgr);
 	}
 
-	int rowCount(const QModelIndex &parent) const
+	int rowCount(const QModelIndex &parent) const override
 	{
-		Q_UNUSED(parent);
+		Q_UNUSED(parent)
 		if(mgr->getIsANGLE())
 		{
 			return 1;
@@ -58,7 +58,7 @@ public:
 		return 3;
 	}
 
-	QVariant data(const QModelIndex &index, int role) const
+	QVariant data(const QModelIndex &index, int role) const override
 	{
 		if(role == Qt::DisplayRole || role == Qt::EditRole)
 		{

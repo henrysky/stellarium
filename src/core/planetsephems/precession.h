@@ -15,8 +15,8 @@ You should have received a copy of the GNU General Public License
 along with this program; if not, write to the Free Software
 Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
-#ifndef _PRECESSION_H_
-#define _PRECESSION_H_
+#ifndef PRECESSION_H
+#define PRECESSION_H
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,17 +25,17 @@ extern "C" {
 //! Precession modelled from:
 //! J. Vondrák, N. Capitaine, and P. Wallace: New precession expressions, valid for long time intervals
 //! A&A (Astronomy&Astrophysics) 534, A22 (2011)
-//! DOI: http://dx.doi.org/10.1051/0004-6361/201117274
+//! DOI: https://doi.org/10.1051/0004-6361/201117274
 //!    with correction from
 //! J. Vondrak, N. Capitaine, P. Wallace
 //! New precession expressions, valid for long time intervals (Corrigendum)
 //! A&A 541, C1 (2012)
-//! DOI: http://dx.doi.org/10.1051/0004-6361/201117274e
+//! DOI: https://doi.org/10.1051/0004-6361/201117274e
 //!
 //! This paper describes a precession model valid for +/-200.000 years from J2000.0 and consistent with P03 precession accepted as IAU2006 Precession.
 //! Some better understanding of the angles can be found in:
 //! + 1994AJ____108__711W J.G.Williams: Contributions to the Earth's Obliquity Rate, Precession and Nutation (Angles of eq. (35))
-//! + A&A 459, 981–985 (2006) DOI: 10.1051/0004-6361:20065897: Wallace&Capitaine: Precession-nutation procedures consistent with IAU 2006 resolutions
+//! + A&A 459, 981-985 (2006) DOI: 10.1051/0004-6361:20065897: Wallace&Capitaine: Precession-nutation procedures consistent with IAU 2006 resolutions
 //!
 //! The angles computed therein are used to rotate the planet Earth's axis, and also to rotate an "Ecliptic of Date", i.e. the current orbital plane of Earth.
 //! Currently this is without Nutation.
@@ -55,14 +55,14 @@ double getPrecessionAngleVondrakEpsilon(const double jde);
 double getPrecessionAngleVondrakCurrentEpsilonA(void);
 
 // To complete the task of correct&accurate precession-nutation handling, we need fitting IAU-2000A or IAU-2000B Nutation.
-// E.g. A&A 459, 981–985 (2006) P. T. Wallace and N. Capitaine: Precession-nutation procedures consistent with IAU 2006 resolutions. DOI: 10.1051/0004-6361:20065897
+// E.g. A&A 459, 981-985 (2006) P. T. Wallace and N. Capitaine: Precession-nutation procedures consistent with IAU 2006 resolutions. DOI: 10.1051/0004-6361:20065897
 // IAU 2000A nutation has 1400 terms and goes into micro-arcseconds. All we ever aim for is sub-arcsecond, if at all, this is more than covered by IAU-2000B.
 
 //! Compute and return nutation angles of the abridged IAU-2000B nutation.
 //! @param JDE Julian day (TT)
 //! @return deltaPsi, radians
 //! @return deltaEps, radians
-//! Ref: Dennis D. McCarthy and Brian J. Lizum: An Abridged Model of the Precession-Nutation of the Celestial Pole.
+//! Ref: Dennis D. McCarthy and Brian J. Luzum: An Abridged Model of the Precession-Nutation of the Celestial Pole.
 //! Celestial Mechanics and Dynamical Astronomy 85: 37-49, 2003.
 //! This model provides accuracy better than 1 milli-arcsecond in the time 1995-2050.
 //! TODO: find out drift rate behaviour e.g. in 17./18. century, maybe use nutation only e.g. 1610-2200?

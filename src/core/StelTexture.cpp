@@ -19,10 +19,11 @@
 
 #include "StelTexture.hpp"
 #include "StelTextureMgr.hpp"
-#include "StelFileMgr.hpp"
 #include "StelApp.hpp"
 #include "StelUtils.hpp"
-#include "StelPainter.hpp"
+#include "StelMainView.hpp"
+#include "StelOpenGL.hpp"
+
 
 #include <QImageReader>
 #include <QSize>
@@ -32,24 +33,50 @@
 #include <QNetworkReply>
 #include <QtEndian>
 #include <QFuture>
-#include <QtConcurrent>
+#include <QBuffer>
+#include <QSettings>
 
-StelTexture::StelTexture(StelTextureMgr *mgr) : textureMgr(mgr), gl(Q_NULLPTR), networkReply(Q_NULLPTR), loader(Q_NULLPTR), errorOccured(false), alphaChannel(false), id(0),
-	width(-1), height(-1), glSize(0)
+#ifndef GL_TEXTURE_MAX_ANISOTROPY
+# define GL_TEXTURE_MAX_ANISOTROPY 0x84FE
+#endif
+
+#if QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
+# define Http2AllowedAttribute HTTP2AllowedAttribute
+#endif
+
+Q_LOGGING_CATEGORY(Tex,"stel.Texture", QtInfoMsg)
+
+// Let's try to keep 120 FPS even if textures are loaded every frame
+// (60 FPS if all the other computations take the same time per frame).
+constexpr double MAX_LOAD_NANOSEC_PER_FRAME = 1e9 / 120;
+
+QPointer<StelTextureMgr> StelTexture::textureMgr;
+
+StelTexture::StelTexture()
 {
+	// Note: we don't set gl to OpenGL functions here, because this
+	// constructor may be called from another thread, which doesn't
+	// have a GL context associated with it.
 }
 
 StelTexture::~StelTexture()
 {
+	// Don't try to access texture manager or OpenGL context if texture
+	// manager has been deleted, because at this point we are shutting
+	// down, and the OpenGL context may have also been deleted.
+	if (!textureMgr) return;
+
 	if (id != 0)
 	{
-		//make sure the correct GL context is bound!
-		StelApp::getInstance().ensureGLContextCurrent();
+		/// FS: make sure the correct GL context is bound!
+		/// Causes #595 flicker in Night Mode with DSS/HiPS. Tentatively remove this.
+		//StelApp::getInstance().ensureGLContextCurrent();
 
 		if (gl->glIsTexture(id)==GL_FALSE)
 		{
 			GLenum err = gl->glGetError();
-			qWarning() << "WARNING: in StelTexture::~StelTexture() tried to delete invalid texture with ID=" << id << "Current GL ERROR status is" << err << "(" << StelOpenGL::getGLErrorText(err) << ")";
+			qCWarning(Tex) << "StelTexture::~StelTexture() tried to delete invalid texture with ID="
+				       << id << "Current GL ERROR status is" << err << "(" << StelOpenGL::getGLErrorText(err) << ")";
 		}
 		else
 		{
@@ -59,13 +86,14 @@ StelTexture::~StelTexture()
 			glSize = 0;
 		}
 #ifndef NDEBUG
-		qDebug()<<"Deleted StelTexture"<<id<<", total memory usage "<<textureMgr->glMemoryUsage / (1024.0 * 1024.0)<<"MB";
+		qCDebug(Tex) << "Deleted StelTexture" << id << ", total memory usage "
+			     << textureMgr->glMemoryUsage / (1024.0 * 1024.0)<<"MB";
 #endif
 		id = 0;
 	}
 	else if (id)
 	{
-		qWarning()<<"Cannot delete texture"<<id<<", no GL context";
+		qCWarning(Tex)<<"Cannot delete texture"<<id<<", no GL context";
 	}
 	if (networkReply)
 	{
@@ -106,30 +134,47 @@ void StelTexture::reportError(const QString& aerrorMessage)
 	errorOccured = true;
 	errorMessage = aerrorMessage;
 	// Report failure of texture loading
-	emit(loadingProcessFinished(true));
+	emit loadingProcessFinished(true);
 }
 
-StelTexture::GLData StelTexture::imageToGLData(const QImage &image)
+StelTexture::GLData StelTexture::imageToGLData(const QImage &image, const int decimateBy)
 {
 	GLData ret = GLData();
 	if (image.isNull())
 		return ret;
-	ret.width = image.width();
-	ret.height = image.height();
-	ret.data = convertToGLFormat(image, &ret.format, &ret.type);
+	ret.data = convertToGLFormat(image, ret.format, ret.type, decimateBy, ret.width, ret.height);
 	return ret;
 }
 
 /*************************************************************************
- Defined to be passed to QtConcurrent::run
+ Run in a loader thread (see StelTextureMgr::dispatchDecodes())
  *************************************************************************/
-StelTexture::GLData StelTexture::loadFromPath(const QString &path)
+StelTexture::GLData StelTexture::loadFromPath(const QString &path, const int decimateBy)
 {
 	try
 	{
-		return imageToGLData(QImage(path));
+		QImageReader imgReader(path);
+		QImage img = imgReader.read();
+		if (img.isNull())
+		{
+			QImageReader::ImageReaderError error=imgReader.error();
+			qCritical().noquote().nospace() << "Failed to read texture image "
+			                                << path << ": " << imgReader.errorString();
+
+			if (error==QImageReader::InvalidDataError)
+				qCritical() << "This may also indicate an out-of-memory error.";
+		}
+		return imageToGLData(img, decimateBy);
 	}
-	catch(std::exception& ex) //this catches out-of-memory errors from file conversion
+	catch(std::bad_alloc& ex) //this catches out-of-memory errors from file conversion
+	{
+		qCritical()<<"Failed loading texture from"<<path<<"error:"<<ex.what();
+		qCritical() << "Try higher value for config.ini:[astro]/nebula_texture_decimation";
+		GLData ret;
+		ret.loaderError = ex.what();
+		return ret;
+	}
+	catch(std::exception& ex) //this catches other errors from file conversion
 	{
 		qCritical()<<"Failed loading texture from"<<path<<"error:"<<ex.what();
 		GLData ret;
@@ -138,11 +183,20 @@ StelTexture::GLData StelTexture::loadFromPath(const QString &path)
 	}
 }
 
-StelTexture::GLData StelTexture::loadFromData(const QByteArray& data)
+StelTexture::GLData StelTexture::loadFromData(const QByteArray& data, const QString& path, const int decimateBy)
 {
 	try
 	{
-		return imageToGLData(QImage::fromData(data));
+		auto data_ = data;
+		QBuffer buf(&data_);
+		QImageReader reader(&buf);
+		const auto img = reader.read();
+		if (img.isNull())
+		{
+			qCritical().noquote().nospace() << "Failed to read texture image "
+			                                << path << ": " << reader.errorString();
+		}
+		return imageToGLData(img, decimateBy);
 	}
 	catch(std::exception& ex)  //this catches out-of-memory errors from file conversion
 	{
@@ -157,7 +211,7 @@ StelTexture::GLData StelTexture::loadFromData(const QByteArray& data)
  Bind the texture so that it can be used for openGL drawing (calls glBindTexture)
  *************************************************************************/
 
-bool StelTexture::bind(int slot)
+bool StelTexture::bind(uint slot)
 {
 	if (id != 0)
 	{
@@ -171,58 +225,107 @@ bool StelTexture::bind(int slot)
 
 	if(load())
 	{
+		// Take advantage of time given by the desired frame rate (which may be lower than maximum),
+		// but don't give up too much if it's very high.
+		const double maxTimeNS = std::max(1e9 / (2 * StelMainView::getInstance().getDesiredFps()),
+		                                  MAX_LOAD_NANOSEC_PER_FRAME);
+		// Within the time budget, textures that have been asked for more often go first,
+		// whatever order they are drawn in.
+		const bool budgetExceeded = textureMgr->getTotalLoadTimeTaken() > maxTimeNS;
+		if(budgetExceeded || !textureMgr->uploadScheduler.isUploadTurn(*this))
+		{
+			textureMgr->uploadScheduler.defer(sharedFromThis(), budgetExceeded);
+			countBindRequest();
+			return false;
+		}
+		gl = QOpenGLContext::currentContext()->functions();
 		// Finally load the data in the main thread.
+		gl->glActiveTexture(GL_TEXTURE0 + slot);
+		textureMgr->reportTextureLoadStart();
 		glLoad(loader->result());
 		delete loader;
 		loader = Q_NULLPTR;
+		textureMgr->reportTextureLoadEnd();
+		textureMgr->uploadScheduler.uploadDone(this);
 		if (id != 0)
 		{
 			// The texture is already fully loaded, just bind and return true;
-			gl->glActiveTexture(GL_TEXTURE0 + slot);
 			gl->glBindTexture(GL_TEXTURE_2D, id);
 			return true;
 		}
 		if (errorOccured)
 			return false;
 	}
+	countBindRequest();
 	return false;
+}
+
+void StelTexture::countBindRequest()
+{
+	++bindRequestCount;
+	if (textureMgr)
+		lastBindRequestFrame.store(textureMgr->frameNumber, std::memory_order_relaxed);
 }
 
 void StelTexture::waitForLoaded()
 {
 	if(networkReply)
 	{
-		qWarning()<<"StelTexture::waitForLoaded called for a network-loaded texture"<<fullPath;
+		qCWarning(Tex) << "StelTexture::waitForLoaded called for a network-loaded texture"<<fullPath;
 		Q_ASSERT(0);
 	}
+	if (textureMgr)
+	{
+		// Give the free loader threads to the queued jobs first: callers often wait for many textures in a row.
+		textureMgr->dispatchDecodes();
+		// If the decoding has not been started yet, do it right here.
+		const auto job = textureMgr->takeDecodeJob(this);
+		if (job)
+		{
+			glLoad(job());
+			return;
+		}
+	}
 	if(loader)
+	{
 		loader->waitForFinished();
+
+		glLoad(loader->result());
+		delete loader;
+		loader = nullptr;
+		// It may have been deferred by bind() before
+		if (textureMgr)
+			textureMgr->uploadScheduler.uploadDone(this);
+	}
 }
 
-template <typename T, typename Param, typename Arg>
-void StelTexture::startAsyncLoader(T (*functionPointer)(Param), const Arg &arg)
+template <typename T, typename...FuncParams, typename...Args>
+void StelTexture::startAsyncLoader(T (*functionPointer)(FuncParams...), Args&&...args)
 {
 	Q_ASSERT(loader==Q_NULLPTR);
-#if (QT_VERSION >= QT_VERSION_CHECK(5,4,0))
-	//own thread pool only supported with Qt 5.4+
-	loader = new QFuture<GLData>(QtConcurrent::run(textureMgr->loaderThreadPool, functionPointer, arg));
-#else
-	//this restores compatibility with Qt 5.3, with the drawback of potentially using
-	//more memory while loading textures (because more than one can be loaded at a time)
-	loader = new QFuture<GLData>(QtConcurrent::run(functionPointer, arg));
-#endif
+	if (!textureMgr) return;
+	// The manager starts the job when a loader thread is free, giving precedence
+	// to the textures that are requested most often (see getBindRequestCount()).
+	textureMgr->queueDecode(sharedFromThis(), std::bind(functionPointer, std::forward<Args>(args)...));
 }
 
 bool StelTexture::load()
 {
+	// The decoding is waiting for a free loader thread.
+	if (decodeQueued)
+		return false;
 	// If the file is remote, start a network connection.
-	if (loader == Q_NULLPTR && networkReply == Q_NULLPTR && fullPath.startsWith("http://")) {
+	if (loader == Q_NULLPTR && networkReply == Q_NULLPTR &&
+			(fullPath.startsWith("http", Qt::CaseInsensitive) ||
+			 fullPath.startsWith("file://", Qt::CaseInsensitive)))
+	{
 		QNetworkRequest req = QNetworkRequest(QUrl(fullPath));
 		// Define that preference should be given to cached files (no etag checks)
 		req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
+		req.setAttribute(QNetworkRequest::Http2AllowedAttribute, loadParams.allowHttp2);
 		req.setRawHeader("User-Agent", StelUtils::getUserAgentString().toLatin1());
 		networkReply = StelApp::getInstance().getNetworkAccessManager()->get(req);
-		connect(networkReply, SIGNAL(finished()), this, SLOT(onNetworkReply()));
+		connect(networkReply, &QNetworkReply::finished, this, &StelTexture::onNetworkReply);
 		return false;
 	}
 	// The network connection is still running.
@@ -231,7 +334,8 @@ bool StelTexture::load()
 	// Not a remote file, start a loader from local file.
 	if (loader == Q_NULLPTR)
 	{
-		startAsyncLoader(loadFromPath,fullPath);
+		startAsyncLoader(static_cast<GLData(*)(const QString&, const int)>(loadFromPath),
+		                 fullPath, loadParams.decimation);
 		return false;
 	}
 	// Wait until the loader finish.
@@ -241,24 +345,23 @@ bool StelTexture::load()
 void StelTexture::onNetworkReply()
 {
 	Q_ASSERT(loader == Q_NULLPTR);
-	if (networkReply->error() != QNetworkReply::NoError)
-	{
-		reportError(networkReply->errorString());
-	}
-	else
+	if (networkReply->error() == QNetworkReply::NoError && networkReply->bytesAvailable()>0)
 	{
 		QByteArray data = networkReply->readAll();
 		if(data.isEmpty()) //prevent starting the loader when there is nothing to load
 			reportError(QString("Empty result received for URL: %1").arg(networkReply->url().toString()));
 		else
-			startAsyncLoader(loadFromData, data);
+			startAsyncLoader(&StelTexture::loadFromData, data, fullPath, loadParams.decimation);
 	}
+	else
+		reportError(networkReply->errorString());
+
 	networkReply->deleteLater();
 	networkReply = Q_NULLPTR;
 }
 
 /*************************************************************************
- Return the width and heigth of the texture in pixels
+ Return the width and height of the texture in pixels
 *************************************************************************/
 bool StelTexture::getDimensions(int &awidth, int &aheight)
 {
@@ -279,50 +382,57 @@ bool StelTexture::getDimensions(int &awidth, int &aheight)
 	return true;
 }
 
-QByteArray StelTexture::convertToGLFormat(const QImage& image, GLint *format, GLint *type)
+QByteArray StelTexture::convertToGLFormat(QImage image, GLint& format, GLint& type, int decimate, int& width, int& height)
 {
 	QByteArray ret;
-	const int width = image.width();
-	const int height = image.height();
-	if (image.isGrayscale())
+	const auto glInfo = StelMainView::getInstance().getGLInformation();
+	width = std::min(image.width()/decimate, glInfo.maxTextureSize);
+	height = std::min(image.height()/decimate, glInfo.maxTextureSize);
+
+#ifndef NDEBUG
+	if (decimate>1)
+		qCDebug(Tex) << "decimated texture width: " << image.width() << "/" << decimate << "->" << width;
+#endif
+	if(width != image.width() || height != image.height())
 	{
-		*format = image.hasAlphaChannel() ? GL_LUMINANCE_ALPHA : GL_LUMINANCE;
+		if (decimate == 1 || width > glInfo.maxTextureSize || height > glInfo.maxTextureSize)
+			qCWarning(Tex).nospace() << "Got a texture with too large dimensions: "
+						 << image.width() << "x" << image.height()
+						 << ", while maximum size is " << glInfo.maxTextureSize
+						 << ". Shrinking to fit in the limit.";
+		image = image.scaled(width, height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+	}
+
+	if (glInfo.supportsLuminanceTextures && image.isGrayscale())
+	{
+		format = image.hasAlphaChannel() ? GL_LUMINANCE_ALPHA : GL_LUMINANCE;
 	}
 	else if (image.hasAlphaChannel())
 	{
-		*format = GL_RGBA;
+		format = GL_RGBA;
 	}
 	else
-		*format = GL_RGB;
-	*type = GL_UNSIGNED_BYTE;
-	int bpp = *format == GL_LUMINANCE_ALPHA ? 2 :
-						  *format == GL_LUMINANCE ? 1 :
-									    *format == GL_RGBA ? 4 :
-												 3;
+		format = GL_RGB;
+	type = GL_UNSIGNED_BYTE;
+	int bpp = format == GL_LUMINANCE_ALPHA ? 2 :
+	          format == GL_LUMINANCE ? 1 :
+	          format == GL_RGBA ? 4 :
+	                          3;
 
-	ret.reserve(width * height * bpp);
+	ret.reserve(static_cast<long>(width) * height * bpp);
 	QImage tmp = image.convertToFormat(QImage::Format_ARGB32);
-
-	// flips bits over y
-	int ipl = tmp.bytesPerLine() / 4;
-	for (int y = 0; y < height / 2; ++y)
-	{
-		int *a = (int *) tmp.scanLine(y);
-		int *b = (int *) tmp.scanLine(height - y - 1);
-		for (int x = 0; x < ipl; ++x)
-			qSwap(a[x], b[x]);
-	}
 
 	// convert data
 	// we always use a tightly packed format, with 1-4 bpp
-	for (int i = 0; i < height; ++i)
+	// the image should be flipped over y, so read it backwards from the end
+	for (int i = height - 1; i >= 0; --i)
 	{
-		uint *p = (uint *) tmp.scanLine(i);
+		uint *p = reinterpret_cast<uint *>( tmp.scanLine(i));
 		for (int x = 0; x < width; ++x)
 		{
 			uint c = qToBigEndian(p[x]);
-			const char* ptr = (const char*)&c;
-			switch (*format)
+			const char* ptr = reinterpret_cast<const char*>(&c);
+			switch (format)
 			{
 				case GL_RGBA:
 					ret.append(ptr + 1, 3);
@@ -348,17 +458,23 @@ QByteArray StelTexture::convertToGLFormat(const QImage& image, GLint *format, GL
 
 bool StelTexture::glLoad(const GLData& data)
 {
+	// Don't try to access texture manager or OpenGL context if texture
+	// manager has been deleted, because at this point we are shutting
+	// down, and the OpenGL context may have also been deleted.
+	if (!textureMgr) return false;
+
 	if (data.data.isEmpty())
 	{
-		reportError(data.loaderError.isEmpty()?"Unknown error":data.loaderError);
+		reportError(data.loaderError.isEmpty() ? "Unknown error" : data.loaderError);
 		return false;
 	}
 
 	width = data.width;
 	height = data.height;
 
-	//make sure the correct GL context is bound!
-	StelApp::getInstance().ensureGLContextCurrent();
+	/// FS: make sure the correct GL context is bound!
+	/// Causes #595 flicker in Night Mode with DSS/HiPS. Tentatively remove this.
+	//StelApp::getInstance().ensureGLContextCurrent();
 	gl = QOpenGLContext::currentContext()->functions();
 
 	//check minimum texture size
@@ -366,11 +482,11 @@ bool StelTexture::glLoad(const GLData& data)
 	gl->glGetIntegerv(GL_MAX_TEXTURE_SIZE,&maxSize);
 	if(maxSize < width || maxSize < height)
 	{
-		reportError(QString("Texture size (%1/%2) is larger than GL_MAX_TEXTURE_SIZE (%3)!").arg(width).arg(height).arg(maxSize));
+		reportError(QString("Texture size (%1/%2) is larger than GL_MAX_TEXTURE_SIZE (%3)!")
+		                .arg(width).arg(height).arg(maxSize));
 		return false;
 	}
 
-	gl->glActiveTexture(GL_TEXTURE0);
 	gl->glGenTextures(1, &id);
 	gl->glBindTexture(GL_TEXTURE_2D, id);
 	gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, loadParams.filtering);
@@ -402,40 +518,116 @@ bool StelTexture::glLoad(const GLData& data)
 	}
 
 	//do pixel transfer
-	gl->glTexImage2D(GL_TEXTURE_2D, 0, data.format, width, height, 0, data.format,
-			 data.type, data.data.constData());
+
+	GLenum format = data.format;
+	GLenum internalFormat = data.format;
+	if(StelMainView::getInstance().getGLInformation().isHighGraphicsMode &&
+	   loadParams.colorSpace == ColorSpace::sRGB)
+	{
+		if(data.format == GL_RGB)
+		{
+			format = GL_RGB;
+			internalFormat = GL_SRGB8;
+		}
+		else if(data.format == GL_RGBA)
+		{
+			format = GL_RGBA;
+			internalFormat = GL_SRGB8_ALPHA8;
+		}
+		else
+		{
+			qCritical() << "Bad data format for sRGB color space:" << format;
+			assert(!"sRGB data format must be either RGB or RGBA");
+		}
+	}
+	StelOpenGL::checkGLErrors(__FILE__, __LINE__);
+	gl->glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, format,
+	                 static_cast<GLenum>(data.type), data.data.constData());
+	StelOpenGL::checkGLErrors(__FILE__, __LINE__);
 
 	//for now, assume full sized 8 bit GL formats used internally
-	glSize = data.data.size();
-
-#ifndef NDEBUG
-	qDebug()<<"StelTexture"<<id<<"uploaded, total memory usage "<<textureMgr->glMemoryUsage / (1024.0 * 1024.0)<<"MB";
-#endif
-
-	//restore old value
-	gl->glPixelStorei(GL_UNPACK_ALIGNMENT, oldalignment);
+	glSize = static_cast<uint>(data.data.size());
 
 	gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, loadParams.wrapMode);
 	gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, loadParams.wrapMode);
 	if (loadParams.generateMipmaps)
 	{
-		gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, loadParams.filterMipmaps ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_NEAREST);
-		gl->glGenerateMipmap(GL_TEXTURE_2D);
-		glSize = glSize + glSize/3; //mipmaps require 1/3 more mem
+		gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+		                    loadParams.filterMipmaps ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_NEAREST);
+
+		const auto conf = StelApp::getInstance().getSettings();
+		const GLint desiredAnisotropyLevel = conf->value("video/anisotropic_filtering", 16).toUInt();
+		const auto maxAnisotropy = StelMainView::getInstance().getGLInformation().maxAnisotropy;
+		if(maxAnisotropy > 0 && desiredAnisotropyLevel > 0)
+		{
+			const int anisotropy = std::min(maxAnisotropy, desiredAnisotropyLevel);
+			gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, anisotropy);
+
+			// Assuming maximum possible anisotropy, all mipmaps will require
+			// 4× the size of base mip level. Generally anisotropy may be
+			// lower, but we prefer to overestimate VRAM consumption than to
+			// underestimate it.
+			glSize *= 4;
+		}
+		else
+		{
+			glSize = glSize + glSize/3; //mipmaps require 1/3 more mem
+		}
+
+		StelOpenGL::checkGLErrors(__FILE__, __LINE__);
+		if(internalFormat == GL_SRGB8 && StelMainView::getInstance().getGLInformation().isGLES)
+		{
+			// This format isn't color renderable in GLES, so we have to generate mipmaps manually.
+			// For simplicity we ignore the fact that QImage::scaled does a gamma-incorrect resampling.
+			QImage mip(reinterpret_cast<const uchar*>(data.data.constData()),
+			           width, height, width * 3, QImage::Format_RGB888);
+			auto mipWidth = mip.width(), mipHeight = mip.height();
+			gl->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+			for(int mipLevel = 1; mipWidth > 1 || mipHeight > 1; ++mipLevel)
+			{
+				mipWidth  = std::max(1, mipWidth / 2);
+				mipHeight = std::max(1, mipHeight / 2);
+				mip = mip.scaled(mipWidth, mipHeight, Qt::IgnoreAspectRatio,
+				                 Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB888);
+				if(mip.isNull())
+				{
+					qCritical() << "Failed to resize image to generate mip level" << mipLevel
+					            << "with dimensions" << mipWidth << "x" << mipHeight
+					            << " - the texture will sample as black";
+					break;
+				}
+				gl->glTexImage2D(GL_TEXTURE_2D, mipLevel, internalFormat, mipWidth, mipHeight, 0, format,
+				                 static_cast<GLenum>(data.type), mip.constBits());
+				StelOpenGL::checkGLErrors(__FILE__, __LINE__);
+			}
+		}
+		else
+		{
+			gl->glGenerateMipmap(GL_TEXTURE_2D);
+			StelOpenGL::checkGLErrors(__FILE__, __LINE__);
+		}
 	}
+
+	//restore old value
+	gl->glPixelStorei(GL_UNPACK_ALIGNMENT, oldalignment);
 
 	//register ID with textureMgr and increment size
 	textureMgr->glMemoryUsage += glSize;
 	textureMgr->idMap.insert(id,sharedFromThis());
 
+#ifndef NDEBUG
+	qCDebug(Tex) << "StelTexture" << id << "of size" << width << u8"×" << height
+		     << "uploaded, total memory usage "
+		     << textureMgr->glMemoryUsage / (1024.0 * 1024.0) << "MB";
+#endif
 
 	// Report success of texture loading
-	emit(loadingProcessFinished(false));
+	emit loadingProcessFinished(false);
 	return true;
 }
 
 // Actually load the texture to openGL memory
 bool StelTexture::glLoad(const QImage& image)
 {
-	return glLoad(imageToGLData(image));
+	return glLoad(imageToGLData(image, loadParams.decimation));
 }

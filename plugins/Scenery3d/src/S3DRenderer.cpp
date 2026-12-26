@@ -26,10 +26,8 @@
 
 #include "StelApp.hpp"
 #include "StelCore.hpp"
-#include "StelFileMgr.hpp"
 #include "StelPainter.hpp"
 #include "StelModuleMgr.hpp"
-#include "StelMovementMgr.hpp"
 #include "StelTranslator.hpp"
 #include "StelUtils.hpp"
 #include "LandscapeMgr.hpp"
@@ -54,7 +52,7 @@ Q_LOGGING_CATEGORY(s3drenderer, "stel.plugin.scenery3d.renderer")
 static const float LUNAR_BRIGHTNESS_FACTOR=0.2f;
 static const float VENUS_BRIGHTNESS_FACTOR=0.005f;
 
-#ifndef QT_OPENGL_ES_2
+#if !QT_CONFIG(opengles2)
 //this is the place where this is initialized
 GLExtFuncs* glExtFuncs;
 #endif
@@ -67,16 +65,16 @@ GLExtFuncs* glExtFuncs;
 S3DRenderer::S3DRenderer(QObject *parent)
     :
       QObject(parent),
-      sun(Q_NULLPTR), moon(Q_NULLPTR), venus(Q_NULLPTR),
-      currentScene(Q_NULLPTR),
+      sun(nullptr), moon(nullptr), venus(nullptr),
+      currentScene(nullptr),
       supportsGSCubemapping(false), supportsShadows(false), supportsShadowFiltering(false), isANGLE(false), maximumFramebufferSize(0),
-      defaultFBO(-1),
-      torchBrightness(0.5f), torchRange(5.0f), textEnabled(false), debugEnabled(false), fixShadowData(false),
+      defaultFBO(0),
+      torchBrightness(0.5f), torchRange(5.0f), directionalLightPush(1.0f), textEnabled(false), locationInfoStyle(S3DRenderer::LocationInfoTopRight), debugEnabled(false), fixShadowData(false),
       simpleShadows(false), fullCubemapShadows(false), cubemappingMode(S3DEnum::CM_TEXTURES), //set it to 6 textures as a safe default (Cubemap should work on ANGLE, but does not...)
       reinitCubemapping(true), reinitShadowmapping(true),
       cubemapSize(1024),shadowmapSize(1024),wasMovedInLastDrawCall(false),
-      core(Q_NULLPTR), landscapeMgr(Q_NULLPTR),
-      backfaceCullState(true), blendEnabled(false), lastMaterial(Q_NULLPTR), curShader(Q_NULLPTR),
+      core(nullptr), landscapeMgr(nullptr),
+      backfaceCullState(true), blendEnabled(false), lastMaterial(nullptr), curShader(nullptr),
       drawnTriangles(0), drawnModels(0), materialSwitches(0), shaderSwitches(0),
       requiresCubemap(false), cubemappingUsedLastFrame(false),
       lazyDrawing(false), updateOnlyDominantOnMoving(true), updateSecondDominantOnMoving(true), needsMovementEndUpdate(false),
@@ -122,7 +120,7 @@ S3DRenderer::~S3DRenderer()
 	deleteShadowmapping();
 	deleteCubemapping();
 
-#ifndef QT_OPENGL_ES_2
+#if !QT_CONFIG(opengles2)
 	//delete extension functions
 	delete glExtFuncs;
 #endif
@@ -161,7 +159,7 @@ void S3DRenderer::setupPassUniforms(QOpenGLShaderProgram *shader)
 	if(shaderParameters.shadows && loc >= 0)
 	{
 		//Holds the frustum splits necessary for the lookup in the shader
-		Vec4f splitData;
+		Vec4f splitData(0.f);
 		for(int i=0; i<shaderParameters.frustumSplits; i++)
 		{
 			float zVal;
@@ -180,7 +178,7 @@ void S3DRenderer::setupPassUniforms(QOpenGLShaderProgram *shader)
 			splitData.v[i] = 0.5f*(-zVal * projectionMatrix.constData()[10] + projectionMatrix.constData()[14])/zVal + 0.5f;
 
 			//Bind current depth map texture
-			glActiveTexture(GL_TEXTURE4+i);
+			glActiveTexture(GL_TEXTURE4+static_cast<uint>(i));
 			glBindTexture(GL_TEXTURE_2D, shadowMapsArray.at(i));
 
 			SET_UNIFORM(shader,static_cast<ShaderMgr::UNIFORM>(ShaderMgr::UNIFORM_TEX_SHADOW0+i), 4+i);
@@ -232,7 +230,6 @@ void S3DRenderer::setupFrameUniforms(QOpenGLShaderProgram *shader)
 		loc = shaderManager.uniformLocation(shader,ShaderMgr::UNIFORM_LIGHT_DIRECTION_VIEW);
 		if(loc>=0)
 			shader->setUniformValue(loc,(normalMatrix * lightInfo.lightDirectionWorld));
-
 	}
 }
 
@@ -274,12 +271,12 @@ void S3DRenderer::setupMaterialUniforms(QOpenGLShaderProgram* shader, const S3DS
 }
 
 //depth sort helper
-Vec3f zSortValue;
+static Vec3f zSortValue;
 bool zSortFunction(const StelOBJ::MaterialGroup* const & mLeft, const StelOBJ::MaterialGroup* const & mRight)
 {
 	//we can avoid taking the sqrt here
-	float dist1 = (mLeft->centroid - zSortValue).lengthSquared();
-	float dist2 = (mRight->centroid - zSortValue).lengthSquared();
+	float dist1 = (mLeft->centroid - zSortValue).normSquared();
+	float dist2 = (mRight->centroid - zSortValue).normSquared();
 	return dist1>dist2;
 }
 
@@ -307,8 +304,8 @@ bool S3DRenderer::drawArrays(bool shading, bool blendAlphaAdditive)
 	//assume backfaceculling is on, and blending turned off
 	backfaceCullState = true;
 	blendEnabled = false;
-	lastMaterial = Q_NULLPTR;
-	curShader = Q_NULLPTR;
+	lastMaterial = nullptr;
+	curShader = nullptr;
 	initializedShaders.clear();
 	transparentGroups.clear();
 	bool success = true;
@@ -342,7 +339,7 @@ bool S3DRenderer::drawArrays(bool shading, bool blendAlphaAdditive)
 			else
 			{
 				//objects start casting shadows with at least 0.2 opacity
-				if(pMaterial->d * pMaterial->vis_fadeValue < 0.2)
+				if(pMaterial->d * pMaterial->vis_fadeValue < 0.2f)
 					continue;
 			}
 
@@ -353,7 +350,7 @@ bool S3DRenderer::drawArrays(bool shading, bool blendAlphaAdditive)
 	}
 
 	//sort and render transparent objects
-	if(transparentGroups.size()>0)
+	if(!transparentGroups.isEmpty())
 	{
 		zSortValue = currentScene->getEyePosition().toVec3f();
 		std::sort(transparentGroups.begin(),transparentGroups.end(),zSortFunction);
@@ -516,7 +513,7 @@ void S3DRenderer::computePolyhedron(Polyhedron& body,const Frustum& frustum,cons
 	body.extrude(shadowDir, sceneAABB);
 }
 
-void S3DRenderer::computeOrthoProjVals(const Vec3f shadowDir,float& orthoExtent,float& orthoNear,float& orthoFar)
+void S3DRenderer::computeOrthoProjVals(const Vec3f &shadowDir, float& orthoExtent, float& orthoNear, float& orthoFar)
 {
 	//Focus the light first on the entire scene
 	float maxZ = -std::numeric_limits<float>::max();
@@ -549,7 +546,7 @@ void S3DRenderer::computeOrthoProjVals(const Vec3f shadowDir,float& orthoExtent,
 		orthoExtent = std::max(std::abs(toCam.dot(down)), orthoExtent);
 	}
 
-	//Make sure planes arent too small
+	//Make sure planes aren't too small
 	orthoNear = minZ;
 	orthoFar = maxZ;
 	//orthoNear = std::max(minZ, 0.01f);
@@ -789,7 +786,7 @@ bool S3DRenderer::renderShadowMaps()
 
 
 	//Unbind
-	glBindFramebuffer(GL_FRAMEBUFFER, defaultFBO);
+	glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(defaultFBO));
 
 	//reset viewport (see StelPainter::setProjector)
 	const Vec4i& vp = altAzProjector->getViewport();
@@ -813,15 +810,17 @@ bool S3DRenderer::renderShadowMaps()
 void S3DRenderer::calculateLighting()
 {
 	//calculate which light source we need + intensity
-	float ambientBrightness, directionalBrightness,emissiveFactor;
+	float ambientBrightness=0.0f, directionalBrightness=0.0f, emissiveFactor;
+	const float eclipseFactor=static_cast<float>(GETSTELMODULE(SolarSystem)->getSolarEclipseFactor(StelApp::getInstance().getCore()).first);
 
 	Vec3d sunPosition = sun->getAltAzPosAuto(core);
 	sunPosition.normalize();
 	Vec3d moonPosition = moon->getAltAzPosAuto(core);
-	float moonPhaseAngle = moon->getPhase(core->getObserverHeliocentricEclipticPos());
+	//const float moonPhaseAngle = moon->getPhase(core->getObserverHeliocentricEclipticPos());
+	const float moonBrightnessFromMag=moon->getVMagnitudeWithExtinction(core)/-12.73f; // This can handle eclipse situations better than just phase angle. Max. mag is around -13 (full moon surge).
 	moonPosition.normalize();
 	Vec3d venusPosition = venus->getAltAzPosAuto(core);
-	float venusPhaseAngle = venus->getPhase(core->getObserverHeliocentricEclipticPos());
+	const float venusPhaseAngle = venus->getPhase(core->getObserverHeliocentricEclipticPos());
 	venusPosition.normalize();
 
 	// The light model here: ambient light consists of solar twilight and day ambient,
@@ -838,9 +837,9 @@ void S3DRenderer::calculateLighting()
 	//float sinSunAngleRad = sin(qMin(M_PI_2, asin(sunPosition[2])+8.*M_PI/180.));
 	//float sinMoonAngleRad = moonPosition[2];
 
-	float sinSunAngle  = sunPosition[2];
-	float sinMoonAngle = moonPosition[2];
-	float sinVenusAngle = venusPosition[2];
+	const float sinSunAngle  =  static_cast<float>(sunPosition[2]);
+	const float sinMoonAngle =  static_cast<float>(moonPosition[2]);
+	const float sinVenusAngle = static_cast<float>(venusPosition[2]);
 
 	//set the minimum ambient brightness
 	//this uses the LandscapeMgr values
@@ -849,17 +848,12 @@ void S3DRenderer::calculateLighting()
 	{
 		// Setting from landscape.ini has priority if enabled
 		if (landscapeMgr->getFlagLandscapeSetsMinimalBrightness() && l && l->getLandscapeMinimalBrightness()>=0)
-			ambientBrightness = l->getLandscapeMinimalBrightness();
+			ambientBrightness = static_cast<float>(l->getLandscapeMinimalBrightness());
 		else
-			ambientBrightness = landscapeMgr->getDefaultMinimalBrightness();
-	}
-	else
-	{
-		ambientBrightness = 0.0f;
+			ambientBrightness = static_cast<float>(landscapeMgr->getDefaultMinimalBrightness());
 	}
 
 	lightInfo.shadowCaster = LightParameters::SC_None;
-	directionalBrightness=0.0f;
 	lightInfo.backgroundAmbient = ambientBrightness;
 
 	//assume light=sun for a start.
@@ -867,16 +861,16 @@ void S3DRenderer::calculateLighting()
 	lightInfo.directionalSource = LightParameters::DS_Sun_Horiz;
 
 	//calculate emissive factor
-	if(l!=Q_NULLPTR)
+	if(l!=nullptr)
 	{
 		if(requiresCubemap && lazyDrawing)
 		{
-			emissiveFactor = l->getTargetLightscapeBrightness();
+			emissiveFactor = static_cast<float>(l->getTargetLightscapeBrightness());
 		}
 		else
 		{
 			//use an interpolated value for smooth fade in/out
-			emissiveFactor = l->getEffectiveLightscapeBrightness();
+			emissiveFactor = static_cast<float>(l->getEffectiveLightscapeBrightness());
 		}
 	}
 	else
@@ -884,14 +878,14 @@ void S3DRenderer::calculateLighting()
 		// I don't know if this can ever happen, but in this case,
 		// directly use the same model as LandscapeMgr::update uses for the lightscapeBrightness
 		emissiveFactor = 0.0f;
-		if (sunPosition[2]<-0.14f) emissiveFactor=1.0f;
-		else if (sunPosition[2]<-0.05f) emissiveFactor = 1.0f-(sunPosition[2]+0.14)/(-0.05+0.14);
+		if (sinSunAngle<-0.14f) emissiveFactor=1.0f;
+		else if (sinSunAngle<-0.05f) emissiveFactor = 1.0f-(sinSunAngle+0.14f)/(-0.05f+0.14f);
 	}
 
 	// calculate ambient light
 	if(sinSunAngle > -0.3f) // sun above -18 deg?
 	{
-		lightInfo.sunAmbient = qMin(0.3f, sinSunAngle+0.3f);
+		lightInfo.sunAmbient = qMin(0.3f, sinSunAngle+0.3f)*eclipseFactor;
 		ambientBrightness += lightInfo.sunAmbient;
 	}
 	else
@@ -899,7 +893,8 @@ void S3DRenderer::calculateLighting()
 
 	if ((sinMoonAngle>0.0f) && (sinSunAngle<0.0f))
 	{
-		lightInfo.moonAmbient = sqrt(sinMoonAngle * ((std::cos(moonPhaseAngle)+1)/2)) * LUNAR_BRIGHTNESS_FACTOR;
+		//lightInfo.moonAmbient = sqrtf(sinMoonAngle * ((cosf(moonPhaseAngle)+1.0f)*0.5f)) * LUNAR_BRIGHTNESS_FACTOR;
+		lightInfo.moonAmbient = sqrtf(sinMoonAngle * moonBrightnessFromMag) * LUNAR_BRIGHTNESS_FACTOR;
 		ambientBrightness += lightInfo.moonAmbient;
 	}
 	else
@@ -908,34 +903,20 @@ void S3DRenderer::calculateLighting()
 	// Now find shadow caster + directional light, if any:
 	if (sinSunAngle>-0.1f)
 	{
-		directionalBrightness=qMin(0.7f, std::sqrt(sinSunAngle+0.1f)); // limit to 0.7 in order to keep total below 1.
+		directionalBrightness=qMin(0.7f, sqrtf(sinSunAngle+0.1f))*eclipseFactor; // limit to 0.7 in order to keep total below 1.
 		//redundant
 		//lightPosition = sunPosition;
 		if (shaderParameters.shadows) lightInfo.shadowCaster = LightParameters::SC_Sun;
 		lightInfo.directionalSource = LightParameters::DS_Sun;
 	}
 	// "else" is required now, else we have lunar shadow with sun above horizon...
+	// and "else" implies sinSunAngle<-0.1 or sun <-6 degrees.
 	else if (sinMoonAngle>0.0f)
 	{
-		float moonBrightness = std::sqrt(sinMoonAngle) * ((std::cos(moonPhaseAngle)+1.0f)/2.0f) * LUNAR_BRIGHTNESS_FACTOR;
-		moonBrightness -= (ambientBrightness-0.05f)/2.0f;
+		float moonBrightness = sqrtf(sinMoonAngle) * moonBrightnessFromMag * LUNAR_BRIGHTNESS_FACTOR;
+		moonBrightness -= (ambientBrightness-0.05f)*0.5f;
 		moonBrightness = qMax(0.0f,moonBrightness);
-		if(sinSunAngle<0.0f && sinSunAngle >-0.1f)
-		{
-			//interpolate directional brightness between sun and moon
-			float t = sinSunAngle/-0.1f;
-			directionalBrightness = (1.0f-t) * directionalBrightness + t*moonBrightness;
-			/*
-		    //uncomment to also move the light direction linearly to avoid possible jarring transitions
-		    //but that does not seem to have much of an effect
-		    if(moonBrightness>0)
-		    {
-			    lightPosition = (1.0-t) * sunPosition + (double)t * moonPosition;
-			    lightPosition.normalize();
-		    }
-		    */
-		}
-		else if (moonBrightness >0)
+		if (moonBrightness > 0.0f)
 		{
 			directionalBrightness = moonBrightness;
 			lightPosition = moonPosition;
@@ -947,26 +928,10 @@ void S3DRenderer::calculateLighting()
 	}
 	else if (sinVenusAngle>0.0f)
 	{
-		float venusBrightness = std::sqrt(sinVenusAngle)*((std::cos(venusPhaseAngle)+1)/2) * VENUS_BRIGHTNESS_FACTOR;
-		venusBrightness -= (ambientBrightness-0.05)/2.0f;
+		float venusBrightness = sqrtf(sinVenusAngle)*((cosf(venusPhaseAngle)+1)*0.5f) * VENUS_BRIGHTNESS_FACTOR;
+		venusBrightness -= (ambientBrightness-0.05f)/2.0f;
 		venusBrightness = qMax(0.0f, venusBrightness);
-
-		if(sinSunAngle<0.0f && sinSunAngle >-0.1f)
-		{
-			//interpolate directional brightness between sun and venus
-			float t = sinSunAngle/-0.1f;
-			directionalBrightness = (1.0f-t) * directionalBrightness + t*venusBrightness;
-			/*
-		    //uncomment to also move the light direction linearly to avoid possible jarring transitions
-		    //but that does not seem to have much of an effect
-		    if(venusBrightness>0)
-		    {
-			    lightPosition = (1.0-t) * sunPosition + (double)t * venusPosition;
-			    lightPosition.normalize();
-		    }
-		    */
-		}
-		else if (venusBrightness > 0.0f)
+		if (venusBrightness > 0.0f)
 		{
 			directionalBrightness = venusBrightness;
 			lightPosition = venusPosition;
@@ -976,18 +941,16 @@ void S3DRenderer::calculateLighting()
 		//Alternately, construct a term around Venus brightness, like
 		// directionalBrightness=(mag/-100)
 	}
-	else if(sinSunAngle<0.0f && sinSunAngle >-0.1f)
-	{
-		//let sunlight fall off to zero
-		float t = sinSunAngle/-0.1f;
-		directionalBrightness = (1.0f - t) * directionalBrightness;
-	}
 
 	//convert to float
-	lightInfo.lightDirectionV3f = Vec3f(lightPosition.v[0],lightPosition[1],lightPosition.v[2]);
-	lightInfo.lightDirectionWorld = QVector3D(lightPosition.v[0],lightPosition[1],lightPosition.v[2]);
+	lightInfo.lightDirectionV3f = lightPosition.toVec3f();
+	lightInfo.lightDirectionWorld = lightPosition.toQVector();
 
 	lightInfo.landscapeOpacity = 0.0f;
+
+	// Apply an artificial push to directionalBrightness.
+	// This may be useful to enhance light patches cast through very tiny holes, e.g. meridiana constructions in Italian churches.
+	directionalBrightness *= directionalLightPush;
 
 	//check landscape occlusion, modify directional if needed
 	if(directionalBrightness>0)
@@ -1006,29 +969,17 @@ void S3DRenderer::calculateLighting()
 	//specular factor is calculated from other values for now
 	float specular = std::min(ambientBrightness*directionalBrightness*5.0f,1.0f);
 
-	//if the night vision mode is on, use red-tinted lighting
-	bool red=StelApp::getInstance().getVisionModeNight();
-
 	float torchDiff = shaderParameters.torchLight ? torchBrightness : 0.0f;
 	lightInfo.torchAttenuation = 1.0f / (torchRange * torchRange);
 
-	if(red)
-	{
-		lightInfo.ambient = QVector3D(ambientBrightness,0, 0);
-		lightInfo.directional = QVector3D(directionalBrightness,0,0);
-		lightInfo.emissive = QVector3D(emissiveFactor,0,0);
-		lightInfo.specular = QVector3D(specular,0,0);
-		lightInfo.torchDiffuse = QVector3D(torchDiff,0,0);
-	}
-	else
-	{
-		//for now, lighting is only white
-		lightInfo.ambient = QVector3D(ambientBrightness,ambientBrightness, ambientBrightness);
-		lightInfo.directional = QVector3D(directionalBrightness,directionalBrightness,directionalBrightness);
-		lightInfo.emissive = QVector3D(emissiveFactor,emissiveFactor,emissiveFactor);
-		lightInfo.specular = QVector3D(specular,specular,specular);
-		lightInfo.torchDiffuse = QVector3D(torchDiff,torchDiff,torchDiff);
-	}
+	static LandscapeMgr *lmgr=GETSTELMODULE(LandscapeMgr);
+	QVector3D solarTint=lmgr->getLandscapeTint().toQVector();
+	//ambient tries to neutralize sunrise reddening a bit to model collecting light more of the blue sky. Directional and specular are tinted with possibly reddened sun.
+	lightInfo.ambient = ambientBrightness*(QVector3D(0.4,0.4,0.4)+0.6*solarTint);
+	lightInfo.directional = directionalBrightness*QVector3D(powf(solarTint[0],2.5f), powf(solarTint[1], 2.5f), powf(solarTint[2], 2.5f));
+	lightInfo.emissive = QVector3D(emissiveFactor,emissiveFactor,emissiveFactor);
+	lightInfo.specular = specular*solarTint;
+	lightInfo.torchDiffuse = QVector3D(torchDiff,torchDiff,torchDiff);
 }
 
 void S3DRenderer::calcCubeMVP(const Vec3d translation)
@@ -1037,7 +988,7 @@ void S3DRenderer::calcCubeMVP(const Vec3d translation)
 	for(int i = 0;i<6;++i)
 	{
 		tmp = cubeRotation[i];
-		tmp.translate(translation.v[0], translation.v[1], translation.v[2]);
+		tmp.translate(static_cast<float>(translation.v[0]), static_cast<float>(translation.v[1]), static_cast<float>(translation.v[2]));
 		cubeMVP[i] = projectionMatrix * tmp;
 	}
 }
@@ -1048,10 +999,10 @@ void S3DRenderer::renderIntoCubemapGeometryShader()
 	glBindFramebuffer(GL_FRAMEBUFFER,cubeFBO);
 
 	//Hack: because the modelviewmatrix is used for lighting in shader, but we dont want to perform MV transformations 6 times,
-	// we just set the position because that currently is all that is needeed for correct lighting
+	// we just set the position because that currently is all that is needed for correct lighting
 	modelViewMatrix.setToIdentity();
 	Vec3d negEyePos = -currentScene->getEyePosition();
-	modelViewMatrix.translate(negEyePos.v[0], negEyePos.v[1], negEyePos.v[2]);
+	modelViewMatrix.translate(static_cast<float>(negEyePos.v[0]), static_cast<float>(negEyePos.v[1]), static_cast<float>(negEyePos.v[2]));
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 	//render all 6 faces at once
@@ -1071,7 +1022,9 @@ void S3DRenderer::renderShadowMapsForFace(int face)
 	//this is NOT fixed by choosing a different up vector here as could be expected
 	//the problem seems to occur during final rendering because shadowmap textures look alright and the scaling values seem valid
 	//for now, fix this by adding a tiny value to X in these cases
-	adjustShadowFrustum(currentScene->getEyePosition(),Vec3d(face>3?viewDir[0]+0.000001:viewDir[0],viewDir[1],viewDir[2]),Vec3d(0,0,1),90.0f,1.0f);
+	adjustShadowFrustum(currentScene->getEyePosition(),
+			    Vec3d(static_cast<double>(face>3?viewDir[0]+0.000001f:viewDir[0]),static_cast<double>(viewDir[1]),static_cast<double>(viewDir[2])),
+			Vec3d(0,0,1),90.0f,1.0f);
 	//render shadowmap
 	if(!renderShadowMaps())
 		return;
@@ -1088,7 +1041,7 @@ void S3DRenderer::renderIntoCubemapSixPasses()
 	//store current projection (= 90° cube projection)
 	QMatrix4x4 squareProjection = projectionMatrix;
 
-	const Vec3d& eyePos = currentScene->getEyePosition();
+	const Vec3f& eyePos = currentScene->getEyePosition().toVec3f();
 
 	if(needsMovementUpdate && updateOnlyDominantOnMoving)
 	{
@@ -1170,7 +1123,7 @@ void S3DRenderer::generateCubeMap()
 		{
 			//in this mode, shadow frusta are calculated the same as in perspective mode
 			float fov = altAzProjector->getFov();
-			float aspect = (float)altAzProjector->getViewportWidth() / (float)altAzProjector->getViewportHeight();
+			float aspect = static_cast<float>(altAzProjector->getViewportWidth()) / static_cast<float>(altAzProjector->getViewportHeight());
 
 			adjustShadowFrustum(currentScene->getEyePosition(),currentScene->getViewDirection(),Vec3d(0.,0.,1.),fov,aspect);
 			if(!renderShadowMaps())
@@ -1233,7 +1186,7 @@ void S3DRenderer::drawFromCubeMap()
 
 	cubeShader->bind();
 
-	//We simulate the generate behavoir of drawStelVertexArray ourselves
+	//We simulate the generate behavior of drawStelVertexArray ourselves
 	//check if discontinuties exist
 	//if(altAzProjector->hasDiscontinuity())
 	//{
@@ -1244,21 +1197,22 @@ void S3DRenderer::drawFromCubeMap()
 	//transform vertices on CPU side - maybe we could do this multithreaded, kicked off at the beginning of the frame?
 	altAzProjector->project(cubeVertices.count(),cubeVertices.constData(),transformedCubeVertices.data());
 
+	vao.bind();
 	//setup shader params
-	projectionMatrix = altAzProjector->getProjectionMatrix().convertToQMatrix();
+	projectionMatrix = altAzProjector->getProjectionMatrix().toQMatrix();
 	cubeShader->setUniformValue(shaderManager.uniformLocation(cubeShader,ShaderMgr::UNIFORM_MAT_PROJECTION), projectionMatrix);
 	cubeShader->setUniformValue(shaderManager.uniformLocation(cubeShader,ShaderMgr::UNIFORM_TEX_DIFFUSE),0);
 	cubeVertexBuffer.bind();
 	if(cubemappingMode>=S3DEnum::CM_CUBEMAP)
 		cubeShader->setAttributeBuffer(StelOpenGLArray::ATTLOC_TEXCOORD,GL_FLOAT,0,3);
 	else // 2D tex coords are stored in the same buffer, but with an offset
-		cubeShader->setAttributeBuffer(StelOpenGLArray::ATTLOC_TEXCOORD,GL_FLOAT,cubeVertices.size() * sizeof(Vec3f),2);
+		cubeShader->setAttributeBuffer(StelOpenGLArray::ATTLOC_TEXCOORD,GL_FLOAT,cubeVertices.size() * static_cast<int>(sizeof(Vec3f)),2);
 	cubeShader->enableAttributeArray(StelOpenGLArray::ATTLOC_TEXCOORD);
 	cubeVertexBuffer.release();
 
 	//upload transformed vertex data
 	transformedCubeVertexBuffer.bind();
-	transformedCubeVertexBuffer.allocate(transformedCubeVertices.constData(), transformedCubeVertices.size() * sizeof(Vec3f));
+	transformedCubeVertexBuffer.allocate(transformedCubeVertices.constData(), transformedCubeVertices.size() * static_cast<int>(sizeof(Vec3f)));
 	cubeShader->setAttributeBuffer(StelOpenGLArray::ATTLOC_VERTEX, GL_FLOAT, 0,3);
 	cubeShader->enableAttributeArray(StelOpenGLArray::ATTLOC_VERTEX);
 	transformedCubeVertexBuffer.release();
@@ -1281,7 +1235,7 @@ void S3DRenderer::drawFromCubeMap()
 	{
 		//can render in a single draw call
 		glBindTexture(GL_TEXTURE_CUBE_MAP,cubeMapCubeTex);
-		glDrawElements(GL_TRIANGLES,cubeIndexCount,GL_UNSIGNED_SHORT, Q_NULLPTR);
+		glDrawElements(GL_TRIANGLES,cubeIndexCount,GL_UNSIGNED_SHORT, nullptr);
 	}
 	else
 	{
@@ -1290,13 +1244,15 @@ void S3DRenderer::drawFromCubeMap()
 		for(int i =0;i<6;++i)
 		{
 			glBindTexture(GL_TEXTURE_2D, cubeMapTex[i]);
-			glDrawElements(GL_TRIANGLES,faceIndexCount, GL_UNSIGNED_SHORT, (const GLvoid*)(i * faceIndexCount * sizeof(short)));
+			glDrawElements(GL_TRIANGLES,faceIndexCount, GL_UNSIGNED_SHORT, reinterpret_cast<const GLvoid*>(static_cast<size_t>(i * faceIndexCount) * sizeof(short)));
 		}
 	}
 	cubeIndexBuffer.release();
 
 	cubeShader->disableAttributeArray(StelOpenGLArray::ATTLOC_TEXCOORD);
 	cubeShader->disableAttributeArray(StelOpenGLArray::ATTLOC_VERTEX);
+
+	vao.release();
 
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_DEPTH_TEST);
@@ -1309,10 +1265,10 @@ void S3DRenderer::drawDirect() // for Perspective Projection only!
 {
     //calculate standard perspective projection matrix, use QMatrix4x4 for that
     float fov = altAzProjector->getFov();
-    float aspect = (float)altAzProjector->getViewportWidth() / (float)altAzProjector->getViewportHeight();
+    float aspect = static_cast<float>(altAzProjector->getViewportWidth()) / static_cast<float>(altAzProjector->getViewportHeight());
 
     //calc modelview transform
-    QMatrix4x4 mvMatrix = altAzProjector->getModelViewTransform()->getApproximateLinearTransfo().convertToQMatrix();
+    QMatrix4x4 mvMatrix = altAzProjector->getModelViewTransform()->getApproximateLinearTransfo().toQMatrix();
     mvMatrix.optimize(); //may make inversion faster?
 
     //recalculate lighting info
@@ -1335,7 +1291,7 @@ void S3DRenderer::drawDirect() // for Perspective Projection only!
 		    return; //shadow map rendering failed, do an early abort
     }
 
-    mvMatrix.translate(-eyePos.v[0],-eyePos.v[1],-eyePos.v[2]);
+    mvMatrix.translate(static_cast<float>(-eyePos.v[0]),static_cast<float>(-eyePos.v[1]),static_cast<float>(-eyePos.v[2]));
 
     //set final rendering matrices
     modelViewMatrix = mvMatrix;
@@ -1344,13 +1300,13 @@ void S3DRenderer::drawDirect() // for Perspective Projection only!
     //without viewport offset, you could simply call this:
     //projectionMatrix.perspective(fov,aspect,currentScene.camNearZ,currentScene.camFarZ);
     //these 2 lines replicate gluPerspective with glFrustum
-    float fH = std::tan( fov / 360.0f * M_PI ) * info.camNearZ;
+    float fH = std::tan( fov / 360.0f * M_PIf ) * info.camNearZ;
     float fW = fH * aspect;
 
     //apply offset values
-    Vec2f vp = altAzProjector->getViewportCenterOffset();
-    float horizOffset = 2.0 * fW * vp[0];
-    float vertOffset = - 2.0 * fH * vp[1];
+    Vector2<qreal> vp = altAzProjector->getViewportCenterOffset();
+    float horizOffset = 2.0f * fW * static_cast<float>(vp[0]);
+    float vertOffset = - 2.0f * fH * static_cast<float>(vp[1]);
 
     //final projection matrix
     projectionMatrix.frustum(-fW + horizOffset, fW + horizOffset,
@@ -1372,7 +1328,6 @@ void S3DRenderer::drawDirect() // for Perspective Projection only!
     glDepthMask(GL_FALSE);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
-
 }
 
 void S3DRenderer::drawWithCubeMap()
@@ -1387,56 +1342,85 @@ void S3DRenderer::drawWithCubeMap()
 
 void S3DRenderer::drawCoordinatesText()
 {
-    StelPainter painter(altAzProjector);
-    painter.setFont(debugTextFont);
-    painter.setColor(1.0f,0.0f,1.0f);
-    float screen_x = altAzProjector->getViewportWidth()  - 240.0f;
-    float screen_y = altAzProjector->getViewportHeight() -  60.0f;
-    QString str;
+	StelPainter painter(altAzProjector);
+	painter.setFont(debugTextFont);
+	painter.setColor(1.0f,0.5f,1.0f);
 
-    Vec3d gridPos = currentScene->getGridPosition();
+	const Vec3d &gridPos = currentScene->getGridPosition();
+	const QString& gridName = currentScene->getSceneInfo().gridName;
 
-    const SceneInfo& info = currentScene->getSceneInfo();
+	// Attempt at better font scaling for Macs and HiDPI.
+	const int fontSize=debugTextFont.pixelSize();
+	const QFontMetrics fm(debugTextFont);
 
-    // problem: long grid names!
-    painter.drawText(altAzProjector->getViewportWidth()-10-qMax(240, painter.getFontMetrics().boundingRect(info.gridName).width()),
-		     screen_y, info.gridName);
-    screen_y -= 17.0f;
-    str = QString("East:   %1m").arg(gridPos[0], 10, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);
-    screen_y -= 15.0f;
-    str = QString("North:  %1m").arg(gridPos[1], 10, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);
-    screen_y -= 15.0f;
-    str = QString("Height: %1m").arg(gridPos[2], 10, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);
-    screen_y -= 15.0f;
-    str = QString("Eye:    %1m").arg(currentScene->getEyeHeight(), 10, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);
+	const float devicePixelscaling = static_cast<float>(altAzProjector->getDevicePixelsPerPixel());
+	float screen_x = altAzProjector->getViewportWidth()  -  240.0f*devicePixelscaling;
+	float screen_x_cs=altAzProjector->getViewportWidth()-10.f-devicePixelscaling*qMax(240, painter.getFontMetrics().boundingRect(gridName).width());
+	float screen_y = altAzProjector->getViewportHeight() -  60.0f*devicePixelscaling;
+	if (locationInfoStyle!=LocationInfoTopRight)
+	{
+		screen_x = altAzProjector->getViewportWidth()*0.5  - fm.boundingRect("MMMMMMMMMM").width()*devicePixelscaling;
+		screen_x_cs = screen_x;
+		screen_y =  5*fontSize * devicePixelscaling;		// just allow 5 lines
+	}
+	QString str;
 
-    /*// DEBUG AIDS:
-    screen_y -= 15.0f;
-    str = QString("model_X:%1m").arg(model_pos[0], 10, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
-    str = QString("model_Y:%1m").arg(model_pos[1], 10, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
-    str = QString("model_Z:%1m").arg(model_pos[2], 10, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
-    str = QString("abs_X:  %1m").arg(absolutePosition.v[0], 10, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
-    str = QString("abs_Y:  %1m").arg(absolutePosition.v[1], 10, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
-    str = QString("abs_Z:  %1m").arg(absolutePosition.v[2], 10, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
-    str = QString("groundNullHeight: %1m").arg(groundNullHeight, 7, 'f', 2);
-    painter.drawText(screen_x, screen_y, str);
-    //*/
+//	if (locationInfoStyle==LocationInfoBottomCenterCurved)
+//	{
+//		painter.drawText(screen_x_cs, screen_y, gridName, 0, 0, 0, false);
+//		screen_y -= (fontSize+1)*devicePixelscaling;
+//		str = QString("Easting:  %1m").arg(gridPos[0], 10, 'f', 2);
+//		painter.drawText(screen_x, screen_y, str, 0, 0, 0, false);
+//		screen_y -= (fontSize-1)*devicePixelscaling;
+//		str = QString("Northing: %1m").arg(gridPos[1], 10, 'f', 2);
+//		painter.drawText(screen_x, screen_y, str, 0, 0, 0, false);
+//		screen_y -= (fontSize-1)*devicePixelscaling;
+//		str = QString("Height: %1m").arg(gridPos[2], 10, 'f', 2);
+//		painter.drawText(screen_x, screen_y, str, 0, 0, 0, false);
+//		screen_y -= (fontSize-1)*devicePixelscaling;
+//		str = QString("Eye:   %1m").arg(currentScene->getEyeHeight(), 10, 'f', 2);
+//		painter.drawText(screen_x, screen_y, str, 0, 0, 0, false);
+//	}
+//	else
+//	{
+		// problem: long grid names!
+		painter.drawText(screen_x_cs, screen_y, gridName, 0, 0, 0, locationInfoStyle==LocationInfoTopRight);
+		screen_y -= (fontSize+1)*devicePixelscaling;
+		str = QString("Easting:  %1m").arg(gridPos[0], 10, 'f', 2);
+		painter.drawText(screen_x, screen_y, str, 0, 0, 0, locationInfoStyle==LocationInfoTopRight);
+		screen_y -= (fontSize-1)*devicePixelscaling;
+		str = QString("Northing: %1m").arg(gridPos[1], 10, 'f', 2);
+		painter.drawText(screen_x, screen_y, str, 0, 0, 0, locationInfoStyle==LocationInfoTopRight);
+		screen_y -= (fontSize-1)*devicePixelscaling;
+		str = QString("Height:   %1m").arg(gridPos[2], 10, 'f', 2);
+		painter.drawText(screen_x, screen_y, str, 0, 0, 0, locationInfoStyle==LocationInfoTopRight);
+		screen_y -= (fontSize-1)*devicePixelscaling;
+		str = QString("Eye:      %1m").arg(currentScene->getEyeHeight(), 10, 'f', 2);
+		painter.drawText(screen_x, screen_y, str, 0, 0, 0, locationInfoStyle==LocationInfoTopRight);
+
+		//DEBUG AIDS (only usable in top/right):
+		//screen_y -= 15.0f;
+		//str = QString("model_X:%1m").arg(model_pos[0], 10, 'f', 2);
+		//painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
+		//str = QString("model_Y:%1m").arg(model_pos[1], 10, 'f', 2);
+		//painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
+		//str = QString("model_Z:%1m").arg(model_pos[2], 10, 'f', 2);
+		//painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
+		//str = QString("abs_X:  %1m").arg(absolutePosition.v[0], 10, 'f', 2);
+		//painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
+		//str = QString("abs_Y:  %1m").arg(absolutePosition.v[1], 10, 'f', 2);
+		//painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
+		//str = QString("abs_Z:  %1m").arg(absolutePosition.v[2], 10, 'f', 2);
+		//painter.drawText(screen_x, screen_y, str);screen_y -= 15.0f;
+		//str = QString("groundNullHeight: %1m").arg(groundNullHeight, 7, 'f', 2);
+		//painter.drawText(screen_x, screen_y, str);
+//	}
 }
 
 void S3DRenderer::drawDebug()
 {
 	//frustum/box debug rendering only on desktop GL
-#ifndef QT_OPENGL_ES_2
+#if !QT_CONFIG(opengles2)
 	if(!shaderParameters.openglES)
 	{
 		QOpenGLShaderProgram* debugShader = shaderManager.getDebugShader();
@@ -1491,49 +1475,40 @@ void S3DRenderer::drawDebug()
 
 	StelPainter painter(altAzProjector);
 
-	QString lightMessage;
-	QString lightMessage2;
-	QString lightMessage3;
-	QString directionalSourceString;
+	const QStringList shadowCasterNames = {"None", "Sun", "Moon", "Venus"};
+	QString shadowCasterName="Error!!!";
+	Q_ASSERT(lightInfo.shadowCaster<=LightParameters::SC_Venus);
+	shadowCasterName = shadowCasterNames.at(lightInfo.shadowCaster);
 
-	QString shadowCasterName;
-	switch (lightInfo.shadowCaster) {
-		case LightParameters::SC_None:  shadowCasterName="None";  break;
-		case LightParameters::SC_Sun:   shadowCasterName="Sun";   break;
-		case LightParameters::SC_Moon:  shadowCasterName="Moon";  break;
-		case LightParameters::SC_Venus: shadowCasterName="Venus"; break;
-		default: shadowCasterName="Error!!!";
-	}
+	const QStringList directionalSourceStrings = { "(Sun, below horiz.)", "Sun", "Moon", "Venus", "(Venus, flooded by ambient)"};
+	QString directionalSourceString="Error!!!";
+	Q_ASSERT(lightInfo.directionalSource<=LightParameters::DS_Venus_Ambient);
+	directionalSourceString = directionalSourceStrings.at(lightInfo.directionalSource);
 
-	switch(lightInfo.directionalSource){
-		case LightParameters::DS_Sun_Horiz:		directionalSourceString="(Sun, below horiz.)"; break;
-		case LightParameters::DS_Sun:			directionalSourceString="Sun"; break;
-		case LightParameters::DS_Moon:			directionalSourceString="Moon"; break;
-		case LightParameters::DS_Venus:			directionalSourceString="Venus"; break;
-		case LightParameters::DS_Venus_Ambient:		directionalSourceString="(Venus, flooded by ambient)"; break;
-		default: directionalSourceString="Error!!!";
-	}
-
-	lightMessage=QString("Ambient: %1 Directional: %2. Shadows cast by: %3 from %4/%5/%6")
-			.arg(lightInfo.ambient[0], 6, 'f', 4).arg(lightInfo.directional[0], 6, 'f', 4)
-			.arg(shadowCasterName).arg(lightInfo.lightDirectionV3f.v[0], 6, 'f', 4)
-			.arg(lightInfo.lightDirectionV3f.v[1], 6, 'f', 4).arg(lightInfo.lightDirectionV3f.v[2], 6, 'f', 4);
-	lightMessage2=QString("Contributions: Ambient     Sun: %1, Moon: %2, Background+^L: %3").arg(lightInfo.sunAmbient, 6, 'f', 4).arg(lightInfo.moonAmbient, 6, 'f', 4).arg(lightInfo.backgroundAmbient, 6, 'f', 4);
-	lightMessage3=QString("               Directional %1 by: %2, emissive factor: %3, landscape opacity: %4").arg(lightInfo.directional[0], 6, 'f', 4).arg(directionalSourceString).arg(lightInfo.emissive[0]).arg(lightInfo.landscapeOpacity);
+	QString lightMessage=QString("Ambient: %1/%2/%3 Directional: %4/%5/%6. Shadows cast by: %7")
+			.arg(QString::number(lightInfo.ambient[0], 'f', 1), QString::number(lightInfo.ambient[1], 'f', 1), QString::number(lightInfo.ambient[2], 'f', 1),
+			     QString::number(lightInfo.directional[0], 'f', 4), QString::number(lightInfo.directional[1], 'f', 4), QString::number(lightInfo.directional[2], 'f', 4))
+			.arg(shadowCasterName);
+	if (lightInfo.shadowCaster>LightParameters::SC_None)
+			     lightMessage.append(QString(" from %1/%2/%3").arg(QString::number(lightInfo.lightDirectionV3f.v[0],'f', 4), QString::number(lightInfo.lightDirectionV3f.v[1], 'f', 4), QString::number(lightInfo.lightDirectionV3f.v[2],'f', 4)));
+	const QString lightMessage2=QString("Contributions: Ambient     Sun: %1, Moon: %2, Background+^L: %3")
+			.arg(lightInfo.sunAmbient, 6, 'f', 4).arg(lightInfo.moonAmbient, 6, 'f', 4).arg(lightInfo.backgroundAmbient, 6, 'f', 4);
+	const QString lightMessage3=QString("               Directional %1 by: %2, emissive factor: %3, landscape opacity: %4")
+			.arg(lightInfo.directional[0], 6, 'f', 4).arg(directionalSourceString).arg(lightInfo.emissive[0]).arg(lightInfo.landscapeOpacity);
 
 
 	painter.setFont(debugTextFont);
 	painter.setColor(1.f,0.f,1.f,1.f);
 	// For now, these messages print light mixture values.
-	painter.drawText(20, 160, lightMessage);
-	painter.drawText(20, 145, lightMessage2);
-	painter.drawText(20, 130, lightMessage3);
-	painter.drawText(20, 115, QString("Torch range %1, brightness %2/%3/%4").arg(torchRange).arg(lightInfo.torchDiffuse[0]).arg(lightInfo.torchDiffuse[1]).arg(lightInfo.torchDiffuse[2]));
+	painter.drawText(70, 160, lightMessage);
+	painter.drawText(70, 145, lightMessage2);
+	painter.drawText(70, 130, lightMessage3);
+	painter.drawText(70, 115, QString("Torch range %1, brightness %2/%3/%4").arg(torchRange).arg(lightInfo.torchDiffuse[0]).arg(lightInfo.torchDiffuse[1]).arg(lightInfo.torchDiffuse[2]));
 
 	const AABBox& bbox = currentScene->getSceneAABB();
 	QString str = QString("BB: %1/%2/%3 %4/%5/%6").arg(bbox.min.v[0], 7, 'f', 2).arg(bbox.min.v[1], 7, 'f', 2).arg(bbox.min.v[2], 7, 'f', 2)
 			.arg(bbox.max.v[0], 7, 'f', 2).arg(bbox.max.v[1], 7, 'f', 2).arg(bbox.max.v[2], 7, 'f', 2);
-	painter.drawText(10, 100, str);
+	painter.drawText(70, 100, str);
 	// PRINT OTHER MESSAGES HERE:
 
 	float screen_x = altAzProjector->getViewportWidth()  - 500.0f;
@@ -1557,7 +1532,7 @@ void S3DRenderer::drawDebug()
 				glBindTexture(GL_TEXTURE_2D, shadowMapsArray[i]);
 				painter.drawSprite2dMode(screen_x, screen_y, debugTextureSize);
 
-				int tmp = screen_y - debugTextureSize-30;
+				const int tmp = qRound(screen_y - debugTextureSize)-30;
 				painter.drawText(screen_x-125, tmp, QString("cam n/f: %1/%2").arg(frustumArray[i].zNear, 7, 'f', 2).arg(frustumArray[i].zFar, 7, 'f', 2));
 				painter.drawText(screen_x-125, tmp-15.0f, QString("uv scale: %1/%2").arg(shadowFrustumSize[i].x(), 7, 'f', 2).arg(shadowFrustumSize[i].y(),7,'f',2));
 				painter.drawText(screen_x-125, tmp-30.0f, QString("ortho n/f: %1/%2").arg(shadowFrustumSize[i].z(), 7, 'f', 2).arg(shadowFrustumSize[i].w(),7,'f',2));
@@ -1567,7 +1542,6 @@ void S3DRenderer::drawDebug()
 			painter.drawText(screen_x+165.0f, screen_y-215.0f, QString("Splitweight: %1").arg(info.shadowSplitWeight, 3, 'f', 2));
 			painter.drawText(screen_x+165.0f, screen_y-230.0f, QString("Light near/far: %1/%2").arg(lightOrthoNear, 3, 'f', 2).arg(lightOrthoFar, 3, 'f', 2));
 		}
-
 	}
 
 	screen_y -= 100.f;
@@ -1619,8 +1593,8 @@ void S3DRenderer::determineFeatureSupport()
 	// graphics hardware without FrameBufferObj extension cannot use the cubemap rendering and shadow mapping.
 	// In this case, set cubemapSize to 0 to signal auto-switch to perspective projection.
 	// OpenGL ES2 has framebuffers in the Spec
-	if ( !ctx->functions()->hasOpenGLFeature(QOpenGLFunctions::Framebuffers) ) {
-
+	if ( !ctx->functions()->hasOpenGLFeature(QOpenGLFunctions::Framebuffers) )
+	{
 		//TODO FS: it seems like the current stellarium requires a working framebuffer extension anyway, so skip this check?
 		qCWarning(s3drenderer) << "Your hardware does not support EXT_framebuffer_object.";
 		qCWarning(s3drenderer) << "Shadow mapping disabled, and display limited to perspective projection.";
@@ -1644,7 +1618,7 @@ void S3DRenderer::determineFeatureSupport()
 		qCDebug(s3drenderer)<<"Maximum framebuffer size:"<<maximumFramebufferSize;
 	}
 
-	QString renderer(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+	const QString renderer(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
 	isANGLE = renderer.contains("ANGLE");
 
 	//check if GS cubemapping is possible
@@ -1699,11 +1673,13 @@ void S3DRenderer::init()
 	QOpenGLContext* ctx = QOpenGLContext::currentContext();
 	Q_ASSERT(ctx);
 
-#ifndef QT_OPENGL_ES_2
+#if !QT_CONFIG(opengles2)
 	//initialize additional functions needed and not provided through StelOpenGL
 	glExtFuncs = new GLExtFuncs();
 	glExtFuncs->init(ctx);
 #endif
+
+	vao.create();
 
 	//save opengl ES state
 	shaderParameters.openglES = ctx->isOpenGLES();
@@ -1830,15 +1806,15 @@ bool S3DRenderer::initCubemapping()
 	}
 
 
-#ifndef QT_OPENGL_ES_2
+#if !QT_CONFIG(opengles2)
 	//if we are on an ES context, it may not be possible to specify texture bitdepth
 	bool isEs = QOpenGLContext::currentContext()->isOpenGLES();
-	GLenum colorFormat = isEs ? GL_RGBA : GL_RGBA8;
-	GLenum depthFormat = isEs ? GL_DEPTH_COMPONENT : GL_DEPTH_COMPONENT24;
+	GLint colorFormat = isEs ? GL_RGBA : GL_RGBA8;
+	GLint depthFormat = isEs ? GL_DEPTH_COMPONENT : GL_DEPTH_COMPONENT24;
 	GLenum rbDepth = isEs ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT24;
 #else
-	GLenum colorFormat = GL_RGBA;
-	GLenum depthFormat = GL_DEPTH_COMPONENT;
+	GLint colorFormat = GL_RGBA;
+	GLint depthFormat = GL_DEPTH_COMPONENT;
 	GLenum rbDepth = GL_DEPTH_COMPONENT16;
 #endif
 
@@ -1860,10 +1836,10 @@ bool S3DRenderer::initCubemapping()
 		GET_GLERROR()
 
 		//create faces
-		for (int i=0;i<6;++i)
+		for (uint i=0;i<6;++i)
 		{
 			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X+i,0,colorFormat,
-				     cubemapSize,cubemapSize,0,GL_RGBA,GL_UNSIGNED_BYTE,Q_NULLPTR);
+				     cubemapSize,cubemapSize,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
 			GET_GLERROR()
 		}
 		glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
@@ -1886,7 +1862,7 @@ bool S3DRenderer::initCubemapping()
 			GET_GLERROR()
 
 			glTexImage2D(GL_TEXTURE_2D,0,colorFormat,
-				     cubemapSize,cubemapSize,0,GL_RGBA,GL_UNSIGNED_BYTE,Q_NULLPTR);
+				     cubemapSize,cubemapSize,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
 
 			GET_GLERROR()
 		}
@@ -1908,10 +1884,10 @@ bool S3DRenderer::initCubemapping()
 		GET_GLERROR()
 
 		//create faces
-		for (int i=0;i<6;++i)
+		for (uint i=0;i<6;++i)
 		{
 			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X+i,0,depthFormat,
-				     cubemapSize,cubemapSize,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_BYTE,Q_NULLPTR);
+				     cubemapSize,cubemapSize,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_BYTE,nullptr);
 
 			GET_GLERROR()
 		}
@@ -1959,7 +1935,7 @@ bool S3DRenderer::initCubemapping()
 
 		GET_GLERROR()
 
-#ifndef QT_OPENGL_ES_2
+#if !QT_CONFIG(opengles2)
 		//attach cube tex + cube depth
 		//note that this function will be a NULL pointer if GS is not supported, so it is important to check support before using
 		glExtFuncs->glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,cubeMapCubeTex,0);
@@ -1983,7 +1959,7 @@ bool S3DRenderer::initCubemapping()
 
 		GET_GLERROR()
 
-		for(int i=0;i<6;++i)
+		for(uint i=0;i<6;++i)
 		{
 			glBindFramebuffer(GL_FRAMEBUFFER, cubeSideFBO[i]);
 
@@ -2070,8 +2046,8 @@ bool S3DRenderer::initCubemapping()
 	//create a 20x20 cube subdivision to give a good approximation of non-linear projections
 	const int sub = 20;
 	const int vtxCount = (sub+1) * (sub+1);
-	const double d_sub_v = 2.0 / sub;
-	const double d_sub_tex = 1.0 / sub;
+	const float d_sub_v = 2.0f / sub;
+	const float d_sub_tex = 1.0f / sub;
 
 	//create the front cubemap face vertices
 	QVector<Vec3f> cubePlaneFront;
@@ -2087,8 +2063,8 @@ bool S3DRenderer::initCubemapping()
 	//first, create the actual vertex positions, (20+1)^2 vertices
 	for (int y = 0; y <= sub; y++) {
 		for (int x = 0; x <= sub; x++) {
-			float xp = -1.0 + x * d_sub_v;
-			float yp = -1.0 + y * d_sub_v;
+			float xp = -1.0f + x * d_sub_v;
+			float yp = -1.0f + y * d_sub_v;
 
 			float tx = x * d_sub_tex;
 			float ty = y * d_sub_tex;
@@ -2096,7 +2072,7 @@ bool S3DRenderer::initCubemapping()
 			cubePlaneFront<< Vec3f(xp, 1.0f, yp);
 			cubePlaneFrontTex<<Vec2f(tx,ty);
 
-			vertexIdx[y][x] = y*(sub+1)+x;
+			vertexIdx[y][x] = static_cast<unsigned short>(y*(sub+1)+x);
 		}
 	}
 
@@ -2159,24 +2135,24 @@ bool S3DRenderer::initCubemapping()
 #define PLANE(_PLANEID_, _MAT_) for(int i=_PLANEID_ * vtxCount;i < (_PLANEID_ + 1)*vtxCount;i++){ _MAT_.transfo(cubeVertices[i]); }\
 	for(int i =_PLANEID_ * idxCount; i < (_PLANEID_+1)*idxCount;++i) { cubeIndices[i] = cubeIndices[i] + _PLANEID_ * vtxCount; }
 
-	PLANE(0, Mat4f::zrotation(-M_PI_2)); //S
-	PLANE(1, Mat4f::zrotation(M_PI_2));  //N
-	PLANE(2, Mat4f::identity());  //E
-	PLANE(3, Mat4f::zrotation(M_PI)); //W
-	PLANE(4, Mat4f::xrotation(M_PI_2)); //U
-	PLANE(5, Mat4f::xrotation(-M_PI_2)); //D
+	PLANE(0, Mat4f::zrotation(-M_PI_2f)) //S
+	PLANE(1, Mat4f::zrotation(M_PI_2f))  //N
+	PLANE(2, Mat4f::identity())  //E
+	PLANE(3, Mat4f::zrotation(M_PIf)) //W
+	PLANE(4, Mat4f::xrotation(M_PI_2f)) //U
+	PLANE(5, Mat4f::xrotation(-M_PI_2f)) //D
 #undef PLANE
 
 	//upload original cube vertices + indices to GL
 	cubeVertexBuffer.bind();
 	//store original vertex pos (=3D vertex coords) + 2D tex coords in same buffer
-	cubeVertexBuffer.allocate(cubeVertices.size() * (sizeof(Vec3f) + sizeof(Vec2f)) );
-	cubeVertexBuffer.write(0, cubeVertices.constData(), cubeVertices.size() * sizeof(Vec3f));
-	cubeVertexBuffer.write(cubeVertices.size() * sizeof(Vec3f), cubeTexcoords.constData(), cubeTexcoords.size() * sizeof(Vec2f));
+	cubeVertexBuffer.allocate(cubeVertices.size() * static_cast<int>((sizeof(Vec3f) + sizeof(Vec2f))) );
+	cubeVertexBuffer.write(0, cubeVertices.constData(), cubeVertices.size() * static_cast<int>(sizeof(Vec3f)));
+	cubeVertexBuffer.write(cubeVertices.size() * static_cast<int>(sizeof(Vec3f)), cubeTexcoords.constData(), cubeTexcoords.size() * static_cast<int>(sizeof(Vec2f)));
 	cubeVertexBuffer.release();
 
 	cubeIndexBuffer.bind();
-	cubeIndexBuffer.allocate(cubeIndices.constData(),cubeIndices.size() * sizeof(unsigned short));
+	cubeIndexBuffer.allocate(cubeIndices.constData(),cubeIndices.size() * static_cast<int>(sizeof(unsigned short)));
 	cubeIndexBuffer.release();
 
 	//reset cubemap timer to make sure it is rerendered immediately after re-init
@@ -2194,7 +2170,7 @@ bool S3DRenderer::initCubemapping()
 
 void S3DRenderer::deleteShadowmapping()
 {
-	if(shadowFBOs.size()>0) //kinda hack that finds out if shadowmap related objects have been created
+	if(!shadowFBOs.isEmpty()) //kinda hack that finds out if shadowmap related objects have been created
 	{
 		//we can delete them all at once then
 		glDeleteFramebuffers(shadowFBOs.size(),shadowFBOs.constData());
@@ -2257,12 +2233,12 @@ bool S3DRenderer::initShadowmapping()
 			glBindFramebuffer(GL_FRAMEBUFFER, shadowFBOs.at(i));
 
 			//Activate the texture unit - we want sahdows + textures so this is crucial with the current Stellarium pipeline - we start at unit 4
-			glActiveTexture(GL_TEXTURE4+i);
+			glActiveTexture(GL_TEXTURE4+static_cast<uint>(i));
 
 			//Bind the depth map and setup parameters
 			glBindTexture(GL_TEXTURE_2D, shadowMapsArray.at(i));
 
-#ifndef QT_OPENGL_ES_2
+#if !QT_CONFIG(opengles2)
 			bool isEs = QOpenGLContext::currentContext()->isOpenGLES();
 			GLenum depthPcss = isEs ? GL_DEPTH_COMPONENT : GL_DEPTH_COMPONENT32F;
 			GLenum depthNormal = isEs ? GL_DEPTH_COMPONENT : GL_DEPTH_COMPONENT16;
@@ -2274,14 +2250,14 @@ bool S3DRenderer::initShadowmapping()
 			bool pcssEnabled = shaderParameters.pcss && (shaderParameters.shadowFilterQuality == S3DEnum::SFQ_LOW || shaderParameters.shadowFilterQuality == S3DEnum::SFQ_HIGH);
 
 			//for OpenGL ES2, type has to be UNSIGNED_SHORT or UNSIGNED_INT for depth textures, desktop does probably not care
-			glTexImage2D(GL_TEXTURE_2D, 0, (pcssEnabled ? depthPcss : depthNormal), shadowmapSize, shadowmapSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, Q_NULLPTR);
+			glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(pcssEnabled ? depthPcss : depthNormal), shadowmapSize, shadowmapSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
 
 			//we use hardware-accelerated depth compare mode, unless pcss is used
 			shaderParameters.hwShadowSamplers = false;
-			//NOTE: cant use depth compare mode on ES2
+			//NOTE: can't use depth compare mode on ES2
 			if(!pcssEnabled)
 			{
-#ifndef QT_OPENGL_ES_2
+#if !QT_CONFIG(opengles2)
 				if(!isEs)
 				{
 					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
@@ -2297,7 +2273,7 @@ bool S3DRenderer::initShadowmapping()
 					|| shaderParameters.shadowFilterQuality == S3DEnum::SFQ_HIGH_HARDWARE) ? GL_LINEAR : GL_NEAREST;
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-#ifndef QT_OPENGL_ES_2
+#if !QT_CONFIG(opengles2)
 			if(!isEs)
 			{
 				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL,0);
@@ -2316,7 +2292,7 @@ bool S3DRenderer::initShadowmapping()
 			//but the respective functions are not available on GLES2?
 			//On ANGLE, it seems to work without this settings (framebuffer is complete, etc.)
 			//but I don't know if it will work on other ES platforms?
-#ifndef QT_OPENGL_ES_2
+#if !QT_CONFIG(opengles2)
 			if(!isEs)
 			{
 				glExtFuncs->glDrawBuffer(GL_NONE); // essential for depth-only FBOs!!!
@@ -2505,7 +2481,7 @@ void S3DRenderer::draw(StelCore* core, S3DScene &scene)
 
 	lastDrawnPosition = currentScene->getEyePosition();
 	cubemappingUsedLastFrame = requiresCubemap;
-	currentScene = Q_NULLPTR;
+	currentScene = nullptr;
 }
 
 void S3DRenderer::rendererMessage(const QString &msg) const

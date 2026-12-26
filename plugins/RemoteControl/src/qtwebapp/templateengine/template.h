@@ -7,9 +7,12 @@
 #define TEMPLATE_H
 
 #include <QString>
-#include <QRegExp>
 #include <QIODevice>
+#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0))
+#include <QStringConverter>
+#else
 #include <QTextCodec>
+#endif
 #include <QFile>
 #include <QString>
 #include "templateglobal.h"
@@ -23,6 +26,7 @@ class ITemplateTranslationProvider
 public:
 	/** Implement this method to provide a translated string for a given key */
 	virtual QString getTranslation(const QString& key) = 0;
+	virtual ~ITemplateTranslationProvider(){}
 };
 
 
@@ -101,7 +105,6 @@ public:
 
 class DECLSPEC Template : public QString {
 public:
-
     /**
       Constructor that reads the template from a string.
       @param source The template source text
@@ -115,10 +118,17 @@ public:
       to be used on local filesystem.
       @param file File that provides the source text
       @param textCodec Encoding of the source. If null, UTF-8 is assumed.
+      @param encoding Encoding of the source. (Qt6 version)
       @see TemplateLoader
       @see TemplateCache
+      @note Qt6 upgrade by Georg Zotti for Stellarium
     */
+
+#if (QT_VERSION>=QT_VERSION_CHECK(6,0,0))
+    Template(QFile& file, QStringConverter::Encoding encoding=QStringConverter::Utf8);
+#else
     Template(QFile& file, QTextCodec* textCodec = Q_NULLPTR);
+#endif
 
     virtual ~Template() { }
 
@@ -178,7 +188,6 @@ public:
     void translate(ITemplateTranslationProvider& provider);
 
 private:
-
     /** Name of the source file */
     QString sourceName;
 

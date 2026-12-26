@@ -30,6 +30,7 @@
 #include "StelProjector.hpp"
 #include "StelPainter.hpp"
 #include "StelApp.hpp"
+#include "StelVersion.hpp"
 #include "StelCore.hpp"
 #include "StelLocaleMgr.hpp"
 #include "StelModuleMgr.hpp"
@@ -48,12 +49,13 @@
 #include "StelMainView.hpp"
 #include "StelSkyCultureMgr.hpp"
 #include "StelFileMgr.hpp"
-#include "StelUtils.hpp"
-#ifndef DISABLE_SCRIPTING
+#ifdef ENABLE_SCRIPTING
 #include "StelScriptMgr.hpp"
 #endif
+#ifndef NO_GUI
 #include "StelGui.hpp"
 #include "StelGuiItems.hpp"// Funny thing to include in a TEXT user interface...
+#endif
 
 #include <QKeyEvent>
 #include <QDebug>
@@ -62,7 +64,7 @@
 #include <QProcess>
 #include <QDir>
 #include <QSettings>
-
+#include <QFont>
 
 /*************************************************************************
  Utility functions
@@ -87,9 +89,10 @@ StelPluginInfo TextUserInterfaceStelPluginInterface::getPluginInfo() const
 	info.id = "TextUserInterface";
 	info.displayedName = N_("Text User Interface");
 	info.authors = "Matthew Gates";
-	info.contact = "http://porpoisehead.net/";
+	info.contact = STELLARIUM_DEV_URL;
 	info.description = N_("Plugin implementation of 0.9.x series Text User Interface (TUI), used in planetarium systems");
-	info.version = TUI_PLUGIN_VERSION;
+	info.version = PACKAGE_VERSION;
+	info.license = TUI_PLUGIN_LICENSE;
 	return info;
 }
 
@@ -144,13 +147,13 @@ void TextUserInterface::init()
 	TuiNode* m1 = new TuiNode(N_("Location"));
 	m1->setParent(this);
 	TuiNode* m1_1 = new TuiNodeDouble(N_("Latitude:"),
-	                                  this, SLOT(setLatitude(double)),
+	                                  this, &TextUserInterface::setLatitude,
 					  getLatitude(), -90, 90, 0.5, m1);
 	TuiNode* m1_2 = new TuiNodeDouble(N_("Longitude:"),
-	                                  this, SLOT(setLongitude(double)),
+	                                  this, &TextUserInterface::setLongitude,
 	                                  getLongitude(), -180, 180, 0.5, m1, m1_1);
 	TuiNode* m1_3 = new TuiNodeInt(N_("Altitude:"),
-	                               this, SLOT(setAltitude(int)),
+	                               this, &TextUserInterface::setAltitude,
 	                               core->getCurrentLocation().altitude,
 				       -450, 200000, 100, m1, m1_2);
 	
@@ -158,7 +161,7 @@ void TextUserInterface::init()
 	// needs to be populated every time this happens. --BM
 	SolarSystem* solarSystem = GETSTELMODULE(SolarSystem);
 	TuiNode* m1_4 = new TuiNodeEnum(N_("Solar System body"),
-	                                this, SLOT(setHomePlanet(QString)),
+	                                this, &TextUserInterface::setHomePlanet,
 	                                solarSystem->getAllPlanetEnglishNames(),
 	                                core->getCurrentLocation().planetName,
 	                                m1, m1_3);
@@ -174,14 +177,14 @@ void TextUserInterface::init()
 	m1->setNextNode(m2);
 	TuiNode* m2_1 = new TuiNodeDateTime(N_("Current date/time"),
 	                                    core,
-					    SLOT(setJD(double)),
+					    &StelCore::setJD,
 					    core->getJD(),
 	                                    m2);
 	TuiNode* m2_2 = new TuiNode(N_("Set time zone"), m2, m2_1); // GZ This is inactive(?)
 	TuiNode* m2_3 = new TuiNode(N_("Day keys"), m2, m2_2);      // GZ This is inactive(?)
 	TuiNode* m2_4 = new TuiNodeDateTime(N_("Startup date/time preset"),
 					    core,
-	                                    SLOT(setPresetSkyTime(double)), 
+	                                    &StelCore::setPresetSkyTime,
 					    core->getPresetSkyTime(),
 					    m2, m2_3);
 	QStringList startupModes;
@@ -190,7 +193,7 @@ void TextUserInterface::init()
 	// TRANSLATORS: A pre-set time is used at startup
 	startupModes << N_("preset");
 	TuiNode* m2_5 = new TuiNodeEnum(N_("Startup date and time"),
-	                                this, SLOT(setStartupDateMode(QString)),
+	                                this, &TextUserInterface::setStartupDateMode,
 	                                startupModes,
 									core->getStartupTimeMode(),
 	                                m2, m2_4);
@@ -198,7 +201,7 @@ void TextUserInterface::init()
 	QStringList dateFormats;
 	dateFormats << "system_default" << N_("mmddyyyy") << N_("ddmmyyyy") << N_("yyyymmdd");
 	TuiNode* m2_6 = new TuiNodeEnum(N_("Date display format"), //Used in Time Zone plugin
-	                                this, SLOT(setDateFormat(QString)),
+	                                this, &TextUserInterface::setDateFormat,
 	                                dateFormats,
 	                                localeMgr.getDateFormatStr(),
 	                                m2, m2_5);
@@ -209,7 +212,7 @@ void TextUserInterface::init()
 	// TRANSLATORS: 24-hour time format
 	timeFormats << N_("24h");
 	TuiNode* m2_7 = new TuiNodeEnum(N_("Time display format"), //Used in Time Zone plugin
-	                                this, SLOT(setTimeFormat(QString)),
+	                                this, &TextUserInterface::setTimeFormat,
 	                                timeFormats,
 	                                localeMgr.getTimeFormatStr(),
 	                                m2, m2_6);
@@ -227,27 +230,20 @@ void TextUserInterface::init()
 	m3->setParent(this);
 	m2->setNextNode(m3);
 	StelSkyCultureMgr& skyCultureMgr = StelApp::getInstance().getSkyCultureMgr();
-	TuiNode* m3_1 = new TuiNodeEnum(N_("Starlore"),
+	TuiNode* m3_1 = new TuiNodeEnum(N_("Sky Culture"),
 	                                this, 
-	                                SLOT(setSkyCulture(QString)), 
+	                                &TextUserInterface::setSkyCulture,
 	                                skyCultureMgr.getSkyCultureListI18(),
 	                                skyCultureMgr.getCurrentSkyCultureNameI18(),
 	                                m3);
-	TuiNode* m3_2 = new TuiNodeEnum(N_("Sky Language"),
-	                                this, 
-					SLOT(setSkyLanguage(QString)),
-					StelTranslator::globalTranslator->getAvailableLanguagesNamesNative(StelFileMgr::getLocaleDir()),
-					StelTranslator::iso639_1CodeToNativeName(localeMgr.getSkyLanguage()),
-	                                m3, m3_1);
-	TuiNode* m3_3 = new TuiNodeEnum(N_("App Language"),
+	TuiNode* m3_2 = new TuiNodeEnum(N_("App Language"),
 					this,
-					SLOT(setAppLanguage(QString)),
+					&TextUserInterface::setAppLanguage,
 					StelTranslator::globalTranslator->getAvailableLanguagesNamesNative(StelFileMgr::getLocaleDir()),
 					StelTranslator::iso639_1CodeToNativeName(localeMgr.getAppLanguage()),
-					m3, m3_1);
+	                                m3, m3_1);
 	m3_1->setNextNode(m3_2);
-	m3_2->setNextNode(m3_3);
-	m3_3->setNextNode(m3_1);
+	m3_2->setNextNode(m3_1);
 	m3_1->loopToTheLast();
 	m3->setChildNode(m3_1);
 
@@ -256,30 +252,59 @@ void TextUserInterface::init()
 	m3->setNextNode(m4);
 	StarMgr* starMgr = GETSTELMODULE(StarMgr);
 	TuiNode* m4_1 = new TuiNodeBool(N_("Show stars"),
-	                                starMgr, SLOT(setFlagStars(bool)), 
+	                                starMgr, &StarMgr::setFlagStars,
 	                                starMgr->getFlagStars(), m4);
 	StelSkyDrawer* skyDrawer = core->getSkyDrawer();
 	TuiNode* m4_2 = new TuiNodeDouble(N_("Relative scale:"),
 	                                  skyDrawer,
-	                                  SLOT(setRelativeStarScale(double)),
+	                                  &StelSkyDrawer::setRelativeStarScale,
 	                                  skyDrawer->getRelativeStarScale(),
 	                                  0.0, 5., 0.15,
 	                                  m4, m4_1);
 	TuiNode* m4_3 = new TuiNodeDouble(N_("Absolute scale:"),
 	                                  skyDrawer,
-	                                  SLOT(setAbsoluteStarScale(double)),
+	                                  &StelSkyDrawer::setAbsoluteStarScale,
 	                                  skyDrawer->getAbsoluteStarScale(),
-	                                  0.0, 9., 0.15,
+	                                  0.0, 10., 0.15,
 	                                  m4, m4_2);
 	TuiNode* m4_4 = new TuiNodeDouble(N_("Twinkle:"),
-	                                  skyDrawer, SLOT(setTwinkleAmount(double)),
+	                                  skyDrawer, &StelSkyDrawer::setTwinkleAmount,
 	                                  skyDrawer->getTwinkleAmount(),
 	                                  0.0, 1.5, 0.1,
 	                                  m4, m4_3);
+	TuiNode* m4_5 = new TuiNodeDouble(N_("Mag limit:"),
+					  skyDrawer, &StelSkyDrawer::setCustomStarMagnitudeLimit,
+					  skyDrawer->getCustomStarMagnitudeLimit(),
+					  0.0, 20.0, 0.1,
+					  m4, m4_4);
+	TuiNode* m4_6 = new TuiNodeBool(N_("Use mag limit"),
+					skyDrawer, &StelSkyDrawer::setFlagStarMagnitudeLimit,
+					skyDrawer->getFlagStarMagnitudeLimit(), m4, m4_5);
+	TuiNode* m4_7 = new TuiNodeBool(N_("Spiky stars"),
+					skyDrawer, &StelSkyDrawer::setFlagStarSpiky,
+					skyDrawer->getFlagStarSpiky(), m4, m4_6);
+	TuiNode* m4_8 = new TuiNodeDouble(N_("Labels and Markers"),
+					  starMgr, &StarMgr::setLabelsAmount,
+					  starMgr->getLabelsAmount(),
+					  0.0, 19.0, 0.2,
+					  m4, m4_7);
+	TuiNode* m4_9 = new TuiNodeBool(N_("Show additional star names"),
+					starMgr, &StarMgr::setFlagAdditionalNames,
+					starMgr->getFlagAdditionalNames(), m4, m4_8);
+	TuiNode* m4_10 = new TuiNodeBool(N_("Use designations for screen labels"),
+					starMgr, &StarMgr::setDesignationUsage,
+					starMgr->getDesignationUsage(), m4, m4_9);
+
 	m4_1->setNextNode(m4_2);
 	m4_2->setNextNode(m4_3);
 	m4_3->setNextNode(m4_4);
-	m4_4->setNextNode(m4_1);
+	m4_4->setNextNode(m4_5);
+	m4_5->setNextNode(m4_6);
+	m4_6->setNextNode(m4_7);
+	m4_7->setNextNode(m4_8);
+	m4_8->setNextNode(m4_9);
+	m4_9->setNextNode(m4_10);
+	m4_10->setNextNode(m4_1);
 	m4_1->loopToTheLast();
 	m4->setChildNode(m4_1);
 
@@ -289,126 +314,128 @@ void TextUserInterface::init()
 	ConstellationMgr* constellationMgr = GETSTELMODULE(ConstellationMgr);
 	TuiNode* m5_1 = new TuiNodeColor(N_("Constellation lines"),
 	                                 constellationMgr,
-	                                 SLOT(setLinesColor(Vec3f)),
+	                                 &ConstellationMgr::setLinesColor,
 	                                 constellationMgr->getLinesColor(), 
 	                                 m5);
 	TuiNode* m5_2 = new TuiNodeColor(N_("Constellation labels"),
 	                                 constellationMgr,
-					 SLOT(setLabelsColor(Vec3f)),
+	                                 &ConstellationMgr::setLabelsColor,
 	                                 constellationMgr->getLabelsColor(), 
 	                                 m5, m5_1);
 //	TuiNode* m5_3 = new TuiNode(N_("Constellation art"), m5, m5_2); // dysfunctional duplicate dummy
 	// TRANSLATORS: Refers to constellation art
 	TuiNode* m5_3 = new TuiNodeFloat(N_("Art brightness:"),
 					  constellationMgr,
-					  SLOT(setArtIntensity(float)),
+					  &ConstellationMgr::setArtIntensity,
 					  constellationMgr->getArtIntensity(),
-					  0.0, 1.0, 0.05,
+					  0.0, 1.0, 0.05f,
 					  m5, m5_2);
 	TuiNode* m5_4 = new TuiNodeColor(N_("Constellation boundaries"),
 	                                 constellationMgr,
-	                                 SLOT(setBoundariesColor(Vec3f)),
+	                                 &ConstellationMgr::setBoundariesColor,
 	                                 constellationMgr->getBoundariesColor(), 
                                          m5, m5_3);
 	LandscapeMgr* landscapeMgr = GETSTELMODULE(LandscapeMgr);
 	TuiNode* m5_5 = new TuiNodeColor(N_("Cardinal points"),
 	                                 landscapeMgr,
-	                                 SLOT(setColorCardinalPoints(Vec3f)),
+	                                 &LandscapeMgr::setColorCardinalPoints,
 	                                 landscapeMgr->getColorCardinalPoints(), 
 					 m5, m5_4);
 	TuiNode* m5_6 = new TuiNodeColor(N_("Planet labels"),
-	                                 solarSystem, SLOT(setLabelsColor(Vec3f)),
+	                                 solarSystem, &SolarSystem::setLabelsColor,
 	                                 solarSystem->getLabelsColor(), 
 					 m5, m5_5);
 	TuiNode* m5_7 = new TuiNodeColor(N_("Planet orbits"),
-	                                 solarSystem, SLOT(setOrbitsColor(Vec3f)),
+	                                 solarSystem, &SolarSystem::setOrbitsColor,
 	                                 solarSystem->getOrbitsColor(), 
 					 m5, m5_6);
 	TuiNode* m5_8 = new TuiNodeColor(N_("Planet trails"),
-	                                 solarSystem, SLOT(setTrailsColor(Vec3f)),
+	                                 solarSystem, &SolarSystem::setTrailsColor,
 	                                 solarSystem->getTrailsColor(), 
 					 m5, m5_7);
 	GridLinesMgr* gridLinesMgr = GETSTELMODULE(GridLinesMgr);
 	TuiNode* m5_9 = new TuiNodeColor(N_("Meridian line"),
 	                                 gridLinesMgr,
-	                                 SLOT(setColorMeridianLine(Vec3f)),
+	                                 &GridLinesMgr::setColorMeridianLine,
 	                                 gridLinesMgr->getColorMeridianLine(), 
 					 m5, m5_8);
 	TuiNode* m5_10 = new TuiNodeColor(N_("Azimuthal grid"),
 	                                 gridLinesMgr,
-	                                 SLOT(setColorAzimuthalGrid(Vec3f)),
+	                                 &GridLinesMgr::setColorAzimuthalGrid,
 	                                 gridLinesMgr->getColorAzimuthalGrid(), 
 					 m5, m5_9);
 	TuiNode* m5_11 = new TuiNodeColor(N_("Equatorial grid"),
 	                                 gridLinesMgr,
-	                                 SLOT(setColorEquatorGrid(Vec3f)),
+	                                 &GridLinesMgr::setColorEquatorGrid,
 	                                 gridLinesMgr->getColorEquatorGrid(), 
 					 m5, m5_10);
 	TuiNode* m5_12 = new TuiNodeColor(N_("Equatorial J2000 grid"),
 	                                 gridLinesMgr,
-	                                 SLOT(setColorEquatorJ2000Grid(Vec3f)),
+	                                 &GridLinesMgr::setColorEquatorJ2000Grid,
 	                                 gridLinesMgr->getColorEquatorJ2000Grid(), 
 					 m5, m5_11);
 	TuiNode* m5_13 = new TuiNodeColor(N_("Equator line"),
 	                                 gridLinesMgr,
-	                                 SLOT(setColorEquatorLine(Vec3f)),
+	                                 &GridLinesMgr::setColorEquatorLine,
 	                                 gridLinesMgr->getColorEquatorLine(), 
 					 m5, m5_12);
 	TuiNode* m5_14 = new TuiNodeColor(N_("Ecliptic line"),
 	                                 gridLinesMgr,
-	                                 SLOT(setColorEclipticLine(Vec3f)),
+	                                 &GridLinesMgr::setColorEclipticLine,
 	                                 gridLinesMgr->getColorEclipticLine(), 
 					 m5, m5_13);
 	TuiNode* m5_15 = new TuiNodeColor(N_("Ecliptic line (J2000)"),
 					 gridLinesMgr,
-					 SLOT(setColorEclipticJ2000Line(Vec3f)),
+					 &GridLinesMgr::setColorEclipticJ2000Line,
 					 gridLinesMgr->getColorEclipticJ2000Line(),
 					 m5, m5_14);
 // TODO: Add all other lines/grids, sort and label in a consistent manner, and put DSO stuff behind. Update Guide.
 	NebulaMgr* nebulaMgr = GETSTELMODULE(NebulaMgr);
 	TuiNode* m5_16 = new TuiNodeColor(N_("Nebula names"),
-	                                 nebulaMgr, SLOT(setLabelsColor(Vec3f)),
+	                                 nebulaMgr, &NebulaMgr::setLabelsColor,
 	                                 nebulaMgr->getLabelsColor(), 
 					 m5, m5_15);
 	TuiNode* m5_17 = new TuiNodeColor(N_("Nebula hints"),
-	                                  nebulaMgr, SLOT(setCirclesColor(Vec3f)),
+	                                  nebulaMgr, &NebulaMgr::setCirclesColor,
 	                                  nebulaMgr->getCirclesColor(), 
 					  m5, m5_16);
 	TuiNode* m5_18 = new TuiNodeColor(N_("Galaxy hints"),
-					  nebulaMgr, SLOT(setGalaxyColor(Vec3f)),
+					  nebulaMgr, &NebulaMgr::setGalaxyColor,
 					  nebulaMgr->getGalaxyColor(),
 					  m5, m5_17);
-	TuiNode* m5_19 = new TuiNodeColor(N_("Bright nebulae hints"),
-					  nebulaMgr, SLOT(setBrightNebulaColor(Vec3f)),
-					  nebulaMgr->getBrightNebulaColor(),
-					  m5, m5_18);
-	TuiNode* m5_20 = new TuiNodeColor(N_("Dark nebulae hints"),
-					  nebulaMgr, SLOT(setDarkNebulaColor(Vec3f)),
+	TuiNode* m5_19 = new TuiNodeColor(N_("Dark nebulae hints"),
+					  nebulaMgr, &NebulaMgr::setDarkNebulaColor,
 					  nebulaMgr->getDarkNebulaColor(),
-					  m5, m5_19);
-	TuiNode* m5_21 = new TuiNodeColor(N_("Clusters hints"),
-					  nebulaMgr, SLOT(setClusterColor(Vec3f)),
+					  m5, m5_18);
+	TuiNode* m5_20 = new TuiNodeColor(N_("Clusters hints"),
+					  nebulaMgr, &NebulaMgr::setClusterColor,
 					  nebulaMgr->getClusterColor(),
-					  m5, m5_20);
-	TuiNode* m5_22 = new TuiNodeColor(N_("Horizon line"),
+					  m5, m5_19);
+	TuiNode* m5_21 = new TuiNodeColor(N_("Horizon line"),
 					 gridLinesMgr,
-					 SLOT(setColorHorizonLine(Vec3f)),
+					 &GridLinesMgr::setColorHorizonLine,
 					 gridLinesMgr->getColorHorizonLine(),
-					 m5, m5_21);
-	TuiNode* m5_23 = new TuiNodeColor(N_("Galactic grid"),
+					 m5, m5_20);
+	TuiNode* m5_22 = new TuiNodeColor(N_("Galactic grid"),
 					 gridLinesMgr,
-					 SLOT(setColorGalacticGrid(Vec3f)),
+					 &GridLinesMgr::setColorGalacticGrid,
 					 gridLinesMgr->getColorGalacticGrid(),
-					 m5, m5_22);
-	TuiNode* m5_24 = new TuiNodeColor(N_("Galactic equator line"),
+					 m5, m5_21);
+	TuiNode* m5_23 = new TuiNodeColor(N_("Galactic equator line"),
 					 gridLinesMgr,
-					 SLOT(setColorGalacticEquatorLine(Vec3f)),
+					 &GridLinesMgr::setColorGalacticEquatorLine,
 					 gridLinesMgr->getColorGalacticEquatorLine(),
-					 m5, m5_23);
-	TuiNode* m5_25 = new TuiNodeColor(N_("Opposition/conjunction longitude line"),
+					 m5, m5_22);
+	TuiNode* m5_24 = new TuiNodeColor(N_("Opposition/conjunction longitude line"),
 					 gridLinesMgr,
-					 SLOT(setColorLongitudeLine(Vec3f)),
+					 &GridLinesMgr::setColorLongitudeLine,
 					 gridLinesMgr->getColorLongitudeLine(),
+					 m5, m5_23);
+	StelMainView *mainView=&StelMainView::getInstance();
+	TuiNode* m5_25 = new TuiNodeColor(N_("Sky Background (default: black)"),
+					 mainView,
+					 &StelMainView::setSkyBackgroundColor,
+					 mainView->getSkyBackgroundColor(),
 					 m5, m5_24);
 	m5_1->setNextNode(m5_2);
 	m5_2->setNextNode(m5_3);
@@ -433,7 +460,7 @@ void TextUserInterface::init()
 	m5_21->setNextNode(m5_22);
 	m5_22->setNextNode(m5_23);
 	m5_23->setNextNode(m5_24);
-	m5_24->setNextNode(m5_25);
+	m5_24->setNextNode(m5_25);	
 	m5_25->setNextNode(m5_1);
 	m5_1->loopToTheLast();
 	m5->setChildNode(m5_1);
@@ -441,69 +468,77 @@ void TextUserInterface::init()
 	TuiNode* m6 = new TuiNode(N_("Effects"), Q_NULLPTR, m5);
 	m6->setParent(this);
 	m5->setNextNode(m6);
+	const int bortleIndex = StelCore::luminanceToBortleScaleIndex(skyDrawer->getLightPollutionLuminance());
 	TuiNode* m6_1 = new TuiNodeInt(N_("Light pollution:"),
-				       skyDrawer,
-				       SLOT(setBortleScaleIndex(int)),
-				       skyDrawer->getBortleScaleIndex(), 1, 9, 1,
+				       this,
+				       &TextUserInterface::setLightPollutionLevel,
+				       bortleIndex, 1, 9, 1,
 	                               m6);
 	TuiNode* m6_2 = new TuiNodeEnum(N_("Landscape"),
 	                                landscapeMgr,
-	                                SLOT(setCurrentLandscapeName(QString)),
+	                                [landscapeMgr](auto& n){ landscapeMgr->setCurrentLandscapeName(n); },
 	                                landscapeMgr->getAllLandscapeNames(),
 	                                landscapeMgr->getCurrentLandscapeName(),
 	                                m6, m6_1);
 	TuiNode* m6_3 = new TuiNodeBool(N_("Setting landscape sets location"),
 					landscapeMgr,
-					SLOT(setFlagLandscapeSetsLocation(bool)),
+					&LandscapeMgr::setFlagLandscapeSetsLocation,
 					landscapeMgr->getFlagLandscapeSetsLocation(),
 					m6, m6_2);
 	StelMovementMgr* movementMgr = GETSTELMODULE(StelMovementMgr);
 	TuiNode* m6_4 = new TuiNodeBool(N_("Auto zoom out returns to initial direction of view"),
 	                                movementMgr,
-	                                SLOT(setFlagAutoZoomOutResetsDirection(bool)), 
+	                                &StelMovementMgr::setFlagAutoZoomOutResetsDirection,
 	                                movementMgr->getFlagAutoZoomOutResetsDirection(), 
 					m6, m6_3);
 	TuiNode* m6_5 = new TuiNodeFloat(N_("Zoom duration:"),
 					 movementMgr,
-					 SLOT(setAutoMoveDuration(float)),
+					 &StelMovementMgr::setAutoMoveDuration,
 					 movementMgr->getAutoMoveDuration(),
-					 0, 20.0, 0.1,
+					 0, 20.0, 0.1f,
 					 m6, m6_4);
 	TuiNode* m6_6 = new TuiNodeDouble(N_("Milky Way intensity:"),
 	                                 GETSTELMODULE(MilkyWay),
-					 SLOT(setIntensity(double)),
+					 &MilkyWay::setIntensity,
 	                                 GETSTELMODULE(MilkyWay)->getIntensity(),
 	                                 0, 10.0, 0.1, 
 					 m6, m6_5);
-	TuiNode* m6_7 = new TuiNodeDouble(N_("Zodiacal light intensity:"),
+	TuiNode* m6_7 = new TuiNodeDouble(N_("Milky Way saturation:"),
+					 GETSTELMODULE(MilkyWay),
+					 &MilkyWay::setSaturation,
+					 GETSTELMODULE(MilkyWay)->getSaturation(),
+					 0, 1.0, 0.1,
+					 m6, m6_6);
+	TuiNode* m6_8 = new TuiNodeDouble(N_("Zodiacal light intensity:"),
 					 GETSTELMODULE(ZodiacalLight),
-					 SLOT(setIntensity(double)),
+					 &ZodiacalLight::setIntensity,
 					 GETSTELMODULE(ZodiacalLight)->getIntensity(),
 					 0, 10.0, 0.1,
-					 m6, m6_6);
+					 m6, m6_7);
 	m6_1->setNextNode(m6_2);
 	m6_2->setNextNode(m6_3);
 	m6_3->setNextNode(m6_4);
 	m6_4->setNextNode(m6_5);
 	m6_5->setNextNode(m6_6);
 	m6_6->setNextNode(m6_7);
-	m6_7->setNextNode(m6_1);
+	m6_7->setNextNode(m6_8);
+	m6_8->setNextNode(m6_1);
 	m6_1->loopToTheLast();
 	m6->setChildNode(m6_1);
 
-	#ifndef DISABLE_SCRIPTING
+	#ifdef ENABLE_SCRIPTING
 	TuiNode* m7 = new TuiNode(N_("Scripts"), Q_NULLPTR, m6);
 	m7->setParent(this);
 	m6->setNextNode(m7);	
 	StelScriptMgr& scriptMgr = StelApp::getInstance().getScriptMgr();
 	TuiNode* m7_1 = new TuiNodeEnum(N_("Run local script"),
 	                                &scriptMgr,
-	                                SLOT(runScript(QString)),
+	                                [&scriptMgr](auto& s) { scriptMgr.runScript(s); },
 	                                scriptMgr.getScriptList(),
 	                                "",
 	                                m7);
 	TuiNode* m7_2 = new TuiNodeActivate(N_("Stop running script"),
-	                                    &scriptMgr, SLOT(stopScript()),
+	                                    &scriptMgr, &StelScriptMgr::stopScript,
 	                                    m7, m7_1);
 //	TuiNode* m7_3 = new TuiNode(N_("CD/DVD script"), m7, m7_2); // Dead node.
 	m7_1->setNextNode(m7_2);
@@ -525,9 +560,9 @@ void TextUserInterface::init()
 	m1->loopToTheLast();
 	TuiNode* m8_1 = new TuiNode(N_("Load default configuration"), m8);
 	TuiNode* m8_2 = new TuiNodeActivate(N_("Save current configuration"),
-	                                    this, SLOT(saveDefaultSettings()),
+	                                    this, &TextUserInterface::saveDefaultSettings,
 	                                    m8, m8_1);
-	TuiNode* m8_3 = new TuiNodeActivate(N_("Shut down"), this, SLOT(shutDown()), 
+	TuiNode* m8_3 = new TuiNodeActivate(N_("Shut down"), this, &TextUserInterface::shutDown,
 					    m8, m8_2);
 	m8_1->setNextNode(m8_2);
 	m8_2->setNextNode(m8_3);
@@ -537,6 +572,9 @@ void TextUserInterface::init()
 
 
 	currentNode = m1;
+
+	addAction("actionShow_TUI_dateTime",   N_("Text User Interface"), N_("Toggle TUI date&time"),   this, "tuiDateTime", ""); // Recommend "Ctrl+Alt+T", but conflicts with Equation of Time.
+	addAction("actionShow_TUI_objectInfo", N_("Text User Interface"), N_("Toggle TUI object info"), this, "tuiObjInfo",  ""); // Recommend  "Ctrl+Alt+Shift+T"
 }
 
 /*************************************************************************
@@ -547,11 +585,13 @@ void TextUserInterface::loadConfiguration(void)
 	QSettings* conf = StelApp::getInstance().getSettings();
 	Q_ASSERT(conf);
 
-	font.setPixelSize(conf->value("tui/tui_font_size", 15).toInt());
-	tuiDateTime = conf->value("tui/flag_show_tui_datetime", false).toBool();
-	tuiObjInfo = conf->value("tui/flag_show_tui_short_obj_info", false).toBool();
-	tuiGravityUi = conf->value("tui/flag_show_gravity_ui", false).toBool();
-	color = StelUtils::strToVec3f(conf->value("tui/tui_font_color", "0.3,1,0.3").toString());
+	fontSize = conf->value("tui/tui_font_size", 15).toInt();
+	setTuiDateTime(conf->value("tui/flag_show_tui_datetime", false).toBool());
+	setTuiObjInfo(conf->value("tui/flag_show_tui_short_obj_info", false).toBool());
+	setTuiGravityUi(conf->value("tui/flag_show_gravity_ui", false).toBool());
+	color = Vec3f(conf->value("tui/tui_font_color", "0.3,1,0.3").toString());
+	StelCore *core=StelApp::getInstance().getCore();
+	connect(core, &StelCore::flagGravityLabelsChanged, this, &TextUserInterface::setTuiGravityUi);
 }
 
 /*************************************************************************
@@ -562,12 +602,15 @@ void TextUserInterface::draw(StelCore* core)
 	if (!tuiActive && !tuiDateTime && !tuiObjInfo)
 		return;
 
-	int x = 0, y = 0;
+	int x = 50, y = 50;
 	int xVc = 0, yVc = 0;
 	int pixOffset = 15;
 	int fovOffsetX = 0, fovOffsetY=0;
 	bool fovMaskDisk = false;
+	QFont font=QGuiApplication::font();
+	font.setPixelSize(fontSize);
 
+#ifndef NO_GUI
 	StelGui* gui = dynamic_cast<StelGui*>(StelApp::getInstance().getGui());
 	if (gui!=Q_NULLPTR)
 	{
@@ -575,20 +618,21 @@ void TextUserInterface::draw(StelCore* core)
 		{
 			QGraphicsItem* bottomBar = dynamic_cast<QGraphicsItem*>(gui->getButtonBar());
 			LeftStelBar* sideBar = gui->getWindowsButtonBar();
-			x = (sideBar) ? sideBar->boundingRectNoHelpLabel().right() : 50;
-			y = (bottomBar) ? bottomBar->boundingRect().height() : 50;
+			x = (sideBar) ? qRound(sideBar->boundingRectNoHelpLabel().right()) : 50;
+			y = (bottomBar) ? qRound(bottomBar->boundingRect().height()) : 50;
 		}
 	}
+#endif
 
 	// Alternate x,y for Disk viewport
 	if (core->getProjection(StelCore::FrameJ2000)->getMaskType() == StelProjector::MaskDisk)
 	{
 		fovMaskDisk = true;
 		StelProjector::StelProjectorParams projParams = core->getCurrentStelProjectorParams();
-		xVc = projParams.viewportCenter[0];
-		yVc = projParams.viewportCenter[1];
-		fovOffsetX = projParams.viewportFovDiameter*std::sin(20.f)/2;
-		fovOffsetY = projParams.viewportFovDiameter*std::cos(20.f)/2;
+		xVc = qRound(projParams.viewportCenter[0]);
+		yVc = qRound(projParams.viewportCenter[1]);
+		fovOffsetX = qRound(projParams.viewportFovDiameter*std::sin(20.))/2;
+		fovOffsetY = qRound(projParams.viewportFovDiameter*std::cos(20.))/2;
 	}
 	else 
 	{
@@ -618,9 +662,10 @@ void TextUserInterface::draw(StelCore* core)
 	{
 		double jd = core->getJD();
 		int text_x = x + xVc*2/3, text_y = y + pixOffset;
+		const double utcOffsetHrs=core->getUTCOffset(jd);
 
-		QString newDate = StelApp::getInstance().getLocaleMgr().getPrintableDateLocal(jd) + "   "
-                       +StelApp::getInstance().getLocaleMgr().getPrintableTimeLocal(jd);
+		QString newDate = StelApp::getInstance().getLocaleMgr().getPrintableDateLocal(jd, utcOffsetHrs) + "   "
+		       +StelApp::getInstance().getLocaleMgr().getPrintableTimeLocal(jd, utcOffsetHrs);
 		 
 		if (fovMaskDisk) {
 			text_x = xVc + fovOffsetY - pixOffset;
@@ -666,7 +711,7 @@ void TextUserInterface::handleKeys(QKeyEvent* event)
 {
 	if (currentNode == Q_NULLPTR)
 	{
-		qWarning() << "WARNING: no current node in TextUserInterface plugin";
+		qWarning() << "No current node in TextUserInterface plugin";
 		event->setAccepted(false);
 		return;
 	}
@@ -701,7 +746,7 @@ void TextUserInterface::handleKeys(QKeyEvent* event)
 	}
 }
 
-void TextUserInterface::setHomePlanet(QString planetName)
+void TextUserInterface::setHomePlanet(const QString &planetName)
 {
 	StelCore* core = StelApp::getInstance().getCore();
 	if (core->getCurrentLocation().planetName != planetName)
@@ -726,10 +771,10 @@ void TextUserInterface::setAltitude(int altitude)
 void TextUserInterface::setLatitude(double latitude)
 {
 	StelCore* core = StelApp::getInstance().getCore();
-	if (core->getCurrentLocation().latitude != latitude)
+	if (core->getCurrentLocation().getLatitude() != latitude)
 	{
 		StelLocation newLocation = core->getCurrentLocation();
-		newLocation.latitude = latitude;
+		newLocation.setLatitude(static_cast<float>(latitude));
 		core->moveObserverTo(newLocation, 0.0, 0.0);
 	}
 }
@@ -737,54 +782,55 @@ void TextUserInterface::setLatitude(double latitude)
 void TextUserInterface::setLongitude(double longitude)
 {
 	StelCore* core = StelApp::getInstance().getCore();
-	if (core->getCurrentLocation().longitude != longitude)
+	if (core->getCurrentLocation().getLongitude() != longitude)
 	{
 		StelLocation newLocation = core->getCurrentLocation();
-		newLocation.longitude = longitude;
+		newLocation.setLongitude(static_cast<float>(longitude));
 		core->moveObserverTo(newLocation, 0.0, 0.0);
 	}
 }
 
 double TextUserInterface::getLatitude(void)
 {
-	return StelApp::getInstance().getCore()->getCurrentLocation().latitude;
+	return static_cast<double>(StelApp::getInstance().getCore()->getCurrentLocation().getLatitude());
 }
 
 double TextUserInterface::getLongitude(void)
 {
-	return StelApp::getInstance().getCore()->getCurrentLocation().longitude;
+	return static_cast<double>(StelApp::getInstance().getCore()->getCurrentLocation().getLongitude());
 }
 
-void TextUserInterface::setStartupDateMode(QString mode)
+void TextUserInterface::setStartupDateMode(const QString &mode)
 {
 	StelApp::getInstance().getCore()->setStartupTimeMode(mode);
 }
 
-void TextUserInterface::setDateFormat(QString format)
+void TextUserInterface::setDateFormat(const QString &format)
 {
 	StelApp::getInstance().getLocaleMgr().setDateFormatStr(format);
 }
 
-void TextUserInterface::setTimeFormat(QString format)
+void TextUserInterface::setTimeFormat(const QString &format)
 {
 	StelApp::getInstance().getLocaleMgr().setTimeFormatStr(format);
 }
 
-void TextUserInterface::setSkyCulture(QString i18)
+void TextUserInterface::setSkyCulture(const QString &i18)
 {
 	StelApp::getInstance().getSkyCultureMgr().setCurrentSkyCultureNameI18(i18);
 }
 
-void TextUserInterface::setAppLanguage(QString lang)
+void TextUserInterface::setAppLanguage(const QString &lang)
 {
 	QString code = StelTranslator::nativeNameToIso639_1Code(lang);
 	StelApp::getInstance().getLocaleMgr().setAppLanguage(code);
 }
 
-void TextUserInterface::setSkyLanguage(QString lang)
+void TextUserInterface::setLightPollutionLevel(const int level)
 {
-	QString code = StelTranslator::nativeNameToIso639_1Code(lang);
-	StelApp::getInstance().getLocaleMgr().setSkyLanguage(code);
+    const auto lum = StelCore::bortleScaleIndexToLuminance(level);
+    const auto core = StelApp::getInstance().getCore();
+    core->getSkyDrawer()->setLightPollutionLuminance(lum);
 }
 
 void TextUserInterface::saveDefaultSettings(void)
@@ -862,7 +908,7 @@ void TextUserInterface::saveDefaultSettings(void)
 	conf->setValue("color/nebula_circle_color", colToConf(nmgr->getCirclesColor()));
 
 	// sub-menu 6: effects
-	conf->setValue("stars/init_bortle_scale", skyd->getBortleScaleIndex());
+	conf->setValue("stars/init_light_pollution_luminance", skyd->getLightPollutionLuminance());
 	lmgr->setDefaultLandscapeID(lmgr->getCurrentLandscapeID());
 	conf->setValue("navigation/auto_zoom_out_resets_direction", mvmgr->getFlagAutoZoomOutResetsDirection());
 	conf->setValue("astro/milky_way_intensity", milk->getIntensity());
@@ -880,7 +926,7 @@ void TextUserInterface::shutDown()
 	QSettings* conf = StelApp::getInstance().getSettings();
 	QString shutdownCmd = QDir::fromNativeSeparators(conf->value("tui/admin_shutdown_cmd", "").toString());
 	int err; 
-	if (!(err = QProcess::execute(shutdownCmd))) {
+	if (!(err = QProcess::execute(shutdownCmd, {}))) {
 		qDebug() << "[TextUserInterface] shutdown error, QProcess::execute():" << err;
 	}
 }

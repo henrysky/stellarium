@@ -17,34 +17,36 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef SCRIPTSERVICE_HPP_
-#define SCRIPTSERVICE_HPP_
+#ifndef SCRIPTSERVICE_HPP
+#define SCRIPTSERVICE_HPP
+
+#ifdef ENABLE_SCRIPTING
 
 #include "AbstractAPIService.hpp"
 
 class StelScriptMgr;
 
 //! @ingroup remoteControl
-//! Contains services related to script execution
+//! Contains services related to script execution. Obviously, Stellarium has to be built with ENABLE_SCRIPTING=1
 //!
 //! @see \ref rcScriptService
 class ScriptService : public AbstractAPIService
 {
 	Q_OBJECT
 public:
-	ScriptService(QObject* parent = Q_NULLPTR);
+	ScriptService(QObject* parent = nullptr);
 
-	virtual QLatin1String getPath() const Q_DECL_OVERRIDE { return QLatin1String("scripts"); }
+	QLatin1String getPath() const override { return QLatin1String("scripts"); }
 	//! @brief Implements the HTTP GET method
 	//! @see \ref rcScriptServiceGET
-	virtual void get(const QByteArray& operation,const APIParameters& parameters, APIServiceResponse& response) Q_DECL_OVERRIDE;
+	void get(const QByteArray& operation,const APIParameters& parameters, APIServiceResponse& response) override;
 	//! @brief Implements the HTTP POST method
 	//! @see \ref rcScriptServicePOST
-	virtual void post(const QByteArray &operation, const APIParameters& parameters, const QByteArray &data, APIServiceResponse &response) Q_DECL_OVERRIDE;
+	void post(const QByteArray &operation, const APIParameters& parameters, const QByteArray &data, APIServiceResponse &response) override;
 private:
 	StelScriptMgr* scriptMgr;
 };
 
-
+#endif
 
 #endif

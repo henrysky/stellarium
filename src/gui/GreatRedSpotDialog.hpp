@@ -17,8 +17,8 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
 */
 
-#ifndef _GREATREDSPOTDIALOG_HPP_
-#define _GREATREDSPOTDIALOG_HPP_
+#ifndef GREATREDSPOTDIALOG_HPP
+#define GREATREDSPOTDIALOG_HPP
 
 #include <QObject>
 #include <QDateTime>
@@ -33,21 +33,19 @@ class GreatRedSpotDialog : public StelDialog
 
 public:
 	GreatRedSpotDialog();
-	virtual ~GreatRedSpotDialog();
+	~GreatRedSpotDialog() override;
 
 public slots:
-        void retranslate();
-	void setVisible(bool);
+	void retranslate() override;
 
 private slots:
 	void setGrsJD(QDateTime dt);
-	void openRecentGrsMeasurement();
+	void openRecentGrsMeasurement(); //! Opens a website in the system web browser where GRS data can be found.
 
 protected:
         //! Initialize the dialog widgets and connect the signals/slots.
-        virtual void createDialogContent();
+	void createDialogContent() override;
 	Ui_GreatRedSpotDialogForm *ui;
-
 };
 
-#endif // _GREATREDSPOTDIALOG_HPP_
+#endif // GREATREDSPOTDIALOG_HPP

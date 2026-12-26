@@ -18,21 +18,22 @@
  */
 
 #include "SyncServerHandlers.hpp"
+#include "SyncMessages.hpp"
 #include "SyncServer.hpp"
+#include "StelVersion.hpp"
 
 using namespace SyncProtocol;
 
 ServerHandler::ServerHandler(SyncServer *server)
 	: server(server)
 {
-
 }
 
 bool ServerErrorHandler::handleMessage(QDataStream &stream, SyncProtocol::tPayloadSize dataSize, SyncRemotePeer &peerData)
 {
 	ErrorMessage msg;
 	bool ok = msg.deserialize(stream,dataSize);
-	peerData.peerLog("Received error message from client: " + msg.message);
+	peerData.peerLog(QtWarningMsg, "Received error message from client: " + msg.message);
 
 	//we don't drop the connection here, we let the remote end do that
 	return ok;
@@ -42,7 +43,6 @@ bool ServerErrorHandler::handleMessage(QDataStream &stream, SyncProtocol::tPaylo
 ServerAuthHandler::ServerAuthHandler(SyncServer* server, bool allowDivergingAppVersions)
 	: ServerHandler(server), allowDivergingAppVersions(allowDivergingAppVersions)
 {
-
 }
 
 bool ServerAuthHandler::handleMessage(QDataStream &stream, SyncProtocol::tPayloadSize dataSize, SyncRemotePeer &peer)
@@ -52,14 +52,14 @@ bool ServerAuthHandler::handleMessage(QDataStream &stream, SyncProtocol::tPayloa
 
 	if(!ok)
 	{
-		peer.peerLog("invalid challenge response received");
+		peer.peerLog(QtCriticalMsg, "invalid challenge response received");
 		return false;
 	}
 
 	//check if ID is valid
 	if(msg.clientId != peer.id)
 	{
-		peer.peerLog("invalid ID in challenge response");
+		peer.peerLog(QtCriticalMsg, "invalid ID in challenge response");
 		peer.writeError("invalid id sent");
 		return true;
 	}
@@ -71,7 +71,7 @@ bool ServerAuthHandler::handleMessage(QDataStream &stream, SyncProtocol::tPayloa
 	if(expectedPluginVersion != msg.remoteSyncVersion)
 	{
 		QString str("RemoteSync plugin version mismatch! Expected: 0x%1, Got: 0x%2");
-		peer.peerLog(str.arg(expectedPluginVersion,0,16).arg(msg.remoteSyncVersion,0,16));
+		peer.peerLog(QtWarningMsg, str.arg(expectedPluginVersion,0,16).arg(msg.remoteSyncVersion,0,16));
 		if(!allowDivergingAppVersions)
 		{
 			peer.writeError("plugin version mismatch not allowed");
@@ -82,7 +82,7 @@ bool ServerAuthHandler::handleMessage(QDataStream &stream, SyncProtocol::tPayloa
 	{
 		//This is only a warning here
 		QString str("Stellarium version mismatch! Expected: 0x%1, Got: 0x%2");
-		peer.peerLog(str.arg(expectedStellariumVersion,0,16).arg(msg.stellariumVersion,0,16));
+		peer.peerLog(QtWarningMsg, str.arg(expectedStellariumVersion,0,16).arg(msg.stellariumVersion,0,16));
 		if(!allowDivergingAppVersions)
 		{
 			peer.writeError("app version mismatch not allowed");
@@ -90,7 +90,7 @@ bool ServerAuthHandler::handleMessage(QDataStream &stream, SyncProtocol::tPayloa
 		}
 	}
 
-	peer.peerLog("Authenticated client");
+	peer.peerLog(QtDebugMsg, "Authenticated client");
 
 	//if we got here, peer is successfully authenticated!
 	peer.authenticated = true;
@@ -102,6 +102,7 @@ bool ServerAuthHandler::handleMessage(QDataStream &stream, SyncProtocol::tPayloa
 
 bool ServerAliveHandler::handleMessage(QDataStream &stream, SyncProtocol::tPayloadSize dataSize, SyncRemotePeer &peer)
 {
+	Q_UNUSED(peer)
 	Alive p;
 	return p.deserialize(stream,dataSize);
 }

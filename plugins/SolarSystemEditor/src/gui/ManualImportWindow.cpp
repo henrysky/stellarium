@@ -31,6 +31,7 @@
 #include "StelApp.hpp"
 #include "StelFileMgr.hpp"
 #include "StelModuleMgr.hpp"
+#include "StelMainView.hpp"
 //#include "StelTranslator.hpp"
 
 
@@ -50,16 +51,15 @@ void ManualImportWindow::createDialogContent()
 	ui->setupUi(dialog);
 
 	//Signals
-	connect(&StelApp::getInstance(), SIGNAL(languageChanged()),
-	        this, SLOT(retranslate()));
-	connect(ui->closeStelWindow, SIGNAL(clicked()), this, SLOT(close()));
-	connect(ui->LocationBar, SIGNAL(movedTo(QPoint)), this, SLOT(handleMovedTo(QPoint)));
+	connect(&StelApp::getInstance(), &StelApp::languageChanged, this, &ManualImportWindow::retranslate);
+	connect(ui->titleBar, &TitleBar::closeClicked, this, &StelDialog::close);
+	connect(ui->titleBar, &TitleBar::movedTo, this, &StelDialog::handleMovedTo);
 
-	connect(ui->lineEditColor, SIGNAL(textChanged(QString)), this, SLOT(parseColorString(QString)));
-	connect(ui->pushButtonSelectColor, SIGNAL(clicked()), this, SLOT(selectColor()));
+	connect(ui->lineEditColor, &QLineEdit::textChanged, this, &ManualImportWindow::parseColorString);
+	connect(ui->pushButtonSelectColor, &QPushButton::clicked, this, &ManualImportWindow::selectColor);
 
-	connect(ui->pushButtonSelectTexture, SIGNAL(clicked()), this, SLOT(selectPlanetTextureFile()));
-	connect(ui->pushButtonSelectRingTexture, SIGNAL(clicked()), this, SLOT(selectRingTextureFile()));
+	connect(ui->pushButtonSelectTexture, &QPushButton::clicked, this, &ManualImportWindow::selectPlanetTextureFile);
+	connect(ui->pushButtonSelectRingTexture, &QPushButton::clicked, this, &ManualImportWindow::selectRingTextureFile);
 
         ui->labelLongitudeOfTheAscendingNode->setText(QString("Longitude of the ascending node %1:").arg(QChar(0x03A9)));//Capital omega
         ui->radioButtonArgumentOfPeriapsis->setText(QString("Argument of periapsis %1:").arg(QChar(0x3C9)));//Lowercase omega
@@ -79,28 +79,28 @@ void ManualImportWindow::retranslate()
 
 void ManualImportWindow::selectColor()
 {
-	QColor color = QColorDialog::getColor(objectColor);
+	QColor color = QColorDialog::getColor(objectColor,&StelMainView::getInstance());
 	objectColor =  color;
 	ui->lineEditColor->setText(QString("%1, %2, %3").arg(color.redF()).arg(color.greenF()).arg(color.blueF()));
 	setColorButtonColor(color);
 }
 
-void ManualImportWindow::parseColorString(QString colorCode)
+void ManualImportWindow::parseColorString(const QString &colorCode)
 {
 	QStringList colorComponents = colorCode.split(QChar(','));
 	int count = colorComponents.count();
-	if (count < 3 || count > 4)
+	if ((count < 3) || (count > 4))
 		return;
 
 	bool ok;
 	double red = colorComponents.at(0).toDouble(&ok);
-	if (!ok || red < 0.0 || red > 1.0)
+	if (!ok || (red < 0.0) || (red > 1.0))
 		return;
 	double green = colorComponents.at(1).toDouble(&ok);
-	if (!ok || green < 0.0 || green > 1.0)
+	if (!ok || (green < 0.0) || (green > 1.0))
 		return;
 	double blue = colorComponents.at(2).toDouble(&ok);
-	if (!ok || blue < 0.0 || blue > 1.0)
+	if (!ok || (blue < 0.0) || (blue > 1.0))
 		return;
 
 	QColor color;
@@ -111,7 +111,7 @@ void ManualImportWindow::parseColorString(QString colorCode)
 	if (count == 4)
 	{
 		double alpha = colorComponents.at(3).toDouble(&ok);
-		if (!ok || alpha < 0.0 || alpha > 1.0)
+		if (!ok || (alpha < 0.0) || (alpha > 1.0))
 			return;
 		color.setAlphaF(alpha);
 	}
@@ -120,7 +120,7 @@ void ManualImportWindow::parseColorString(QString colorCode)
 	setColorButtonColor(color);
 }
 
-void ManualImportWindow::setColorButtonColor(QColor newColor)
+void ManualImportWindow::setColorButtonColor(const QColor &newColor)
 {
 	qDebug() << "setColorButtonColor()";
 	QPixmap pixmap(16, 16);
@@ -184,12 +184,12 @@ void ManualImportWindow::selectTextureFile(QLineEdit * filePathLineEdit)
 
 	//Select an existing file
 	QStringList supportedFormats;
-	foreach (QByteArray format, QImageReader::supportedImageFormats())
+	for (const auto &format : QImageReader::supportedImageFormats())
 	{
 		supportedFormats.append(QString("*.%1").arg(QString(format)));//It's a wee bit long...
 	}
 	QString fileFilter = QString("Texture files (%1)").arg(supportedFormats.join(" "));
-	QString newFilePath = QFileDialog::getOpenFileName(0, QString(), texturesDirectoryPath, fileFilter);
+	QString newFilePath = QFileDialog::getOpenFileName(&StelMainView::getInstance(), QString(), texturesDirectoryPath, fileFilter);
 
 	//Is the file in one of the two "textures" directories?
 	if (newFilePath.isEmpty())
@@ -207,7 +207,7 @@ void ManualImportWindow::selectTextureFile(QLineEdit * filePathLineEdit)
 		filePathLineEdit->setText(newFileInfo.fileName());
 }
 
-bool ManualImportWindow::verifyTextureFile(QString filePath)
+bool ManualImportWindow::verifyTextureFile(const QString &filePath)
 {
 	//TODO: Absolute path? File exists?
 
@@ -215,14 +215,14 @@ bool ManualImportWindow::verifyTextureFile(QString filePath)
 
 	if (texture.isNull())
 	{
-		qDebug() << "File doesn't exist or is not an accepted texure format:"
+		qDebug() << "File doesn't exist or is not an accepted texture format:"
 				<< filePath;
 		return false;
 	}
 
 	if (!verifyPowerOfTwo(texture.height()))
 	{
-		qDebug() << "Invalid texure height:" << texture.height()
+		qDebug() << "Invalid texture height:" << texture.height()
 				<< "for file" << filePath;
 		return false;
 	}

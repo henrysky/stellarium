@@ -18,18 +18,16 @@
 
 
 #include "Exoplanet.hpp"
-#include "Exoplanets.hpp"
 #include "StelObject.hpp"
 #include "StelPainter.hpp"
 #include "StelApp.hpp"
 #include "StelCore.hpp"
 #include "StelTexture.hpp"
 #include "StelUtils.hpp"
-#include "StelTranslator.hpp"
 #include "StelModuleMgr.hpp"
 #include "StelSkyDrawer.hpp"
 #include "StelLocaleMgr.hpp"
-#include "StarMgr.hpp"
+#include "Planet.hpp"
 
 #include <QTextStream>
 #include <QDebug>
@@ -37,6 +35,7 @@
 #include <QVariantMap>
 #include <QVariant>
 #include <QList>
+#include <QRegularExpression>
 
 const QString Exoplanet::EXOPLANET_TYPE=QStringLiteral("Exoplanet");
 StelTextureSP Exoplanet::markerTexture;
@@ -44,8 +43,12 @@ bool Exoplanet::distributionMode = false;
 bool Exoplanet::timelineMode = false;
 bool Exoplanet::habitableMode = false;
 bool Exoplanet::showDesignations = false;
+bool Exoplanet::showNumbers = false;
 Vec3f Exoplanet::exoplanetMarkerColor = Vec3f(0.4f,0.9f,0.5f);
 Vec3f Exoplanet::habitableExoplanetMarkerColor = Vec3f(1.f,0.5f,0.f);
+int Exoplanet::temperatureScaleID = 1;
+// It's needed for checking displaying of labels for stars
+bool Exoplanet::syncShowLabels = true;
 
 Exoplanet::Exoplanet(const QVariantMap& map)
 	: initialized(false)
@@ -63,7 +66,7 @@ Exoplanet::Exoplanet(const QVariantMap& map)
 	, effectiveTemp(0)
 	, hasHabitableExoplanets(false)
 {
-	// return initialized if the mandatory fields are not present
+	// return semi-initialized if the mandatory fields are not present
 	if (!map.contains("designation"))
 		return;
 
@@ -71,19 +74,19 @@ Exoplanet::Exoplanet(const QVariantMap& map)
 		
 	designation  = map.value("designation").toString();
 	starProperName = map.value("starProperName").toString();
+	starAltNames = map.value("starAltNames").toString();
 	RA = StelUtils::getDecAngle(map.value("RA").toString());
 	DE = StelUtils::getDecAngle(map.value("DE").toString());
-	distance = map.value("distance").toFloat();
+	StelUtils::spheToRect(RA, DE, XYZ);
+	distance = map.value("distance").toDouble();
 	stype = map.value("stype").toString();
-	smass = map.value("smass").toFloat();
-	smetal = map.value("smetal").toFloat();
-	Vmag = map.value("Vmag", 99.f).toFloat();
-	sradius = map.value("sradius").toFloat();
+	smass = map.value("smass").toDouble();
+	smetal = map.value("smetal").toDouble();
+	Vmag = map.value("Vmag", 99.).toDouble();
+	sradius = map.value("sradius").toDouble();
 	effectiveTemp = map.value("effectiveTemp").toInt();
 	hasHabitableExoplanets = map.value("hasHP", false).toBool();
 
-	EPCount=0;
-	PHEPCount=0;
 	eccentricityList.clear();
 	semiAxisList.clear();
 	massList.clear();
@@ -104,7 +107,7 @@ Exoplanet::Exoplanet(const QVariantMap& map)
 	radiusHostStarList.clear();
 	if (map.contains("exoplanets"))
 	{
-		foreach(const QVariant &expl, map.value("exoplanets").toList())
+		for (const auto& expl : map.value("exoplanets").toList())
 		{
 			QVariantMap exoplanetMap = expl.toMap();
 			exoplanetData p;
@@ -121,60 +124,37 @@ Exoplanet::Exoplanet(const QVariantMap& map)
 				englishNames.append(p.planetProperName);
 				translatedNames.append(trans.qtranslate(p.planetProperName));
 			}
-			p.period = exoplanetMap.value("period", -1.f).toFloat();
-			p.mass = exoplanetMap.value("mass", -1.f).toFloat();
-			p.radius = exoplanetMap.value("radius", -1.f).toFloat();
-			p.semiAxis = exoplanetMap.value("semiAxis", -1.f).toFloat();
-			p.eccentricity = exoplanetMap.value("eccentricity", -1.f).toFloat();
-			p.inclination = exoplanetMap.value("inclination", -1.f).toFloat();
-			p.angleDistance = exoplanetMap.value("angleDistance", -1.f).toFloat();
+			p.period = exoplanetMap.value("period", -1.f).toDouble();
+			p.mass = exoplanetMap.value("mass", -1.f).toDouble();
+			p.radius = exoplanetMap.value("radius", -1.f).toDouble();
+			p.semiAxis = exoplanetMap.value("semiAxis", -1.f).toDouble();
+			p.eccentricity = exoplanetMap.value("eccentricity", -1.f).toDouble();
+			p.inclination = exoplanetMap.value("inclination", -1.f).toDouble();
+			p.angleDistance = exoplanetMap.value("angleDistance", -1.f).toDouble();
 			p.discovered = exoplanetMap.value("discovered", 0).toInt();
 			p.pclass = exoplanetMap.value("pclass", "").toString();			
 			if (!p.pclass.isEmpty())
 				PHEPCount++;			
-			p.EqTemp = exoplanetMap.value("EqTemp", -1).toInt();
+			p.SurfTemp = exoplanetMap.value("SurfTemp", -1).toInt();
+			p.flux = exoplanetMap.value("flux", -1).toInt();
 			p.ESI = exoplanetMap.value("ESI", -1).toInt();
+			p.detectionMethod = exoplanetMap.value("detectionMethod", "").toString();
+			p.conservative = exoplanetMap.value("conservative", false).toBool();
+
 			exoplanets.append(p);
 
-			if (p.eccentricity>0)
-				eccentricityList.append(p.eccentricity);
-			else
-				eccentricityList.append(0);
-
-			if (p.semiAxis>0)
-				semiAxisList.append(p.semiAxis);
-			else
-				semiAxisList.append(0);
-
-			if (p.mass>0)
-				massList.append(p.mass);
-			else
-				massList.append(0);
-
-			if (p.radius>0)
-				radiusList.append(p.radius);
-			else
-				radiusList.append(0);
-
-			if (p.angleDistance>0)
-				angleDistanceList.append(p.angleDistance);
-			else
-				angleDistanceList.append(0);
-
-			if (p.period>0)
-				periodList.append(p.period);
-			else
-				periodList.append(0);
-
-			if (p.discovered>0)
-				yearDiscoveryList.append(p.discovered);
-
+			eccentricityList.append(qMax(0., p.eccentricity));
+			semiAxisList.append(qMax(0., p.semiAxis));
+			massList.append(qMax(0., p.mass));
+			radiusList.append(qMax(0., p.radius));
+			angleDistanceList.append(qMax(0., p.angleDistance));
+			periodList.append(qMax(0., p.period));
+			yearDiscoveryList.append(p.discovered);
 			effectiveTempHostStarList.append(effectiveTemp);
 			metallicityHostStarList.append(smetal);
-			if (Vmag<99)
-				vMagHostStarList.append(Vmag);
-			raHostStarList.append(RA);
-			decHostStarList.append(DE);
+			vMagHostStarList.append(Vmag); // Vmag may be 99 as "invalid" marker. Still, append it!
+			raHostStarList.append(StelUtils::fmodpos(RA * M_180_PI, 360.)); // Fix some stars with negative RA
+			decHostStarList.append(DE * M_180_PI);
 			distanceHostStarList.append(distance);
 			massHostStarList.append(smass);
 			radiusHostStarList.append(sradius);
@@ -194,6 +174,7 @@ QVariantMap Exoplanet::getMap(void) const
 	QVariantMap map;
 	map["designation"] = designation;
 	if (!starProperName.isEmpty()) map["starProperName"] = starProperName;
+	if (!starAltNames.isEmpty()) map["starAltNames"] = starAltNames;
 	map["RA"] = RA;
 	map["DE"] = DE;
 	map["distance"] = distance;
@@ -205,22 +186,25 @@ QVariantMap Exoplanet::getMap(void) const
 	map["effectiveTemp"] = effectiveTemp;
 	map["hasHP"] = hasHabitableExoplanets;
 	QVariantList exoplanetList;
-	foreach(const exoplanetData &p, exoplanets)
+	for (const auto& p : exoplanets)
 	{
 		QVariantMap explMap;
 		explMap["planetName"] = p.planetName;
 		if (!p.planetProperName.isEmpty()) explMap["planetProperName"] = p.planetProperName;
-		if (p.mass > -1.f) explMap["mass"] = p.mass;
-		if (p.period > -1.f) explMap["period"] = p.period;
-		if (p.radius > -1.f) explMap["radius"] = p.radius;
-		if (p.semiAxis > -1.f) explMap["semiAxis"] = p.semiAxis;
-		if (p.inclination > -1.f) explMap["inclination"] = p.inclination;
-		if (p.eccentricity > -1.f) explMap["eccentricity"] = p.eccentricity;
-		if (p.angleDistance > -1.f) explMap["angleDistance"] = p.angleDistance;
+		if (p.mass > -1.) explMap["mass"] = p.mass;
+		if (p.period > -1.) explMap["period"] = p.period;
+		if (p.radius > -1.) explMap["radius"] = p.radius;
+		if (p.semiAxis > -1.) explMap["semiAxis"] = p.semiAxis;
+		if (p.inclination > -1.) explMap["inclination"] = p.inclination;
+		if (p.eccentricity > -1.) explMap["eccentricity"] = p.eccentricity;
+		if (p.angleDistance > -1.) explMap["angleDistance"] = p.angleDistance;
 		if (p.discovered > 0) explMap["discovered"] = p.discovered;
 		if (!p.pclass.isEmpty()) explMap["pclass"] = p.pclass;		
-		if (p.EqTemp > 0) explMap["EqTemp"] = p.EqTemp;
+		if (p.SurfTemp > 0) explMap["SurfTemp"] = p.SurfTemp;
+		if (p.flux > 0) explMap["flux"] = p.flux;
 		if (p.ESI > 0) explMap["ESI"] = p.ESI;
+		if (!p.detectionMethod.isEmpty()) explMap["detectionMethod"] = p.detectionMethod;
+		if (p.conservative) explMap["conservative"] = p.conservative;
 		exoplanetList << explMap;
 	}
 	map["exoplanets"] = exoplanetList;
@@ -235,7 +219,7 @@ float Exoplanet::getSelectPriority(const StelCore *core) const
 
 QString Exoplanet::getNameI18n(void) const
 {
-	// Use SkyTranslator for translation star names
+	// Use SkyTranslator for translation of star names
 	const StelTranslator& trans = StelApp::getInstance().getLocaleMgr().getSkyTranslator();
 	QString name = trans.qtranslate(designation);
 	if (!starProperName.isEmpty())
@@ -256,6 +240,22 @@ QString Exoplanet::getEnglishName(void) const
 QString Exoplanet::getDesignation(void) const
 {
 	return designation;
+}
+
+QStringList Exoplanet::getDesignations(void) const
+{
+	const StelTranslator& trans = StelApp::getInstance().getLocaleMgr().getSkyTranslator();
+	QStringList designations;
+	designations << trans.qtranslate(designation);
+	if (!starAltNames.isEmpty())
+		designations << starAltNames.split(", ");
+	designations.removeDuplicates();
+	if (!starProperName.isEmpty())
+	{
+		designations.removeAll(getNameI18n());
+		designations.removeAll(getEnglishName());
+	}
+	return designations;
 }
 
 QStringList Exoplanet::getExoplanetsEnglishNames() const
@@ -281,191 +281,209 @@ QString Exoplanet::getInfoString(const StelCore* core, const InfoStringGroup& fl
 
 	if (flags&Name)
 	{
-		QString systemName = getNameI18n();
+		QString altNames, systemName = getNameI18n();
+		QStringList designations = getDesignations();
+		int asize = designations.size();
+		if (asize>5) // Special case for many AKA (max - 6 items per line)
+		{
+			bool firstLine = true;
+			for(int i=0; i<asize; i++)
+			{
+				altNames.append(trans.qtranslate(designations.at(i).trimmed()));
+				if (i<asize-1)
+					altNames.append(" - ");
+
+				if (i>0)
+				{
+					if ((i % 4)==0 && firstLine)
+					{
+						altNames.append("<br />");
+						firstLine = false;
+					}
+					if (((i-4) % 6)==0 && !firstLine && i>5 && i<(asize-1))
+						altNames.append("<br />");
+				}
+			}
+		}
+		else
+			altNames = designations.join(" - ");
+
 		if (!starProperName.isEmpty())
-			systemName.append(QString(" (%1)").arg(designation));
+			systemName.append(QString(" (%1)").arg(altNames));
+		else
+			systemName = altNames;
 
 		oss << "<h2>" << systemName << "</h2>";
 	}
 	
 	if (flags&ObjectType)
-	{
-		oss << q_("Type: <b>%1</b>").arg(q_("planetary system")) << "<br />";
-	}
+		oss << QString("%1: <b>%2</b>").arg(q_("Type"), getObjectTypeI18n()) << "<br />";
 
-	if (flags&Magnitude)
-	{
-		if (Vmag<99 && !distributionMode)
-		{
-			if (core->getSkyDrawer()->getFlagHasAtmosphere())
-			{
-				oss << q_("Magnitude: <b>%1</b> (extincted to: <b>%2</b>)").arg(QString::number(getVMagnitude(core), 'f', 2),
-												QString::number(getVMagnitudeWithExtinction(core), 'f', 2)) << "<br>";
-			}
-			else
-			{
-				oss << q_("Magnitude: <b>%1</b>").arg(QString::number(getVMagnitude(core), 'f', 2)) << "<br>";
-			}
-		}
-	}
+	if (flags&Magnitude && isVMagnitudeDefined() && !distributionMode)
+		oss << getMagnitudeInfoString(core, flags, 2);
 
 	// Ra/Dec etc.
-	oss << getPositionInfoString(core, flags);
+	oss << getCommonInfoString(core, flags);
 
 	if (flags&Extra && !stype.isEmpty())
-	{
-		oss << q_("Spectral Type: %1").arg(stype) << "<br>";
-	}
+		oss <<  QString("%1: <b>%2</b>").arg(q_("Spectral Type"), stype) << "<br />";
 
 	if (flags&Distance && distance>0)
 	{
 		//TRANSLATORS: Unit of measure for distance - Light Years
-		oss << q_("Distance: %1 ly").arg(QString::number(distance/0.306601, 'f', 2)) << "<br>";
+		QString ly = qc_("ly", "distance");
+		oss << QString("%1: %2 %3").arg(q_("Distance"), QString::number(distance*PARSEC_LY, 'f', 2), ly) << "<br />";
 	}
 
 	if (flags&Extra)
 	{
-		if (smetal!=0)
+		if (!qFuzzyCompare(smetal, 0.))
 		{
-			oss << QString("%1 [Fe/H]: %2").arg(q_("Metallicity")).arg(smetal) << "<br>";
+			oss << QString("%1 [Fe/H]: %2").arg(q_("Metallicity"), QString::number(smetal, 'f', 3)) << "<br />";
 		}
 		if (smass>0)
 		{
-			oss << QString("%1: %2 M<sub>%3</sub>").arg(q_("Mass")).arg(QString::number(smass, 'f', 3)).arg(q_("Sun")) << "<br>";
+			oss << QString("%1: %2 M<sub>%3</sub>").arg(q_("Mass"), QString::number(smass, 'f', 3), QChar(0x2609)) << "<br />";
 		}
 		if (sradius>0)
 		{
-			oss << QString("%1: %2 R<sub>%3</sub>").arg(q_("Radius")).arg(QString::number(sradius, 'f', 5)).arg(q_("Sun")) << "<br>";
+			oss << QString("%1: %2 R<sub>%3</sub>").arg(q_("Radius"), QString::number(sradius, 'f', 5), QChar(0x2609)) << "<br />";
 		}
 		if (effectiveTemp>0)
 		{
-			oss << q_("Effective temperature: %1 K").arg(effectiveTemp) << "<br>";
+			oss << QString("%1: %2 %3").arg(q_("Effective temperature")).arg(effectiveTemp).arg(qc_("K", "temperature")) << "<br />";
 		}
-		if (exoplanets.size() > 0)
+		if (!exoplanets.isEmpty())
 		{
-			QString planetNameLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1</td>").arg(q_("Exoplanet"));
-			QString planetProperNameLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1</td>").arg(q_("Name"));
-			QString periodLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1 (%2)</td>").arg(q_("Period")).arg(q_("days"));
-			QString massLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1 (M<sub>%2</sub>)</td>").arg(q_("Mass")).arg(q_("Jup"));
-			QString radiusLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1 (R<sub>%2</sub>)</td>").arg(q_("Radius")).arg(q_("Jup"));
-			QString semiAxisLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1 (%2)</td>").arg(q_("Semi-Major Axis")).arg(q_("AU"));
-			QString eccentricityLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1</td>").arg(q_("Eccentricity"));
-			QString inclinationLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1 (%2)</td>").arg(q_("Inclination")).arg(QChar(0x00B0));
-			QString angleDistanceLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1 (\")</td>").arg(q_("Angle Distance"));
-			QString discoveredLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1</td>").arg(q_("Discovered year"));
-			QString pClassLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1</td>").arg(q_("Planetary class"));			
-			//TRANSLATORS: Full phrase is "Equilibrium Temperature"
-			QString equilibriumTempLabel = QString("<td style=\"padding: 0 2px 0 0;\">%1 (%2C)</td>").arg(q_("Equilibrium temp.")).arg(QChar(0x00B0));
+			QString qss = "padding: 0 2px 0 0;";
+			QString planetNameLabel = QString("<td style=\"%2\">%1</td>").arg(q_("Exoplanet"), qss);
+			QString planetProperNameLabel = QString("<td style=\"%2\">%1</td>").arg(q_("Name"), qss);
+			QString periodLabel = QString("<td style=\"%3\">%1 (%2)</td>").arg(q_("Period"), qc_("days", "time period"),qss);
+			QString massLabel = QString("<td style=\"%3\">%1 (M<sub>%2</sub>)</td>").arg(q_("Mass"), QChar(0x2643), qss); // QChar 0x2643=Jupiter
+			QString radiusLabel = QString("<td style=\"%3\">%1 (R<sub>%2</sub>)</td>").arg(q_("Radius"), QChar(0x2643), qss);
+			QString semiAxisLabel = QString("<td style=\"%3\">%1 (%2)</td>").arg(q_("Semi-Major Axis"), qc_("AU", "distance, astronomical unit"), qss);
+			QString eccentricityLabel = QString("<td style=\"%2\">%1</td>").arg(q_("Eccentricity"), qss);
+			QString inclinationLabel = QString("<td style=\"%3\">%1 (%2)</td>").arg(q_("Inclination"), QChar(0x00B0), qss);
+			QString angleDistanceLabel = QString("<td style=\"%2\">%1 (\")</td>").arg(q_("Angle Distance"), qss);
+			QString discoveredLabel = QString("<td style=\"%2\">%1</td>").arg(q_("Discovery year"), qss);
+			QString detectionMethodLabel = QString("<td style=\"%2\">%1</td>").arg(q_("Detection method"), qss);
+			QString pClassLabel = QString("<td style=\"%2\">%1</td>").arg(q_("Planetary class"), qss);
+			//TRANSLATORS: Full phrase is "Surface Temperature"
+			QString surfaceTempLabel = QString("<td style=\"%3\">%1 (%2)</td>").arg(q_("Surface temp."), getTemperatureScaleUnit(), qss);
+			//TRANSLATORS: Average stellar flux of the planet
+			QString fluxLabel = QString("<td style=\"%2\">%1 (S<sub>E</sub>)</td>").arg(q_("Flux"), qss);
 			//TRANSLATORS: ESI = Earth Similarity Index
-			QString ESILabel = QString("<td style=\"padding: 0 2px 0 0;\">%1</td>").arg(q_("ESI"));
-			foreach(const exoplanetData &p, exoplanets)
+			QString ESILabel = QString("<td style=\"%2\">%1</td>").arg(q_("ESI"), qss);
+
+			QString row = "<td style=\"padding:0 2px;\">%1</td>";
+			QString emRow = "<td style=\"padding:0 2px;\"><em>%1</em></td>";
+			QString emptyRow = "<td style=\"padding:0 2px;\">&mdash;</td>";
+			for (const auto& p : exoplanets)
 			{
 				if (!p.planetName.isEmpty())
-				{
-					planetNameLabel.append("<td style=\"padding:0 2px;\">").append(p.planetName).append("</td>");
-				}
+					planetNameLabel.append(row.arg(p.planetName));
 				else
-				{
-					planetNameLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}
+					planetNameLabel.append(emptyRow);
+
 				if (!p.planetProperName.isEmpty())
-				{
-					planetProperNameLabel.append("<td style=\"padding:0 2px;\">").append(trans.qtranslate(p.planetProperName)).append("</td>");
-				}
+					planetProperNameLabel.append(row.arg(trans.qtranslate(p.planetProperName)));
 				else
-				{
-					planetProperNameLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}
-				if (p.period > -1.f)
-				{
-					periodLabel.append("<td style=\"padding:0 2px;\">").append(QString::number(p.period, 'f', 2)).append("</td>");
-				}
+					planetProperNameLabel.append(emptyRow);
+
+				if (p.period > -1.)
+					periodLabel.append(row.arg(QString::number(p.period, 'f', 2)));
 				else
-				{
-					periodLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}
-				if (p.mass > -1.f)
-				{
-					massLabel.append("<td style=\"padding:0 2px;\">").append(QString::number(p.mass, 'f', 2)).append("</td>");
-				}
+					periodLabel.append(emptyRow);
+
+				if (p.mass > -1.)
+					massLabel.append(row.arg(QString::number(p.mass, 'f', 2)));
 				else
-				{
-					massLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}
-				if (p.radius > -1.f)
-				{
-					radiusLabel.append("<td style=\"padding:0 2px;\">").append(QString::number(p.radius, 'f', 1)).append("</td>");
-				}
+					massLabel.append(emptyRow);
+
+				if (p.radius > -1.)
+					radiusLabel.append(row.arg(QString::number(p.radius, 'f', 1)));
 				else
-				{
-					radiusLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}
-				if (p.eccentricity > -1.f)
-				{
-					eccentricityLabel.append("<td style=\"padding:0 2px;\">").append(QString::number(p.eccentricity, 'f', 3)).append("</td>");
-				}
+					radiusLabel.append(emptyRow);
+
+				if (p.eccentricity > -1.)
+					eccentricityLabel.append(row.arg(QString::number(p.eccentricity, 'f', 3)));
 				else
-				{
-					eccentricityLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}
-				if (p.inclination > -1.f)
-				{
-					inclinationLabel.append("<td style=\"padding:0 2px;\">").append(QString::number(p.inclination, 'f', 1)).append("</td>");
-				}
+					eccentricityLabel.append(emptyRow);
+
+				if (p.inclination > -1.)
+					inclinationLabel.append(row.arg(QString::number(p.inclination, 'f', 1)));
 				else
-				{
-					inclinationLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}
-				if (p.semiAxis > -1.f)
-				{
-					semiAxisLabel.append("<td style=\"padding:0 2px;\">").append(QString::number(p.semiAxis, 'f', 4)).append("</td>");
-				}
+					inclinationLabel.append(emptyRow);
+
+				if (p.semiAxis > -1.)
+					semiAxisLabel.append(row.arg(QString::number(p.semiAxis, 'f', 4)));
 				else
-				{
-					semiAxisLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}
-				if (p.angleDistance > -1.f)
-				{
-					angleDistanceLabel.append("<td style=\"padding:0 2px;\">").append(QString::number(p.angleDistance, 'f', 6)).append("</td>");
-				}
+					semiAxisLabel.append(emptyRow);
+
+				if (p.angleDistance > -1.)
+					angleDistanceLabel.append(row.arg(QString::number(p.angleDistance, 'f', 6)));
 				else
-				{
-					angleDistanceLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}
+					angleDistanceLabel.append(emptyRow);
+
 				if (p.discovered > 0)
-				{
-					discoveredLabel.append("<td style=\"padding:0 2px;\">").append(QString::number(p.discovered)).append("</td>");
-				}
+					discoveredLabel.append(row.arg(QString::number(p.discovered)));
 				else
-				{
-					discoveredLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}
+					discoveredLabel.append(emptyRow);
+
 				if (!p.pclass.isEmpty())
 				{
-					pClassLabel.append("<td style=\"padding:0 2px;\">").append(getPlanetaryClassI18n(p.pclass)).append("</td>");
+					if (!p.conservative)
+						pClassLabel.append(emRow.arg(getPlanetaryClassI18n(p.pclass)));
+					else
+						pClassLabel.append(row.arg(getPlanetaryClassI18n(p.pclass)));
 				}
 				else
+					pClassLabel.append(emptyRow);
+
+				if (p.SurfTemp > 0)
 				{
-					pClassLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
-				}				
-				if (p.EqTemp > 0)
-				{
-					equilibriumTempLabel.append("<td style=\"padding:0 2px;\">").append(QString::number(p.EqTemp - 273.15, 'f', 2)).append("</td>");
+					if (!p.conservative)
+						surfaceTempLabel.append(emRow.arg(QString::number(getTemperature(p.SurfTemp), 'f', 2)));
+					else
+						surfaceTempLabel.append(row.arg(QString::number(getTemperature(p.SurfTemp), 'f', 2)));
 				}
 				else
+					surfaceTempLabel.append(emptyRow);
+
+				if (p.flux > 0)
 				{
-					equilibriumTempLabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
+					if (!p.conservative)
+						fluxLabel.append(emRow.arg(QString::number(p.flux * 0.01, 'f', 2)));
+					else
+						fluxLabel.append(row.arg(QString::number(p.flux * 0.01, 'f', 2)));
 				}
+				else
+					fluxLabel.append(emptyRow);
+
 				if (p.ESI > 0)
 				{
-					ESILabel.append("<td style=\"padding:0 2px;\">").append(QString::number(p.ESI * 0.01, 'f', 2)).append("</td>");
+					if (!p.conservative)
+						ESILabel.append(emRow.arg(QString::number(p.ESI * 0.01, 'f', 2)));
+					else
+						ESILabel.append(row.arg(QString::number(p.ESI * 0.01, 'f', 2)));
 				}
 				else
+					ESILabel.append(emptyRow);
+
+				if (p.detectionMethod.isEmpty())
+					detectionMethodLabel.append(emptyRow);
+				else
 				{
-					ESILabel.append("<td style=\"padding:0 2px;\">&mdash;</td>");
+					QStringList dmlist = p.detectionMethod.split(",");
+					QStringList dmloc;
+					for (int i=0;i<dmlist.count();i++)
+					{
+						dmloc << qc_(dmlist.at(i).trimmed(), "Exoplanet detection method");
+					}
+					detectionMethodLabel.append(row.arg(dmloc.join(", ")));
 				}
 			}
-			oss << "<table>";
+			oss << "<table style='margin-left: -2px;'>"; // Cosmetic fix
 			oss << "<tr>" << planetNameLabel << "</tr>";
 			oss << "<tr>" << planetProperNameLabel << "</tr>";
 			oss << "<tr>" << periodLabel << "</tr>";
@@ -476,18 +494,61 @@ QString Exoplanet::getInfoString(const StelCore* core, const InfoStringGroup& fl
 			oss << "<tr>" << inclinationLabel << "</tr>";
 			oss << "<tr>" << angleDistanceLabel << "</tr>";
 			oss << "<tr>" << discoveredLabel << "</tr>";
+			oss << "<tr>" << detectionMethodLabel << "</tr>";
 			if (hasHabitableExoplanets)
 			{
-				oss << "<tr>" << pClassLabel << "</tr>";				
-				oss << "<tr>" << equilibriumTempLabel << "</tr>";
+				oss << "<tr>" << pClassLabel << "</tr>";
+				oss << "<tr>" << surfaceTempLabel << "</tr>";
+				oss << "<tr>" << fluxLabel << "</tr>";
 				oss << "<tr>" << ESILabel << "</tr>";
 			}
 			oss << "</table>";
+			if (hasHabitableExoplanets)
+				oss << QString("%1: %2%3").arg(q_("Surface temperature on Earth"), QString::number(getTemperature(288), 'f', 2), getTemperatureScaleUnit()) << "<br />";
 		}
 	}
 
+	oss << getSolarLunarInfoString(core, flags);
 	postProcessInfoString(str, flags);
 	return str;
+}
+
+QString Exoplanet::getTemperatureScaleUnit() const
+{
+	QString um = "";
+	switch (temperatureScaleID) {
+		case 0:
+			um = "K";
+			break;
+		case 2:
+			um = QString("°F");
+			break;
+		case 1:
+		default:
+			um = QString("°C");
+			break;
+	}
+
+	return um;
+}
+
+float Exoplanet::getTemperature(float temperature) const
+{
+	float rt = 0.f;
+	switch (temperatureScaleID) {
+		case 0: // Kelvins
+			rt = temperature;
+			break;
+		case 2: // Fahrenheit
+			rt = (temperature - 273.15f)*1.8f + 32.f;
+			break;
+		case 1: // Celsius
+		default:
+			rt = temperature - 273.15f;
+			break;
+	}
+
+	return rt;
 }
 
 QVariantMap Exoplanet::getInfoMap(const StelCore *core) const
@@ -496,6 +557,7 @@ QVariantMap Exoplanet::getInfoMap(const StelCore *core) const
 
 	// Tentatively add a few more strings. Details are left to the plugin author.
 	if (!starProperName.isEmpty()) map["starProperName"] = starProperName;
+	if (!starAltNames.isEmpty()) map["starAltNames"] = starAltNames;
 	map["distance"] = distance;
 	map["stype"] = stype;
 	map["smass"] = smass;
@@ -509,52 +571,31 @@ QVariantMap Exoplanet::getInfoMap(const StelCore *core) const
 	return map;
 }
 
-QString Exoplanet::getPlanetaryClassI18n(QString ptype) const
+QString Exoplanet::getPlanetaryClassI18n(const QString &ptype) const
 {
 	QString result = "";
-	QRegExp dataRx("^(\\w)-(\\w+)\\s(\\w+)$");
-	if (dataRx.exactMatch(ptype))
+	static const QRegularExpression dataRx("^(\\w)[-\\s]+(\\w+)\\s(\\w+)$");
+	QRegularExpressionMatch dataMatch=dataRx.match(ptype);
+	if (dataMatch.hasMatch())
 	{
-		QString spectral = dataRx.capturedTexts().at(1).trimmed();
-		QString zone = dataRx.capturedTexts().at(2).trimmed();
-		QString size = dataRx.capturedTexts().at(3).trimmed();
+		QString spectral = dataMatch.captured(1).trimmed();		
+		QString zone = dataMatch.captured(2).trimmed();
+		QString size = dataMatch.captured(3).trimmed();
 
-		result = QString("%1-%2 %3")
-				.arg(spectral)
-				.arg(q_(zone))
-				.arg(q_(size));
+		result = QString("%1-%2 %3").arg(spectral, qc_(zone, "Habitable zone"), qc_(size, "Exoplanet size"));
 	}
 	return result;
 }
 
-Vec3f Exoplanet::getInfoColor(void) const
-{
-	return Vec3f(1.0, 1.0, 1.0);
-}
-
 float Exoplanet::getVMagnitude(const StelCore* core) const
 {
-	Q_UNUSED(core);
-	if (distributionMode)
-	{
-		return 4.f;
-	}
-	else
-	{
-		if (Vmag<99)
-		{
-			return Vmag;
-		}
-		else
-		{
-			return 6.f;
-		}
-	}
+	Q_UNUSED(core)
+	return (isVMagnitudeDefined() ? static_cast<float>(Vmag) : 6.f);
 }
 
-double Exoplanet::getAngularSize(const StelCore*) const
+bool Exoplanet::isVMagnitudeDefined() const
 {
-	return 0.0001;
+	return Vmag<98.;
 }
 
 bool Exoplanet::isDiscovered(const StelCore *core)
@@ -565,17 +606,17 @@ bool Exoplanet::isDiscovered(const StelCore *core)
 	// This hack need for correct display of discovery mode of exoplanets.
 	StelUtils::getDateFromJulianDay(core->getJD()+0.5, &year, &month, &day);
 	discovery.clear();
-	foreach(const exoplanetData &p, exoplanets)
+	for (const auto& p : std::as_const(exoplanets))
 	{
 		if (p.discovered>0)
 		{
 			discovery.append(p.discovered);
 		}
 	}
-	qSort(discovery.begin(),discovery.end());
 	if (!discovery.isEmpty()) 
 	{
-		if (discovery.at(0)<=year && discovery.at(0)>0)
+		const double minYear=*std::min_element(discovery.begin(), discovery.end());
+		if (minYear<=year && minYear>0)
 		{
 			return true;
 		}
@@ -583,60 +624,54 @@ bool Exoplanet::isDiscovered(const StelCore *core)
 	return false;
 }
 
-void Exoplanet::update(double deltaTime)
-{
-	labelsFader.update((int)(deltaTime*1000));
-}
-
 void Exoplanet::draw(StelCore* core, StelPainter *painter)
 {
-	bool visible;
-	StelSkyDrawer* sd = core->getSkyDrawer();
-	StarMgr* smgr = GETSTELMODULE(StarMgr); // It's need for checking displaying of labels for stars
+	if ((habitableMode) &&  (!hasHabitableExoplanets)) {return;}
 
-	Vec3f color = exoplanetMarkerColor;
-	if (hasHabitableExoplanets)
-		color = habitableExoplanetMarkerColor;
-
-	StelUtils::spheToRect(RA, DE, XYZ);
-	double mag = getVMagnitudeWithExtinction(core);
-
-	painter->setBlending(true, GL_ONE, GL_ONE);
-	painter->setColor(color[0], color[1], color[2], 1);
-
-	if (timelineMode)
-	{
-		visible = isDiscovered(core);
-	}
-	else
-	{
-		visible = true;
-	}
-
-	if (habitableMode)
-	{
-		if (!hasHabitableExoplanets)
-			return;
-	}
-
+	bool visible = (timelineMode? isDiscovered(core) : true);
 	Vec3d win;
+	QString text;
 	// Check visibility of exoplanet system
-	if(!visible || !(painter->getProjector()->projectCheck(XYZ, win))) {return;}
+	if(!visible || !(painter->getProjector()->projectCheck(getJ2000EquatorialPos(core), win))) {return;}
 
-	float mlimit = sd->getLimitMagnitude();
+	StelSkyDrawer* sd = core->getSkyDrawer();
+	const float mlimit = sd->getLimitMagnitude();
+	const float mag = (distributionMode ? 4.f : getVMagnitudeWithExtinction(core));
+	const float shift = 8.f;
 
 	if (mag <= mlimit)
 	{		
 		Exoplanet::markerTexture->bind();
-		float size = getAngularSize(Q_NULLPTR)*M_PI/180.*painter->getProjector()->getPixelPerRadAtCenter();
-		float shift = 5.f + size/1.6f;
+		Vec3f color = (hasHabitableExoplanets ? habitableExoplanetMarkerColor : exoplanetMarkerColor);
 
-		painter->drawSprite2dMode(XYZ, distributionMode ? 4.f : 5.f);
+		painter->setBlending(true, GL_ONE, GL_ONE);
+		painter->setColor(color, 1);
+		painter->drawSprite2dMode(getJ2000EquatorialPos(core), distributionMode ? 4.f : 5.f);
 
-		float coeff = 4.5f + std::log10(sradius + 0.1f);
-		if (labelsFader.getInterstate()<=0.f && !distributionMode && (mag+coeff)<mlimit && smgr->getFlagLabels() && showDesignations)
+		float coeff = 4.5f + std::log10(static_cast<float>(sradius) + 0.1f);
+		if (!distributionMode && (mag+coeff)<mlimit && syncShowLabels)
 		{
-			painter->drawText(XYZ, getNameI18n(), 0, shift, shift, false);
+			if (showDesignations)
+				text = getNameI18n();
+			if (showNumbers)
+				text += text.isEmpty() ? QString("%1").arg(exoplanets.count()) : QString(" (%1)").arg(exoplanets.count());
+			if (!text.isEmpty())
+				painter->drawText(getJ2000EquatorialPos(core), text, 0, shift, shift, false);
 		}
+	}
+}
+
+Vec3d Exoplanet::getJ2000EquatorialPos(const StelCore* core) const
+{
+	if ((core) && (core->getUseAberration()) && (core->getCurrentPlanet()))
+	{
+		const Vec3d vel = core->getAberrationVec(core->getJDE());
+		Vec3d pos=XYZ+vel;
+		pos.normalize();
+		return pos;
+	}
+	else
+	{
+		return XYZ;
 	}
 }

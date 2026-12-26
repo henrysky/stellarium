@@ -1,77 +1,51 @@
 
 ########### install files ###############
-INSTALL(FILES ssystem_major.ini ssystem_minor.ini ssystem_1000comets.ini base_locations.bin.gz DejaVuSans.ttf default_config.ini DejaVuSansMono.ttf iso639-1.utf8 iso3166.tab countryCodes.dat constellations_boundaries.dat constellations_spans.dat DESTINATION share/${PACKAGE}/data)
-INSTALL(DIRECTORY shaders/ DESTINATION share/${PACKAGE}/data/shaders FILES_MATCHING 
-	PATTERN "planet*" 
-	)
+INSTALL(FILES ssystem_major.ini ssystem_minor.ini ssystem_1000comets.ini 
+	base_locations.bin.gz default_cfg.ini languages.tab iso3166.tab 
+	regions-geoscheme.tab constellations_spans.dat
+        nomenclature.dat asteroid_elements.json DESTINATION ${SDATALOC}/data)
+# install fonts
+INSTALL(FILES NotoSans-Regular.ttf NotoSansMono-Regular.ttf NotoSansSC-Regular.otf 
+	DejaVuSans.ttf DejaVuSansMono.ttf DESTINATION ${SDATALOC}/data)
+# install shaders
+INSTALL(DIRECTORY shaders/ DESTINATION ${SDATALOC}/data/shaders FILES_MATCHING
+	PATTERN "planet*")
 
-########### splash target ##############
-ADD_CUSTOM_TARGET(splash ALL)
-SET(_splashFile splash.png)
-SET(_splashDstFile ${CMAKE_CURRENT_BINARY_DIR}/${_splashFile})
-
-IF(NOT STELLARIUM_RELEASE_BUILD)
-	GET_FILENAME_COMPONENT(_splashSrcFile splash-gray.png ABSOLUTE)
+# install splash
+IF(STELLARIUM_RELEASE_BUILD)
+	INSTALL(FILES splash.png DESTINATION ${SDATALOC}/data)
 ELSE()
-	GET_FILENAME_COMPONENT(_splashSrcFile splash.png ABSOLUTE)
+	INSTALL(FILES splash-gray.png DESTINATION ${SDATALOC}/data RENAME splash.png)
 ENDIF()
 
-ADD_CUSTOM_COMMAND(
-	TARGET splash
-	COMMAND ${CMAKE_COMMAND} -E copy ${_splashSrcFile} ${_splashDstFile}
-)
-
-########### icon target ###############
-ADD_CUSTOM_TARGET(icon ALL)
-IF(MACOSX)
-	SET(_iconFile Icon.icns)
-	IF(NOT STELLARIUM_RELEASE_BUILD)
-		GET_FILENAME_COMPONENT(_iconSrcFile IconGray.icns ABSOLUTE)
+# install icon
+IF(MACOS)
+	IF(STELLARIUM_RELEASE_BUILD)
+		INSTALL(FILES stellarium.icns DESTINATION ${SDATALOC})
 	ELSE()
-		GET_FILENAME_COMPONENT(_iconSrcFile Icon.icns ABSOLUTE)
+		INSTALL(FILES stellarium-gray.icns DESTINATION ${SDATALOC} RENAME stellarium.icns)
 	ENDIF()
-ELSE()
-	SET(_iconFile stellarium.ico)
-	IF(NOT STELLARIUM_RELEASE_BUILD)
-		GET_FILENAME_COMPONENT(_iconSrcFile stellarium-gray.ico ABSOLUTE)
-	ELSE()
-		GET_FILENAME_COMPONENT(_iconSrcFile stellarium.ico ABSOLUTE)
-	ENDIF()	
-ENDIF()
-
-SET(_iconDstFile ${CMAKE_CURRENT_BINARY_DIR}/${_iconFile})
-ADD_CUSTOM_COMMAND(
-	TARGET icon
-	COMMAND ${CMAKE_COMMAND} -E copy ${_iconSrcFile} ${_iconDstFile}
-)
-
-# install splash and icon
-IF(MACOSX)
-	INSTALL(FILES ${_iconDstFile} DESTINATION share RENAME ${_iconFile})
-	INSTALL(FILES ${_splashDstFile} DESTINATION share/data RENAME ${_splashFile})
 	INSTALL(FILES Info.plist PkgInfo DESTINATION .)
 ELSE()
-	INSTALL(FILES ${_iconDstFile} DESTINATION share/${PACKAGE}/data RENAME ${_iconFile})
-	INSTALL(FILES ${_splashDstFile} DESTINATION share/${PACKAGE}/data RENAME ${_splashFile})
+	IF(STELLARIUM_RELEASE_BUILD)
+		INSTALL(FILES stellarium.ico DESTINATION ${SDATALOC}/data)
+	ELSE()
+		INSTALL(FILES stellarium-gray.ico DESTINATION ${SDATALOC}/data RENAME stellarium.ico)
+	ENDIF()
 ENDIF()
 
 # install Scenery3d shaders
 IF(USE_PLUGIN_SCENERY3D)
-INSTALL(DIRECTORY shaders/ DESTINATION share/${PACKAGE}/data/shaders FILES_MATCHING 
+INSTALL(DIRECTORY shaders/ DESTINATION ${SDATALOC}/data/shaders FILES_MATCHING
 	PATTERN "s3d_*.vert" 
 	PATTERN "s3d_*.geom" 
 	PATTERN "s3d_*.frag")
 ENDIF()
 
-IF (BUILD_FOR_MAEMO)
-	INSTALL(FILES maemo/stellarium.desktop DESTINATION /usr/share/applications/hildon)
-	INSTALL(FILES maemo/stellarium.png DESTINATION /usr/share/icons/hicolor/48x48/apps)
-ENDIF()
-
-IF(UNIX AND NOT APPLE)
-	INSTALL(FILES stellarium.desktop DESTINATION share/applications)
-	INSTALL(FILES stellarium.xpm DESTINATION share/pixmaps)
-	INSTALL(FILES stellarium.appdata.xml DESTINATION share/appdata)
+IF(UNIX AND NOT MACOS)
+	INSTALL(FILES org.stellarium.Stellarium.desktop DESTINATION share/applications)
+	INSTALL(FILES org.stellarium.Stellarium.appdata.xml DESTINATION share/metainfo)
+	INSTALL(FILES stellarium.xml DESTINATION share/mime/packages)
 	INSTALL(FILES icons/16x16/stellarium.png DESTINATION share/icons/hicolor/16x16/apps)
 	INSTALL(FILES icons/32x32/stellarium.png DESTINATION share/icons/hicolor/32x32/apps)
 	INSTALL(FILES icons/48x48/stellarium.png DESTINATION share/icons/hicolor/48x48/apps)

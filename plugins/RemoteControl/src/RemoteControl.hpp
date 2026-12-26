@@ -16,16 +16,13 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
- 
-#ifndef REMOTECONTROL_HPP_
-#define REMOTECONTROL_HPP_
 
-#include <QFont>
+#ifndef REMOTECONTROL_HPP
+#define REMOTECONTROL_HPP
+
 #include <QKeyEvent>
 
-#include "VecMath.hpp"
 #include "StelModule.hpp"
-#include "StelFader.hpp"
 #include "StelCore.hpp"
 
 class QTimer;
@@ -59,28 +56,46 @@ class RemoteControl : public StelModule
 		   READ getFlagUsePassword
 		   WRITE setFlagUsePassword
 		   NOTIFY flagUsePasswordChanged)
+	Q_PROPERTY(int port
+                  READ getPort
+                  WRITE setPort
+                  NOTIFY portChanged)
+	Q_PROPERTY(bool enableCors
+		   READ getFlagEnableCors
+		   WRITE setFlagEnableCors
+		   NOTIFY flagEnableCorsChanged)
+	Q_PROPERTY(int maxRequestSize
+                  READ getMaxRequestSize
+                  WRITE setMaxRequestSize
+                  NOTIFY maxRequestSizeChanged)
+	Q_PROPERTY(int maxMultipartSize
+                  READ getMaxMultipartSize
+                  WRITE setMaxMultipartSize
+                  NOTIFY maxMultipartSizeChanged)
 public:
 	RemoteControl();
-	virtual ~RemoteControl();
-	
+	~RemoteControl() override;
+
 	///////////////////////////////////////////////////////////////////////////
 	// Methods defined in the StelModule class
-	virtual void init();
-	virtual void update(double deltaTime);
-	virtual void draw(StelCore* core);
-	virtual double getCallOrder(StelModuleActionName actionName) const;
-	virtual void handleKeys(QKeyEvent* event){event->setAccepted(false);}
+	void init() override;
+	void update(double deltaTime) override;
+	void draw(StelCore* core) override;
+	double getCallOrder(StelModuleActionName actionName) const override;
+	void handleKeys(QKeyEvent* event) override {event->setAccepted(false);}
 
 	//virtual void handleMouseClicks(class QMouseEvent* event);
 	//virtual bool handleMouseMoves(int x, int y, Qt::MouseButtons b);
-	virtual bool configureGui(bool show=true);
+	bool configureGui(bool show=true) override;
 	///////////////////////////////////////////////////////////////////////////
 	// Property getters
 	bool getFlagEnabled() const {return enabled;}
 	bool getFlagAutoStart() const { return autoStart; }
 	bool getFlagUsePassword() const { return usePassword; }
+	bool getFlagEnableCors() const { return enableCors; }
 
 	QString getPassword() const { return password; }
+	QString getCorsOrigin() const { return corsOrigin; }
 	int getPort() const {return port; }
 
 public slots:
@@ -96,6 +111,14 @@ public slots:
 	//! The password is required by RequestHandler for all HTTP requests.
 	//! Basic HTTP auth is used, without a user name.
 	void setPassword(const QString& password);
+
+	//! If true, Access-Control-Allow-Origin header will be appended to responses.
+	void setFlagEnableCors(bool b);
+
+	//! Sets the CORS origin that is optionally enabled with setFlagEnableCors().
+	void setCorsOrigin(const QString& corsOrigin);
+
+
 	//! Sets the port where the server listens. Must be done before startServer() is called,
 	//! or restart the server to use the new setting.
 	void setPort(const int port);
@@ -124,18 +147,25 @@ public slots:
 	//! Stops the HTTP server gracefully
 	void stopServer();
 
+	int getMaxRequestSize() const { return maxRequestSize; }
+	int getMaxMultipartSize() const { return maxMultipartSize; }
+	void setMaxRequestSize(const int size);
+	void setMaxMultipartSize(const int size);
+
 signals:
 	//property notifiers
 	void flagEnabledChanged(bool val);
 	void flagAutoStartChanged(bool val);
 	void flagUsePasswordChanged(bool val);
+	void flagEnableCorsChanged(bool val);
 
 	void portChanged(int val);
 	void passwordChanged(const QString& val);
-
+	void corsOriginChanged(const QString& val);
+	void maxRequestSizeChanged(int val);
+	void maxMultipartSizeChanged(int val);
 
 private:
-
 	//the http server
 	HttpListener* httpListener;
 	//the main request handler
@@ -145,11 +175,14 @@ private:
 	bool autoStart;
 	bool usePassword;
 	QString password;
+	bool enableCors;
+	QString corsOrigin;
 
 	int port;
 	int minThreads;
 	int maxThreads;
-
+	int maxRequestSize; // allow configuring mostly for sending scripts in 'direct' mode.
+	int maxMultipartSize;
 	StelButton* toolbarButton;
 
 	QSettings* conf;
@@ -171,10 +204,10 @@ class RemoteControlStelPluginInterface : public QObject, public StelPluginInterf
 	Q_PLUGIN_METADATA(IID StelPluginInterface_iid)
 	Q_INTERFACES(StelPluginInterface)
 public:
-	virtual StelModule* getStelModule() const;
-	virtual StelPluginInfo getPluginInfo() const;
-	virtual QObjectList getExtensionList() const { return QObjectList(); }
+	StelModule* getStelModule() const override;
+	StelPluginInfo getPluginInfo() const override;
+	//QObjectList getExtensionList() const override { return QObjectList(); }
 };
 
-#endif /*REMOTECONTROL_HPP_*/
+#endif /*REMOTECONTROL_HPP*/
 

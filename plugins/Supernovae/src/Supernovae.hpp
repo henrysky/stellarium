@@ -16,23 +16,21 @@
  * Foundation, Inc., 51 Franklin Street, Suite 500, Boston, MA  02110-1335, USA.
  */
 
-#ifndef _SUPERNOVAE_HPP_
-#define _SUPERNOVAE_HPP_
+#ifndef SUPERNOVAE_HPP
+#define SUPERNOVAE_HPP
 
 #include "StelObjectModule.hpp"
 #include "StelObject.hpp"
-#include "StelFader.hpp"
 #include "StelTextureTypes.hpp"
 #include "Supernova.hpp"
-#include <QFont>
 #include <QVariantMap>
 #include <QDateTime>
 #include <QList>
 #include <QSharedPointer>
 #include <QHash>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 
-class QNetworkAccessManager;
-class QNetworkReply;
 class QSettings;
 class QTimer;
 class SupernovaeDialog;
@@ -80,52 +78,53 @@ public:
 	};
 
 	Supernovae();
-	virtual ~Supernovae();
+	~Supernovae() override;
 
 	///////////////////////////////////////////////////////////////////////////
 	// Methods defined in the StelModule class
-	virtual void init();
-	virtual void deinit();
-	virtual void update(double) {;}
-	virtual void draw(StelCore* core);
+	void init() override;
+	void deinit() override;
+	void draw(StelCore* core) override;
 	virtual void drawPointer(StelCore* core, StelPainter& painter);
-	virtual double getCallOrder(StelModuleActionName actionName) const;
+	double getCallOrder(StelModuleActionName actionName) const override;
 
 	///////////////////////////////////////////////////////////////////////////
-	// Methods defined in StelObjectManager class
+	// Methods defined in StelObjectModule class
 	//! Used to get a list of objects which are near to some position.
-	//! @param v a vector representing the position in th sky around which to search for nebulae.
-	//! @param limitFov the field of view around the position v in which to search for satellites.
+	//! @param v a vector representing the position in th sky around which to search for supernovae.
+	//! @param limitFov the field of view around the position v in which to search for supernovae.
 	//! @param core the StelCore to use for computations.
-	//! @return an list containing the satellites located inside the limitFov circle around position v.
-	virtual QList<StelObjectP> searchAround(const Vec3d& v, double limitFov, const StelCore* core) const;
+	//! @return a list containing the supernovae located inside the limitFov circle around position v.
+	QList<StelObjectP> searchAround(const Vec3d& v, double limitFov, const StelCore* core) const override;
 
-	//! Return the matching satellite object's pointer if exists or Q_NULLPTR.
-	//! @param nameI18n The case in-sensistive satellite name
-	virtual StelObjectP searchByNameI18n(const QString& nameI18n) const;
+	//! Return the matching supernova object's pointer if exists or Q_NULLPTR.
+	//! @param nameI18n The case in-sensitive localized supernova name
+	StelObjectP searchByNameI18n(const QString& nameI18n) const override;
 
-	//! Return the matching satellite if exists or Q_NULLPTR.
-	//! @param name The case in-sensistive standard program name
-	virtual StelObjectP searchByName(const QString& name) const;
+	//! Return the matching supernova if exists or Q_NULLPTR.
+	//! @param name The case in-sensitive english supernova name
+	StelObjectP searchByName(const QString& name) const override;
 
-	virtual StelObjectP searchByID(const QString &id) const
+	//! Return the matching supernova if exists, or an "empty" pointer.
+	//! @param id The supernova id
+	StelObjectP searchByID(const QString &id) const override
 	{
 		return qSharedPointerCast<StelObject>(getByID(id));
 	}
 
-	virtual QStringList listAllObjects(bool inEnglish) const;
+	QVector<QPair<QString,StelObjectP>> listAllObjects(bool inEnglish) const override;
 
-	virtual QString getName() const { return "Historical Supernovae"; }
-	virtual QString getStelObjectType() const { return Supernova::SUPERNOVA_TYPE; }
+	QString getName() const override { return "Historical Supernovae"; }
+	QString getStelObjectType() const override { return Supernova::SUPERNOVA_TYPE; }
 
 	//! get a supernova object by identifier
 	SupernovaP getByID(const QString& id) const;
 
 	//! Implement this to tell the main Stellarium GUI that there is a GUI element to configure this
 	//! plugin.
-	virtual bool configureGui(bool show=true);
+	bool configureGui(bool show=true) override;
 
-	//! Set up the plugin with default values.  This means clearing out the Pulsars section in the
+	//! Set up the plugin with default values.  This means clearing out the Supernovae section in the
 	//! main config.ini (if one already exists), and populating it with default values.  It also
 	//! creates the default supernovae.json file from the resource embedded in the plugin lib/dll file.
 	void restoreDefaults(void);
@@ -166,6 +165,9 @@ public:
 	//! Get count of supernovae from catalog
 	int getCountSupernovae(void) const {return SNCount;}
 
+	//! Get the list of all bright historical supernovae.
+	const QList<SupernovaP>& getAllBrightSupernovae() const {return snstar;}
+
 signals:
 	//! @param state the new update state.
 	void updateStateChanged(Supernovae::UpdateState state);
@@ -174,21 +176,22 @@ signals:
 	void jsonUpdateComplete(void);
 
 public slots:
-	// FIXME: Add functions for scripting support
+	// TODO: Add functions for scripting support
 
-	//! Download JSON from web recources described in the module section of the
+	//! Download JSON from web resources described in the module section of the
 	//! module.ini file and update the local JSON file.
 	void updateJSON(void);
 
 	//! Display a message. This is used for plugin-specific warnings and such
-	void displayMessage(const QString& message, const QString hexColor="#999999");
-	void messageTimeout(void);
+	void displayMessage(const QString& message, const QString &hexColor="#999999");
 
 	void reloadCatalog(void);
 
+	//! Connect this to StelApp font size.
+	void setFontSize(int s){fontSize = s;}
 private:
-	// Font used for displaying our text
-	QFont font;
+	// Fontsize used for displaying our text
+	int fontSize;
 
 	// if existing, delete Satellites section in main config.ini, then create with default values
 	void restoreDefaultConfigIni(void);
@@ -228,31 +231,38 @@ private:
 
 	// variables and functions for the updater
 	UpdateState updateState;
-	QNetworkAccessManager* downloadMgr;
+	QNetworkAccessManager * networkManager;
+	QNetworkReply * downloadReply;
 	QString updateUrl;	
 	class StelProgressController* progressBar;
 	QTimer* updateTimer;
-	QTimer* messageTimer;
 	QList<int> messageIDs;
 	bool updatesEnabled;
 	QDateTime lastUpdate;
 	int updateFrequencyDays;
 
+	void startDownload(const QString &url);
+	void deleteDownloadProgressBar();
+
 	QSettings* conf;
 
-	// GUI
-	SupernovaeDialog* configDialog;	
+#ifndef NO_GUI
+	SupernovaeDialog* configDialog;
+#endif
 
 private slots:
 	//! Check to see if an update is required.  This is called periodically by a timer
 	//! if the last update was longer than updateFrequencyHours ago then the update is
 	//! done.
 	void checkForUpdate(void);
-	void updateDownloadComplete(QNetworkReply* reply);
+	//! Call when button "Save settings" in main GUI are pressed
+	void 	saveSettings() { saveSettingsToConfig(); }
 
+	void updateDownloadProgress(qint64 bytesReceived, qint64 bytesTotal);
+	void downloadComplete(QNetworkReply * reply);
+
+	void setFlagSyncShowLabels(bool b) { Supernova::syncShowLabels = b; }
 };
-
-
 
 #include <QObject>
 #include "StelPluginInterface.hpp"
@@ -264,9 +274,9 @@ class SupernovaeStelPluginInterface : public QObject, public StelPluginInterface
 	Q_PLUGIN_METADATA(IID StelPluginInterface_iid)
 	Q_INTERFACES(StelPluginInterface)
 public:
-	virtual StelModule* getStelModule() const;
-	virtual StelPluginInfo getPluginInfo() const;
-	virtual QObjectList getExtensionList() const { return QObjectList(); }
+	StelModule* getStelModule() const override;
+	StelPluginInfo getPluginInfo() const override;
+	//QObjectList getExtensionList() const override { return QObjectList(); }
 };
 
-#endif /*_SUPERNOVAE_HPP_*/
+#endif /* SUPERNOVAE_HPP */

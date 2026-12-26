@@ -17,17 +17,13 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef _ANGLEMEASUREDIALOG_HPP_
-#define _ANGLEMEASUREDIALOG_HPP_
+#ifndef ANGLEMEASUREDIALOG_HPP
+#define ANGLEMEASUREDIALOG_HPP
 
 #include "StelDialog.hpp"
-#include "StelGui.hpp"
-#include "StelTranslator.hpp"
-
 #include <QString>
 
 class Ui_angleMeasureDialog;
-class AngleMeasure;
 
 //! Main window of the Angle Measure plug-in.
 //! @ingroup angleMeasure
@@ -37,23 +33,21 @@ class AngleMeasureDialog : public StelDialog
 
 public:
 	AngleMeasureDialog();
-	~AngleMeasureDialog();
+	~AngleMeasureDialog() override;
 
 public slots:
-	void retranslate();
+	void retranslate() override;
 
 protected:
-	void createDialogContent();
+	void createDialogContent() override;
+
+private slots:
+	void restoreDefaults();
 
 private:
 	Ui_angleMeasureDialog* ui;
-	AngleMeasure* am;
 
 	void setAboutHtml();
-
-private slots:	
-	void resetAngleMeasureSettings();
 };
 
-
-#endif /* _ANGLEMEASUREDIALOG_HPP_ */
+#endif /* ANGLEMEASUREDIALOG_HPP */
